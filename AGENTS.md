@@ -10,6 +10,18 @@
 - When a public API changes, update all in-repo callers (`src/`, `examples/`, tests, doctests, `README.md`) in the same change.
 - Treat previous public surface as disposable design material, not a contract.
 
+## Release / publishing workflow
+
+- Building release builds locally is allowed without asking (for example
+  `cargo build --release`, release tests, local benchmarking, and package
+  dry-runs/checks).
+- **Publishing a release requires explicit user confirmation every time.**
+  Do **not** create or push release tags, run `gh release create` / GitHub
+  release publishing, or run `cargo publish` unless the user explicitly
+  confirms it in the current request.
+- When changes are ready for release, finish local verification and then ask
+  the user to confirm before tagging, pushing release tags, or publishing.
+
 ## Project layout and design constraints
 
 - `src/` is the `canvat` framework library. Files under `examples/` (`bloomberg.rs`, `bilingual.rs`, ...) are demo applications (CANVAT PRO, bilingual typesetting demo), not part of the library; keep framework concerns in `src/`.
