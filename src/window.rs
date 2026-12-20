@@ -92,11 +92,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IDC_ARROW,
     IsZoomed, LoadCursorW, MSG, PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA,
     SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CHAR, WM_CLOSE, WM_CREATE,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT,
-    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
+    WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT,
+    WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use crate::app::{
@@ -134,9 +134,26 @@ unsafe extern "system" {
     // Screen-to-client conversion for mouse wheel events (client buttons and
     // movement already carry client coordinates).
     fn ScreenToClient(hwnd: HWND, point: *mut POINT) -> i32;
+    // Clipboard text paste.
+    fn OpenClipboard(owner: HWND) -> i32;
+    fn CloseClipboard() -> i32;
+    fn GetClipboardData(format: u32) -> *mut core::ffi::c_void;
+    fn IsClipboardFormatAvailable(format: u32) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalLock(handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn GlobalUnlock(handle: *mut core::ffi::c_void) -> i32;
+    fn GlobalSize(handle: *mut core::ffi::c_void) -> usize;
 }
 
 const TIMER_ID: usize = 1;
+const WM_PASTE: u32 = 0x0302;
+const WM_CHAR: u32 = 0x0102;
+const WM_IME_CHAR: u32 = 0x0286;
+const WM_UNICHAR: u32 = 0x0109;
+const CF_UNICODETEXT: u32 = 13;
 const DEFAULT_FG: (u8, u8, u8) = (226, 228, 232);
 const DEFAULT_BG: (u8, u8, u8) = (11, 13, 17);
 const DEFAULT_RULE: (u8, u8, u8) = (100, 112, 132);
@@ -161,6 +178,22 @@ const CJK_FONT_CANDIDATES: [&str; 5] = [
     "MS Gothic",
 ];
 
+/// How CJK fallback glyphs are sized and positioned within their two-cell
+/// span.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CjkSizing {
+    /// Scale the CJK fallback font so one em fills exactly two character
+    /// cells (no extra inter-character gap).
+    #[default]
+    Fill,
+    /// Keep the CJK fallback at the primary font size and center each glyph
+    /// in its two-cell span.
+    Center,
+    /// Keep the CJK fallback at the primary font size, left-aligned in the
+    /// two-cell span.
+    Natural,
+}
+
 /// Options for the native Direct2D window backend.
 #[derive(Clone, Debug)]
 pub struct WindowConfig {
@@ -174,6 +207,16 @@ pub struct WindowConfig {
     /// larger). When [`WindowConfig::dpi_aware`] is enabled (the default),
     /// this is scaled by the display DPI; otherwise it is raw device pixels.
     pub font_height: i32,
+    /// Preferred primary monospace font family. `None` (default) picks the
+    /// first available family from the built-in candidate list. If the
+    /// requested family is not installed, the candidate list is used too.
+    pub font_family: Option<String>,
+    /// Preferred CJK fallback font family. `None` (default) picks the first
+    /// available family from the built-in CJK candidate list (ordinary
+    /// sans-serif / Heiti first).
+    pub cjk_font_family: Option<String>,
+    /// How CJK fallback glyphs fit into their two-cell span.
+    pub cjk_sizing: CjkSizing,
     /// Tick interval for [`Event::Tick`]. Default: 100 ms; a zero duration is
     /// treated as the default.
     pub tick_rate: Duration,
@@ -192,13 +235,17 @@ pub struct WindowConfig {
 
 impl WindowConfig {
     /// Create a configuration with default font height (16 logical px at
-    /// 96 DPI), DPI awareness enabled and a 100 ms tick.
+    /// 96 DPI), automatic font selection, DPI awareness enabled and a 100 ms
+    /// tick.
     pub fn new(title: impl Into<String>, cols: u16, rows: u16) -> Self {
         Self {
             title: title.into(),
             cols,
             rows,
             font_height: 16,
+            font_family: None,
+            cjk_font_family: None,
+            cjk_sizing: CjkSizing::Fill,
             tick_rate: Duration::from_millis(100),
             dpi_aware: true,
         }
@@ -207,6 +254,24 @@ impl WindowConfig {
     /// Set the font height in logical pixels at 96 DPI.
     pub fn font_height(mut self, font_height: i32) -> Self {
         self.font_height = font_height;
+        self
+    }
+
+    /// Prefer `family` as the primary monospace font.
+    pub fn font_family(mut self, family: impl Into<String>) -> Self {
+        self.font_family = Some(family.into());
+        self
+    }
+
+    /// Prefer `family` as the CJK fallback font.
+    pub fn cjk_font_family(mut self, family: impl Into<String>) -> Self {
+        self.cjk_font_family = Some(family.into());
+        self
+    }
+
+    /// Choose how CJK glyphs fill their two-cell span.
+    pub fn cjk_sizing(mut self, sizing: CjkSizing) -> Self {
+        self.cjk_sizing = sizing;
         self
     }
 
@@ -244,7 +309,12 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         }
     }
 
-    let gfx = Gfx::new(config.font_height, dpi, config.dpi_aware)?;
+    let font_options = FontOptions {
+        family: config.font_family.clone(),
+        cjk_family: config.cjk_font_family.clone(),
+        cjk_sizing: config.cjk_sizing,
+    };
+    let gfx = Gfx::new(config.font_height, dpi, config.dpi_aware, font_options)?;
     let cell_w = gfx.fonts.cell_w;
     let cell_h = gfx.fonts.cell_h;
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(ptr::null()) };
@@ -450,12 +520,12 @@ impl GlyphFont {
 }
 
 struct TextFormats {
-    family: String,
     cell_w: i32,
     cell_h: i32,
     text_off: f32,
     baseline: f32,
     fallback_baseline: f32,
+    fallback_x_off: f32,
     normal: IDWriteTextFormat,
     bold: IDWriteTextFormat,
     italic: IDWriteTextFormat,
@@ -496,7 +566,30 @@ impl TextFormats {
     }
 }
 
-fn choose_family(dwrite: &IDWriteFactory, candidates: &[&str], default: &str) -> String {
+fn family_exists(dwrite: &IDWriteFactory, name: &str) -> bool {
+    let mut collection: Option<IDWriteFontCollection> = None;
+    let ok = unsafe { dwrite.GetSystemFontCollection(&mut collection, FALSE) }.is_ok();
+    if ok && let Some(coll) = &collection {
+        let h = HSTRING::from(name);
+        let mut index = 0u32;
+        let mut exists = FALSE;
+        return unsafe { coll.FindFamilyName(PCWSTR(h.as_ptr()), &mut index, &mut exists) }.is_ok()
+            && exists.0 != 0;
+    }
+    false
+}
+
+fn choose_family(
+    dwrite: &IDWriteFactory,
+    requested: Option<&str>,
+    candidates: &[&str],
+    default: &str,
+) -> String {
+    if let Some(name) = requested
+        && family_exists(dwrite, name)
+    {
+        return name.to_string();
+    }
     let mut collection: Option<IDWriteFontCollection> = None;
     let ok = unsafe { dwrite.GetSystemFontCollection(&mut collection, FALSE) }.is_ok();
     if ok && let Some(coll) = &collection {
@@ -515,12 +608,12 @@ fn choose_family(dwrite: &IDWriteFactory, candidates: &[&str], default: &str) ->
     default.to_string()
 }
 
-fn choose_font_family(dwrite: &IDWriteFactory) -> String {
-    choose_family(dwrite, &FONT_CANDIDATES, "Consolas")
+fn choose_font_family(dwrite: &IDWriteFactory, requested: Option<&str>) -> String {
+    choose_family(dwrite, requested, &FONT_CANDIDATES, "Consolas")
 }
 
-fn choose_cjk_family(dwrite: &IDWriteFactory) -> String {
-    choose_family(dwrite, &CJK_FONT_CANDIDATES, "Microsoft YaHei")
+fn choose_cjk_family(dwrite: &IDWriteFactory, requested: Option<&str>) -> String {
+    choose_family(dwrite, requested, &CJK_FONT_CANDIDATES, "Microsoft YaHei")
 }
 
 fn make_glyph_font(
@@ -613,11 +706,21 @@ fn measure_baseline(
     Ok(lines.first().map(|l| l.baseline).unwrap_or(0.0))
 }
 
+/// Font selection options captured when the window backend starts.
+#[derive(Clone, Debug)]
+struct FontOptions {
+    family: Option<String>,
+    cjk_family: Option<String>,
+    cjk_sizing: CjkSizing,
+}
+
 fn create_text_formats(
     dwrite: &IDWriteFactory,
-    family: &str,
+    options: &FontOptions,
     physical_px: f32,
 ) -> Result<TextFormats, String> {
+    let family = choose_font_family(dwrite, options.family.as_deref());
+    let family = family.as_str();
     let requested = physical_px.max(6.0);
     // Measure the natural monospace advance, then nudge the font size so the
     // advance is exactly an integer number of pixels (one cell).
@@ -675,34 +778,52 @@ fn create_text_formats(
 
     // Explicit CJK fallback family (ordinary Heiti/sans-serif) so Chinese
     // glyphs do not depend on the system's often odd default fallback choice.
-    let fallback_family = choose_cjk_family(dwrite);
+    let fallback_family = choose_cjk_family(dwrite, options.cjk_family.as_deref());
+    let cjk_probe = make_format(
+        dwrite,
+        &fallback_family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,
+        100.0,
+    )?;
+    let cjk_m = measure_text(dwrite, &cjk_probe, "中中")?;
+    let cjk_advance_ratio = ((cjk_m.widthIncludingTrailingWhitespace / 2.0) / 100.0).max(0.01);
+    let two_cells = 2.0 * cell_w as f32;
+    let (cjk_font_size, fallback_x_off) = match options.cjk_sizing {
+        CjkSizing::Fill => (two_cells / cjk_advance_ratio, 0.0),
+        CjkSizing::Center => {
+            let adv = font_size * cjk_advance_ratio;
+            (font_size, ((two_cells - adv).max(0.0)) * 0.5)
+        }
+        CjkSizing::Natural => (font_size, 0.0),
+    };
     let cjk_normal = make_format(
         dwrite,
         &fallback_family,
         DWRITE_FONT_WEIGHT_NORMAL,
         DWRITE_FONT_STYLE_NORMAL,
-        font_size,
+        cjk_font_size,
     )?;
     let cjk_bold = make_format(
         dwrite,
         &fallback_family,
         DWRITE_FONT_WEIGHT_BOLD,
         DWRITE_FONT_STYLE_NORMAL,
-        font_size,
+        cjk_font_size,
     )?;
     let cjk_italic = make_format(
         dwrite,
         &fallback_family,
         DWRITE_FONT_WEIGHT_NORMAL,
         DWRITE_FONT_STYLE_ITALIC,
-        font_size,
+        cjk_font_size,
     )?;
     let cjk_bold_italic = make_format(
         dwrite,
         &fallback_family,
         DWRITE_FONT_WEIGHT_BOLD,
         DWRITE_FONT_STYLE_ITALIC,
-        font_size,
+        cjk_font_size,
     )?;
     let fallback_baseline = measure_baseline(dwrite, &cjk_normal, "中")?;
 
@@ -738,12 +859,12 @@ fn create_text_formats(
     ];
 
     Ok(TextFormats {
-        family: family.to_string(),
         cell_w,
         cell_h,
         text_off,
         baseline,
         fallback_baseline,
+        fallback_x_off,
         normal,
         bold,
         italic,
@@ -883,6 +1004,7 @@ struct Gfx {
     dwrite: IDWriteFactory,
     stroke_style: ID2D1StrokeStyle,
     fonts: TextFormats,
+    font_options: FontOptions,
     target: Option<Target>,
     target_size: (u32, u32),
     /// Cached DirectWrite layouts keyed by text, per font variant
@@ -912,7 +1034,12 @@ struct Gfx {
 }
 
 impl Gfx {
-    fn new(base_font_height: i32, dpi: u32, dpi_aware: bool) -> Result<Self, String> {
+    fn new(
+        base_font_height: i32,
+        dpi: u32,
+        dpi_aware: bool,
+        font_options: FontOptions,
+    ) -> Result<Self, String> {
         let d2d: ID2D1Factory =
             unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
                 .map_err(|e| format!("D2D1CreateFactory failed: {e:?}"))?;
@@ -934,14 +1061,14 @@ impl Gfx {
             )
         }
         .map_err(|e| format!("CreateStrokeStyle failed: {e:?}"))?;
-        let family = choose_font_family(&dwrite);
         let physical = scaled_font_height(base_font_height, dpi, dpi_aware) as f32;
-        let fonts = create_text_formats(&dwrite, &family, physical)?;
+        let fonts = create_text_formats(&dwrite, &font_options, physical)?;
         Ok(Self {
             d2d,
             dwrite,
             stroke_style,
             fonts,
+            font_options,
             target: None,
             target_size: (0, 0),
             text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
@@ -970,8 +1097,8 @@ impl Gfx {
 
     fn update_dpi(&mut self, base_font_height: i32, new_dpi: u32) -> Result<(), String> {
         let physical = scaled_font_height(base_font_height, new_dpi, true) as f32;
-        let family = self.fonts.family.clone();
-        self.fonts = create_text_formats(&self.dwrite, &family, physical)?;
+        let options = self.font_options.clone();
+        self.fonts = create_text_formats(&self.dwrite, &options, physical)?;
         // Layouts were shaped with the old font size; drop both caches.
         for map in self.text_cache.borrow_mut().iter_mut() {
             map.clear();
@@ -1975,7 +2102,14 @@ impl Gfx {
         } else {
             py + self.fonts.text_off
         };
-        let origin = D2D_POINT_2F { x: px, y: origin_y };
+        let origin = D2D_POINT_2F {
+            x: if use_cjk {
+                px + self.fonts.fallback_x_off
+            } else {
+                px
+            },
+            y: origin_y,
+        };
         if use_cjk {
             let cache = self.cjk_text_cache.borrow();
             if let Some(layout) = cache[variant].get(text) {
@@ -2270,6 +2404,35 @@ impl<A: App> WindowState<A> {
         }
     }
 
+    fn dispatch_text_code(&mut self, raw: u32) {
+        let mut ch: Option<char> = None;
+        if (0xD800..=0xDBFF).contains(&raw) {
+            self.pending_high_surrogate = raw as u16;
+            return;
+        } else if (0xDC00..=0xDFFF).contains(&raw) {
+            let hi = self.pending_high_surrogate;
+            self.pending_high_surrogate = 0;
+            if (0xD800..=0xDBFF).contains(&(hi as u32)) {
+                let cp = 0x10000 + (((hi as u32 - 0xD800) << 10) | (raw - 0xDC00));
+                ch = char::from_u32(cp);
+            }
+        } else {
+            self.pending_high_surrogate = 0;
+            if raw >= 0x20 && raw != 0x7F {
+                ch = char::from_u32(raw);
+            }
+        }
+        if let Some(ch) = ch {
+            let (ctrl, alt, shift) = modifier_state();
+            self.dispatch(Event::Key(KeyEvent {
+                key: Key::Char(ch),
+                ctrl,
+                alt,
+                shift,
+            }));
+        }
+    }
+
     unsafe fn handle(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
             WM_CREATE => {
@@ -2285,6 +2448,12 @@ impl<A: App> WindowState<A> {
                 0
             }
             WM_ERASEBKGND => 1,
+            WM_PASTE => {
+                if let Some(text) = unsafe { read_clipboard_text(hwnd) } {
+                    self.dispatch(Event::Paste(text));
+                }
+                0
+            }
             WM_DPICHANGED => {
                 // Moving to a monitor with a different DPI: rebuild text
                 // formats and cell metrics for the new DPI, then adopt the
@@ -2354,6 +2523,13 @@ impl<A: App> WindowState<A> {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let vk = wparam as u16;
                 let (ctrl, alt, shift) = modifier_state();
+                // Ctrl+V pastes Unicode text from the clipboard.
+                if ctrl && !alt && vk == 0x56 {
+                    if let Some(text) = unsafe { read_clipboard_text(hwnd) } {
+                        self.dispatch(Event::Paste(text));
+                    }
+                    return 0;
+                }
                 let key = map_key(vk, shift);
                 let ev = KeyEvent {
                     key,
@@ -2376,35 +2552,17 @@ impl<A: App> WindowState<A> {
                 }
                 0
             }
-            WM_CHAR => {
-                let raw = (wparam & 0xFFFF) as u32;
-                let mut ch: Option<char> = None;
-                if (0xD800..=0xDBFF).contains(&raw) {
-                    self.pending_high_surrogate = raw as u16;
-                    return 0;
-                } else if (0xDC00..=0xDFFF).contains(&raw) {
-                    let hi = self.pending_high_surrogate;
-                    self.pending_high_surrogate = 0;
-                    if (0xD800..=0xDBFF).contains(&(hi as u32)) {
-                        let cp = 0x10000 + (((hi as u32 - 0xD800) << 10) | (raw - 0xDC00));
-                        ch = char::from_u32(cp);
-                    }
-                } else {
-                    self.pending_high_surrogate = 0;
-                    if raw >= 0x20 && raw != 0x7F {
-                        ch = char::from_u32(raw);
-                    }
-                }
-                if let Some(ch) = ch {
-                    let (ctrl, alt, shift) = modifier_state();
-                    self.dispatch(Event::Key(KeyEvent {
-                        key: Key::Char(ch),
-                        ctrl,
-                        alt,
-                        shift,
-                    }));
-                }
+            WM_CHAR | WM_IME_CHAR => {
+                self.dispatch_text_code((wparam & 0xFFFF) as u32);
                 0
+            }
+            WM_UNICHAR => {
+                if wparam == 0xFFFF {
+                    1 // accept WM_UNICHAR
+                } else {
+                    self.dispatch_text_code(wparam as u32);
+                    0
+                }
             }
             WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN
             | WM_MBUTTONUP | WM_MOUSEMOVE => {
@@ -2487,6 +2645,39 @@ fn lparam_point(lparam: LPARAM) -> (i32, i32) {
     let x = (lparam & 0xFFFF) as u16 as i16 as i32;
     let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
     (x, y)
+}
+
+/// Read Unicode text from the system clipboard, if available.
+unsafe fn read_clipboard_text(hwnd: HWND) -> Option<String> {
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) } == 0 {
+        return None;
+    }
+    if unsafe { OpenClipboard(hwnd) } == 0 {
+        return None;
+    }
+    let result = unsafe {
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        if handle.is_null() {
+            None
+        } else {
+            let ptr = GlobalLock(handle) as *const u16;
+            if ptr.is_null() {
+                None
+            } else {
+                let bytes = GlobalSize(handle);
+                let units = bytes / 2;
+                let mut len = 0usize;
+                while len < units && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                let _ = GlobalUnlock(handle);
+                Some(text)
+            }
+        }
+    };
+    unsafe { CloseClipboard() };
+    result
 }
 
 /// Scale a logical font height (at 96 DPI) to physical pixels for `dpi`.
@@ -2646,7 +2837,22 @@ fn is_cjk_char(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_cjk_char, nearest_cells, scaled_font_height};
+    use super::{CjkSizing, WindowConfig, is_cjk_char, nearest_cells, scaled_font_height};
+
+    #[test]
+    fn window_config_font_options() {
+        let cfg = WindowConfig::new("Test", 80, 24)
+            .font_family("Consolas")
+            .cjk_font_family("SimHei")
+            .cjk_sizing(CjkSizing::Center);
+        assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
+        assert_eq!(cfg.cjk_font_family.as_deref(), Some("SimHei"));
+        assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
+        assert_eq!(CjkSizing::default(), CjkSizing::Fill);
+        let defaults = WindowConfig::new("Test", 80, 24);
+        assert!(defaults.font_family.is_none());
+        assert!(defaults.cjk_font_family.is_none());
+    }
 
     #[test]
     fn cjk_classification_covers_han_and_fullwidth_forms() {

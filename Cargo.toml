@@ -1,9 +1,14 @@
 [package]
 name = "canvat"
-version = "0.2.0-alpha.1"
+version = "0.2.0-alpha.2"
 edition = "2024"
 description = "Alpha-stage tiny grid-first character GUI framework with Direct2D, vector regions and terminal backends"
 license = "MIT"
+repository = "https://github.com/chemPolonium/canvat"
+homepage = "https://github.com/chemPolonium/canvat"
+readme = "README.md"
+keywords = ["gui", "tui", "direct2d", "terminal", "grid"]
+categories = ["gui"]
 
 [features]
 default = ["term", "window"]

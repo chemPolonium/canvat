@@ -1,6 +1,6 @@
 # canvat
 
-> **Alpha**：公开 API 尚不稳定，可能随时发生破坏性变更，不保留历史兼容层。详见仓库根目录 [`AGENTS.md`](AGENTS.md)。
+> **Alpha**：公开 API 尚不稳定，可能随时发生破坏性变更，不保留历史兼容层。详见仓库根目录 [`AGENTS.md`](AGENTS.md)。 English: [`README.en.md`](README.en.md).
 
 `canvat` 是一个**以字符网格为唯一坐标系**的轻量 GUI 框架，设计上受 TUI 启发：所有位置和尺寸都是字符格（cell），没有像素坐标，也没有复杂的控件树。核心库零第三方依赖；原生窗口后端使用 Direct2D + DirectWrite，终端后端使用 ANSI 转义序列。
 
@@ -10,6 +10,8 @@
 
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
+- **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、样式 `TextSpan`、最大行数与省略号截断；提供 `wrap_text` / `wrap_line_count` 等测量函数。
+- **轻量状态原语**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制等通用逻辑。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -197,6 +199,35 @@ canvas.polyline(&points);
 canvas.render(&mut view, Rect::new(2, 2, 20, 6), Style::new().fg(Color::hex(0x56CCF2)));
 ```
 
+### 自动换行、样式片段与测量
+
+```rust
+use canvat::{TextSpan, WrapOptions};
+
+// 单一样式：中文按字换行、英文按词换行，最多 3 行，超出显示省略号
+let rows = view.print_wrapped(
+    2, 4, 40,
+    "canvat 把界面看作字符网格：中文与 English 混排。",
+    Style::new().fg(Color::hex(0xD9E2F0)),
+    WrapOptions::new().max_lines(3).ellipsis("…"),
+);
+
+// 多样式片段（同一行内可混合颜色/粗体等）
+let spans = [
+    TextSpan::new("提示 ", Style::new().fg(Color::hex(0xFFD166)).bold()),
+    TextSpan::new("Details ", Style::new().fg(Color::hex(0x56CCF2))),
+    TextSpan::new("详情", Style::new().fg(Color::hex(0xD9E2F0))),
+];
+let rows = view.print_wrapped_spans(2, 8, 40, &spans, WrapOptions::new());
+
+// 仅测量
+let line_count = canvat::wrap_line_count("中英文混排测试", 12);
+```
+
+- 宽字符（CJK）可在任意两个字之间换行；拉丁单词尽量整体换到下一行，超长单词才强制拆分。
+- `\n` 强制换行；行尾空格被裁剪，换行后的行首空格被忽略。
+- 返回实际打印的行数，并受 `max_lines` 与视图剩余高度限制。
+
 ### 布局与辅助类型
 
 ```rust
@@ -213,6 +244,36 @@ let cols = canvat::layout_h(
 
 `Rect` 提供 `right`、`bottom`、`is_empty`、`area`、`contains`、`intersect`、`inset`、`inset_margins`、`offset` 等网格几何操作。
 
+### 列表与滚动状态原语
+
+`ListState` 与 `ScrollState` 只负责状态计算，不绑定具体绘制样式：
+
+```rust
+use canvat::{Key, ListState, Rect};
+
+let mut list = ListState::new(12); // 12 个条目
+list.set_viewport(4);              // 列表区域高度 4 行
+list.move_by(1, true);             // 向下移动，末尾环绕
+list.handle_key(Key::End, false);  // 支持 Up/Down/PageUp/PageDown/Home/End
+
+let list_rect = Rect::new(0, 2, 30, 4);
+for index in list.visible_range() {
+    let row_y = list_rect.y + (index - list.offset()) as u16;
+    // 用 index 绘制对应行，例如：
+    view.print(1, row_y, &items[index], Style::new());
+}
+
+// 鼠标命中与滚动条
+if let Some(index) = list.hit(list_rect, mouse.x, mouse.y) {
+    list.select(index);
+}
+if list.scrollbar_thumb().is_some() {
+    list.draw_scrollbar(view, scrollbar_rect, track_style, thumb_style);
+}
+```
+
+`ScrollState` 可单独用于文档/任意长内容，提供 `scroll_to`、`scroll_by`、`ensure_visible`、`visible_range`、`scrollbar_thumb` 和 `draw_scrollbar`。
+
 ## 后端与渲染
 
 ### 原生窗口后端（`window` feature，Windows）
@@ -222,11 +283,15 @@ let cols = canvat::layout_h(
   - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun`，缺少主字体字形的字符使用缓存的 `IDWriteTextLayout`；
   - 矢量图层：转换为 `ID2D1PathGeometry`，原生抗锯齿填充/描边。
 - **字体**：默认主字体族顺序 `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`，并把字号微调为整像素字符宽度，使字符格严格对齐。
-  - CJK 字符显式使用 fallback 字体族 `SimHei`（普通黑体）→ `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`，并将 CJK 基线与主字体基线对齐。
+  - `WindowConfig` 可配置：
+    - `font_family`（`.font_family("Consolas")`）：首选主字体；不可用时回退到内置候选链；
+    - `cjk_font_family`（`.cjk_font_family("SimHei")`）：首选 CJK fallback 字体；默认顺序 `SimHei`（普通黑体）→ `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`；
+    - `cjk_sizing`（`.cjk_sizing(CjkSizing::...)`）：`Fill`（默认，缩放 CJK 字体使 1em 恰好填满两个字符格）、`Center`（保持主字体字号，在双格内水平居中）、`Natural`（保持主字体字号，左对齐）。
+  - CJK 字形基线与主字体基线对齐。
 - **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 16）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
 - **整格窗口**：非最大化时客户区始终是 `cols × cell_w` 与 `rows × cell_h` 的整数倍，拖拽或程序改尺寸都会吸附到最近整格；最大化/全屏时铺满屏幕并用默认背景填充边缘。初始窗口会按主显示器工作区裁剪到能完整容纳的整格数。
 - **增量渲染**：`App::draw` 延迟到 `WM_PAINT`，多个事件合并为一帧；渲染目标保留上一帧内容，与上一帧 `Buffer` 差分后将变化区域合并为少量脏矩形局部重绘；无变化帧跳过绘制。首帧、尺寸/DPI 变化、规则变化、遮挡暴露、设备丢失或大部分网格变化时回退全量重绘。
-- **输入**：键盘（`WM_CHAR` 文本输入支持当前键盘布局与 UTF-16 代理对，虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）。
+- **输入**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）。
 - 设置环境变量 `CANVAT_PROFILE=1` 可每 40 帧向 stderr 输出平均耗时统计（plan / draw / update、full / regions / skip 次数）。
 
 ### 终端后端（`term` feature）
@@ -280,6 +345,8 @@ src/
   style.rs     Style 与 Mods
   rect.rs      Rect、Align、Constraint、layout_h / layout_v
   buffer.rs    Buffer、Cell、View 绘制 API、宽字符处理
+  text.rs      自动换行、TextSpan、WrapOptions、文本宽度/行数测量
+  widgets.rs   ScrollState / ListState 列表与滚动状态原语
   error.rs     Error / Result
   lines.rs     边界规则线 API
   vector.rs    矢量区域 API（VectorCanvas / Path / Fill / Stroke）

@@ -1,0 +1,135 @@
+# canvat
+
+[中文 README](README.md)
+
+> **Alpha**: the public API is unstable and may change without backward compatibility. See [`AGENTS.md`](AGENTS.md).
+
+`canvat` is a lightweight, grid-first character GUI framework inspired by TUIs. Every position and size is expressed in character cells; there are no pixel coordinates in the core. The core has zero third-party dependencies, with an optional Win32 **Direct2D + DirectWrite** window backend and an ANSI terminal backend.
+
+## Highlights
+
+- **Character grid & regions**: `Buffer` holds the screen, `View` is a clipped drawing surface; `View::region(rect)` creates sub-regions with local coordinates and automatic clipping.
+- **Text & CJK**: `print`, `print_spans`, `print_clipped`, `print_aligned`; CJK wide characters occupy two cells; `char_width` / `text_width` measure display widths.
+- **Wrapping & measurement**: `print_wrapped` / `print_wrapped_spans` wrap CJK per character and Latin per word, with styled `TextSpan`, `max_lines` and ellipsis truncation; `wrap_text` / `wrap_line_count` measure without drawing.
+- **Styles & backgrounds**: foreground/background colors, bold/dim/italic/underline/reversed, `fill_bg`, `fill_style`, `fill_char`, `fill_with`, horizontal/vertical gradients.
+- **Boundary grid rules**: `hline`, `vline`, `outline`, `grid` draw 1/2/3 px rules **on cell boundaries**, never consuming character cells.
+- **Real vector regions**: `View::vector(rect)` gives a vector canvas with lines, polylines, dashed lines, polygons, rectangles, rounded rectangles, circles, ellipses and custom Bézier `Path`s, rendered natively by Direct2D path geometries.
+- **Images & braille**: `Image` rendered to cells in half-block, ASCII or braille modes; `BrailleCanvas` for 2×4-dot cell graphics.
+- **State primitives**: `ScrollState` and `ListState` for selection, scrolling, viewport ranges, mouse hit testing and scrollbar drawing.
+- **Layout**: `Rect`, `Align`, `Constraint`, `layout_h`, `layout_v`.
+- **Errors**: fallible APIs return `canvat::Result<T>` with `canvat::Error::{Io, Message}`.
+
+## Quick start
+
+```rust
+use canvat::{App, Color, Context, Event, Key, Line, Rect, Style, View, WindowConfig};
+
+struct MyApp;
+
+impl App for MyApp {
+    fn update(&mut self, ctx: &mut Context, event: Event) {
+        if let Event::Key(k) = event
+            && (k.is_char('q') || matches!(k.key, Key::Esc))
+        {
+            ctx.quit();
+        }
+    }
+
+    fn draw(&mut self, view: &mut View<'_>) {
+        let w = view.width();
+        view.fill_gradient_v(view.rect(), Color::hex(0x05070B), Color::hex(0x0A111F));
+        view.print(2, 1, "HELLO GRID", Style::new().fg(Color::hex(0xFF9F1C)).bold());
+        view.print(2, 2, "你好，字符网格！", Style::new().fg(Color::hex(0xD7DEE9)));
+        let table = Rect::new(1, 4, w.saturating_sub(2), 10);
+        view.grid(table, &[0, 12, 24, table.w], &[0, 1, 2, 3], Line::thin(Color::hex(0x2A3E5E)));
+    }
+}
+
+fn main() -> canvat::Result<()> {
+    canvat::run_window_with(MyApp, WindowConfig::new("My App", 80, 24))
+}
+```
+
+## Examples
+
+```powershell
+# CANVAT PRO — Bloomberg-terminal style dashboard
+cargo run --example bloomberg
+cargo run --example bloomberg -- --terminal
+cargo run --example bloomberg -- --dump
+
+# Bilingual typesetting demo (CJK + Latin mixed layout)
+cargo run --example bilingual
+cargo run --example bilingual -- --terminal
+cargo run --example bilingual -- --dump --size=112x32
+
+# Common flags: --window / --terminal / --dump / --size=WxH
+```
+
+- **CANVAT PRO** (`examples/bloomberg.rs`, default 120×36): watchlist, real vector chart, order book, generated globe image, news, function keys and status bar. Keys: `↑/↓`/`J/K` select, `M`/`Tab` cycle image mode, `P` pause, `Q`/`Esc` quit; clicking a watchlist row selects it.
+- **Bilingual typesetting** (`examples/bilingual.rs`, default 112×32, minimum 90×26): mixed-width alignment, boundary-rule table, CJK/Latin word wrapping, term list + bilingual detail box, style samples, width examples and refresh meter. Keys: `↑/↓`/`J/K` select, `P` pause, `Q`/`Esc` quit; clicking a list row selects it.
+
+## Backends
+
+### Window backend (`window` feature, Windows)
+
+- **Direct2D + DirectWrite** via `ID2D1HwndRenderTarget` (hardware acceleration with WARP fallback); no GDI drawing APIs.
+  - Cell backgrounds, boundary rules, block elements and braille dots are Direct2D filled rectangles/dots.
+  - Text uses DirectWrite; glyph runs are batched by font variant and color, with cached `IDWriteTextLayout` fallback for missing glyphs.
+  - Vector layers become native `ID2D1PathGeometry` with anti-aliased fill/stroke.
+- **Fonts**:
+  - Primary candidates: `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`.
+  - CJK fallback candidates: `SimHei` → `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`.
+  - `WindowConfig` exposes `.font_family(..)`, `.cjk_font_family(..)` and `.cjk_sizing(CjkSizing::{Fill, Center, Natural})`; `Fill` (default) scales CJK glyphs so one em fills exactly two cells.
+  - Font size is adjusted so the primary monospace advance is an integer number of pixels, keeping text on the cell grid.
+- **DPI awareness**: Per-Monitor V2 by default (`dpi_aware = true`); `font_height` is in logical pixels at 96 DPI and scales with display DPI; `WM_DPICHANGED` rebuilds formats and metrics.
+- **Whole-cell window**: non-maximized client area is always an integer multiple of `cell_w × cell_h`; resizing snaps to whole cells; maximized windows fill the screen with whole cells.
+- **Incremental rendering**: `App::draw` is deferred to `WM_PAINT`; a retained target is diffed against the previous `Buffer` and only padded dirty rectangles are repainted; unchanged frames are skipped.
+- **Input**: Unicode text via `WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR`, function/navigation keys via virtual keys, mouse buttons/move/drag, wheel (`ScrollUp`/`ScrollDown`), clipboard paste (`WM_PASTE` / `Ctrl+V` → `Event::Paste(String)`).
+- Set `CANVAT_PROFILE=1` to print average frame timings every 40 frames to stderr.
+
+### Terminal backend (`term` feature)
+
+- Built on `crossterm`: alternate screen, 24-bit truecolor ANSI output, mouse capture (`RuntimeConfig::mouse`), bracketed paste (`Event::Paste`), resize events and synchronized updates.
+- Diffs each frame against the previous cell snapshot and emits only changed cells (skipping wide-character continuation cells); unchanged frames write nothing.
+- Boundary rules and pixel vector layers are ignored because terminals cannot draw between cells.
+
+## Feature flags
+
+| feature | contents | default |
+| --- | --- | --- |
+| `term` | ANSI terminal backend (`crossterm`) | yes |
+| `window` | Win32 window backend (`windows-sys` + `windows`: Direct2D / DirectWrite) | yes |
+| `image` | PNG / JPEG / GIF decoding via `image` crate (default features off) | no |
+
+The core library has no third-party dependencies:
+
+```toml
+canvat = { path = "...", default-features = false }
+canvat = { path = "...", default-features = false, features = ["term"] }
+canvat = { path = "...", default-features = false, features = ["window"] }
+```
+
+## Known limitations
+
+- Boundary rules and vector layers appear only in the native window backend; terminals and `--dump` show only the character layer.
+- The default vector viewbox uses cell units; because cells are not square, use `vector_with_viewbox` for isotropic coordinates.
+- `Stroke::width` is in device pixels and does not scale with the viewbox.
+- `fill_char` / `fill_with` accept single-width characters; use `print` / `print_spans` for CJK wide characters.
+- `View::clear` clears cells only; `Buffer::clear` clears cells, rules and vector layers; `Buffer::fill` replaces the whole buffer (cells, rules, vectors).
+- `Buffer::resize` keeps overlapping cells/rules; vector layers keep absolute cell coordinates and are clipped by the backend.
+- The window backend is Windows-only and expects Consolas plus one of the CJK fallback families to be installed (otherwise it falls back through the candidate lists).
+- No built-in widget toolkit (buttons, lists, tables, ...) — only lightweight state helpers and drawing primitives.
+- The window backend may defer/coalesce `App::draw` to `WM_PAINT` and skip unchanged frames.
+
+## Development
+
+```powershell
+cargo test --all-features --all-targets
+cargo clippy --all-targets --all-features
+cargo doc --no-deps --all-features
+```
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

@@ -17,7 +17,12 @@
 //!   [`View::fill_char`], [`View::fill_with`] (arbitrary per-cell backgrounds),
 //!   and horizontal/vertical background gradients.
 //! * **Text** — [`View::print`], [`View::print_spans`], [`View::print_clipped`],
-//!   [`View::print_aligned`], with CJK wide-character support.
+//!   [`View::print_aligned`], plus [`View::print_wrapped`] /
+//!   [`View::print_wrapped_spans`] for CJK/Latin wrapping with
+//!   [`TextSpan`], [`WrapOptions`] (line limits and ellipsis) and
+//!   [`wrap_text`] / [`wrap_line_count`] measurement helpers.
+//! * **List/scroll state** — [`ScrollState`] and [`ListState`] for selection,
+//!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing.
 //! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and
@@ -51,6 +56,10 @@
 //! * **Errors** — fallible APIs (backend startup, image loading/validation)
 //!   return [`Result<T>`] with the unified [`Error`] type (`Io` or `Message`).
 //!
+//! The native window backend is configured with [`WindowConfig`], including
+//! font family, CJK fallback family and how CJK glyphs fill their two-cell
+//! span (`Fill` / `Center` / `Natural`).
+//!
 //! ## Quick start
 //!
 //! ```
@@ -82,6 +91,8 @@ pub mod image;
 pub mod lines;
 pub mod rect;
 pub mod style;
+pub mod text;
+pub mod widgets;
 
 #[cfg(feature = "term")]
 pub mod term;
@@ -99,9 +110,11 @@ pub use image::{Image, ImageFit, ImageMode, ImageOptions};
 pub use lines::{Line, LineWeight};
 pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
 pub use style::{Mods, Style};
+pub use text::{TextSpan, WrapOptions, wrap_line_count, wrap_spans_line_count, wrap_text};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
+pub use widgets::{ListState, ScrollState};
 
 #[cfg(feature = "term")]
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
-pub use window::{WindowConfig, run_window, run_window_with};
+pub use window::{CjkSizing, WindowConfig, run_window, run_window_with};

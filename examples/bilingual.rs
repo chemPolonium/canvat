@@ -19,8 +19,8 @@
 //! Q / Esc quits. Clicking a term in the right-hand list selects it too.
 
 use canvat::{
-    Align, App, Buffer, Cell, Color, Context, Event, Key, KeyEvent, Line, MouseButton, MouseKind,
-    Rect, Style, View, char_width, text_width,
+    Align, App, Buffer, Cell, Color, Context, Event, Key, KeyEvent, Line, ListState, MouseButton,
+    MouseKind, Rect, Style, View, WrapOptions, text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ const ENTRIES: [Entry; 6] = [
 // ---------------------------------------------------------------------------
 
 struct BilingualApp {
-    selected: usize,
+    list: ListState,
     paused: bool,
     ticks: u64,
     frame: u64,
@@ -133,7 +133,7 @@ struct BilingualApp {
 impl BilingualApp {
     fn new() -> Self {
         Self {
-            selected: 0,
+            list: ListState::new(ENTRIES.len()),
             paused: false,
             ticks: 0,
             frame: 0,
@@ -146,11 +146,6 @@ impl BilingualApp {
             self.frame = self.frame.wrapping_add(1);
         }
     }
-
-    fn select(&mut self, delta: i32) {
-        let n = ENTRIES.len() as i32;
-        self.selected = ((self.selected as i32 + delta).rem_euclid(n)) as usize;
-    }
 }
 
 impl App for BilingualApp {
@@ -158,8 +153,15 @@ impl App for BilingualApp {
         match event {
             Event::Key(KeyEvent { key, ctrl, alt, .. }) if !ctrl && !alt => match key {
                 Key::Esc | Key::Char('q') | Key::Char('Q') => ctx.quit(),
-                Key::Up | Key::Char('k') | Key::Char('K') => self.select(-1),
-                Key::Down | Key::Char('j') | Key::Char('J') => self.select(1),
+                Key::Up | Key::Char('k') | Key::Char('K') => {
+                    self.list.move_by(-1, true);
+                }
+                Key::Down | Key::Char('j') | Key::Char('J') => {
+                    self.list.move_by(1, true);
+                }
+                Key::PageUp | Key::PageDown | Key::Home | Key::End => {
+                    self.list.handle_key(key, true);
+                }
                 Key::Char('p') | Key::Char('P') => self.paused = !self.paused,
                 _ => {}
             },
@@ -168,8 +170,13 @@ impl App for BilingualApp {
                     let (w, h) = (ctx.width, ctx.height);
                     if w >= MIN_W && h >= MIN_H {
                         let left_w = split_x(w);
-                        if m.x > left_w && (3..3 + ENTRIES.len() as u16).contains(&m.y) {
-                            self.selected = (m.y - 3) as usize;
+                        let main_bottom = h.saturating_sub(3);
+                        let viewport = main_bottom.saturating_sub(3).min(ENTRIES.len() as u16);
+                        self.list.set_viewport(viewport);
+                        let list_rect =
+                            Rect::new(left_w + 1, 3, w.saturating_sub(left_w + 1), viewport);
+                        if let Some(index) = self.list.hit(list_rect, m.x, m.y) {
+                            self.list.select(index);
                         }
                     }
                 }
@@ -189,95 +196,6 @@ impl App for BilingualApp {
 fn split_x(w: u16) -> u16 {
     let left = (u32::from(w) * 56 / 100) as u16;
     left.clamp(44, w.saturating_sub(34))
-}
-
-// ---------------------------------------------------------------------------
-// Drawing helpers
-// ---------------------------------------------------------------------------
-
-/// Greedy display-width text wrapper.
-///
-/// * CJK characters may break between any two characters.
-/// * Latin text is broken at spaces when possible, and hard-broken for words
-///   longer than the line.
-/// * `\n` always starts a new line.
-fn wrap_text(text: &str, width: u16) -> Vec<String> {
-    let max = width.max(1) as usize;
-    let mut lines: Vec<String> = Vec::new();
-    for para in text.split('\n') {
-        let mut line = String::new();
-        let mut line_w = 0usize;
-        // Byte offset just after the last space in `line`, used to avoid
-        // splitting a Latin word that could move to the next line intact.
-        let mut last_space: Option<usize> = None;
-        for ch in para.chars() {
-            let cw = char_width(ch) as usize;
-            if cw == 0 {
-                continue;
-            }
-            if !line.is_empty() && line_w + cw > max {
-                let last_is_word = line
-                    .chars()
-                    .last()
-                    .is_some_and(|c| c.is_ascii() && c != ' ');
-                if ch != ' '
-                    && ch.is_ascii()
-                    && last_is_word
-                    && let Some(break_at) = last_space
-                {
-                    let tail = line[break_at..].to_string();
-                    let head = line[..break_at].trim_end().to_string();
-                    lines.push(head);
-                    line = tail;
-                    line_w = text_width(&line) as usize;
-                    last_space = None;
-                }
-                if !line.is_empty() && line_w + cw > max {
-                    lines.push(line.trim_end().to_string());
-                    line.clear();
-                    line_w = 0;
-                    last_space = None;
-                }
-            }
-            if ch == ' ' {
-                if !line.is_empty() {
-                    line.push(' ');
-                    line_w += 1;
-                    last_space = Some(line.len());
-                }
-            } else {
-                line.push(ch);
-                line_w += cw;
-            }
-        }
-        if !line.trim_end().is_empty() {
-            lines.push(line.trim_end().to_string());
-        } else if para.is_empty() {
-            lines.push(String::new());
-        }
-    }
-    lines
-}
-
-/// Print wrapped text into `max_lines` rows starting at `(x, y)`.
-/// Returns the number of lines used.
-#[allow(clippy::too_many_arguments)]
-fn print_wrapped(
-    view: &mut View<'_>,
-    x: u16,
-    y: u16,
-    width: u16,
-    max_lines: u16,
-    text: &str,
-    style: Style,
-) -> u16 {
-    let lines = wrap_text(text, width);
-    let mut used = 0u16;
-    for line in lines.into_iter().take(max_lines as usize) {
-        view.print(x, y + used, &line, style);
-        used += 1;
-    }
-    used
 }
 
 fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
@@ -423,7 +341,7 @@ fn draw_left_panel(app: &BilingualApp, view: &mut View<'_>, left_w: u16, main_bo
         view.fill_bg(Rect::new(x, y, inner_w, 1), PANEL_HEAD);
         for i in 0..ENTRIES.len() {
             let ry = y + 1 + i as u16;
-            let bg = if i == app.selected {
+            let bg = if i == app.list.selected() {
                 SELECT_BG
             } else if i % 2 == 1 {
                 PANEL_ALT
@@ -442,7 +360,7 @@ fn draw_left_panel(app: &BilingualApp, view: &mut View<'_>, left_w: u16, main_bo
         view.print(cx2, y, "ENGLISH", st(MUTED).bold());
         for (i, e) in ENTRIES.iter().enumerate() {
             let ry = y + 1 + i as u16;
-            let selected = i == app.selected;
+            let selected = i == app.list.selected();
             view.print(
                 cx0,
                 ry,
@@ -473,17 +391,23 @@ fn draw_left_panel(app: &BilingualApp, view: &mut View<'_>, left_w: u16, main_bo
     let wrap_x = x + 1;
     let wrap_w = inner_w.saturating_sub(2).max(1);
     if y < main_bottom {
-        y += print_wrapped(view, wrap_x, y, wrap_w, main_bottom - y, INTRO_ZH, st(TEXT));
-    }
-    if y < main_bottom {
-        y += print_wrapped(
-            view,
+        y += view.print_wrapped(
             wrap_x,
             y,
             wrap_w,
-            main_bottom - y,
+            INTRO_ZH,
+            st(TEXT),
+            WrapOptions::new().max_lines(main_bottom - y),
+        );
+    }
+    if y < main_bottom {
+        y += view.print_wrapped(
+            wrap_x,
+            y,
+            wrap_w,
             INTRO_EN,
             st(MUTED),
+            WrapOptions::new().max_lines(main_bottom - y),
         );
     }
 
@@ -546,7 +470,7 @@ fn draw_left_panel(app: &BilingualApp, view: &mut View<'_>, left_w: u16, main_bo
 }
 
 fn draw_right_panel(
-    app: &BilingualApp,
+    app: &mut BilingualApp,
     view: &mut View<'_>,
     left_w: u16,
     w: u16,
@@ -578,13 +502,16 @@ fn draw_right_panel(
 
     section_title(view, inner_x, y, "术语列表", "TERMS");
     y += 1;
-    for (i, e) in ENTRIES.iter().enumerate() {
-        if y >= main_bottom {
-            break;
-        }
-        let selected = i == app.selected;
+    let list_rows = main_bottom.saturating_sub(y).min(ENTRIES.len() as u16);
+    app.list.set_viewport(list_rows);
+    let list_y = y;
+    let selected_index = app.list.selected();
+    for i in app.list.visible_range() {
+        let row_y = list_y + (i - app.list.offset()) as u16;
+        let e = &ENTRIES[i];
+        let selected = i == selected_index;
         let bg = if selected { SELECT_BG } else { PANEL_ALT };
-        view.fill_bg(Rect::new(panel_x, y, w - panel_x, 1), bg);
+        view.fill_bg(Rect::new(panel_x, row_y, w - panel_x, 1), bg);
         let marker = if selected { "▸" } else { " " };
         let marker_style = if selected { st(AMBER).bold() } else { st(DIM) };
         let key_style = if selected { st(AMBER).bold() } else { st(CYAN) };
@@ -593,16 +520,24 @@ fn draw_right_panel(
         } else {
             st(TEXT)
         };
-        view.print(inner_x, y, marker, marker_style);
-        view.print(inner_x + 2, y, e.key, key_style);
-        view.print(inner_x + 5, y, e.zh, zh_style);
+        view.print(inner_x, row_y, marker, marker_style);
+        view.print(inner_x + 2, row_y, e.key, key_style);
+        view.print(inner_x + 5, row_y, e.zh, zh_style);
         let sep_x = inner_x + 5 + text_width(e.zh) + 1;
         if sep_x + 3 < inner_x + inner_w {
-            view.print(sep_x, y, "·", st(DIM));
-            view.print(sep_x + 2, y, e.en, st(MUTED));
+            view.print(sep_x, row_y, "·", st(DIM));
+            view.print(sep_x + 2, row_y, e.en, st(MUTED));
         }
-        y += 1;
     }
+    if app.list.scrollbar_thumb().is_some() {
+        app.list.draw_scrollbar(
+            view,
+            Rect::new(w.saturating_sub(1), list_y, 1, list_rows),
+            st(DIM),
+            st(CYAN),
+        );
+    }
+    y = list_y + list_rows;
 
     // Details box.
     if y + 4 > main_bottom - 2 {
@@ -620,7 +555,7 @@ fn draw_right_panel(
     view.fill_bg(box_rect, DETAIL_BG);
     view.outline(box_rect, Line::thin(RULE_FAINT));
 
-    let e = &ENTRIES[app.selected];
+    let e = &ENTRIES[app.list.selected()];
     let cx = inner_x + 1;
     let cw = inner_w.saturating_sub(2).max(1);
     let mut cy = box_y;
@@ -638,13 +573,27 @@ fn draw_right_panel(
     );
     cy += 1;
     if cy < box_bottom {
-        cy += print_wrapped(view, cx, cy, cw, box_bottom - cy, e.zh_detail, st(TEXT));
+        cy += view.print_wrapped(
+            cx,
+            cy,
+            cw,
+            e.zh_detail,
+            st(TEXT),
+            WrapOptions::new().max_lines(box_bottom - cy),
+        );
     }
     if cy < box_bottom {
         cy += 1;
     }
     if cy < box_bottom {
-        cy += print_wrapped(view, cx, cy, cw, box_bottom - cy, e.en_detail, st(MUTED));
+        cy += view.print_wrapped(
+            cx,
+            cy,
+            cw,
+            e.en_detail,
+            st(MUTED),
+            WrapOptions::new().max_lines(box_bottom - cy),
+        );
     }
 
     // Style samples when there is room left inside the box.
@@ -724,7 +673,7 @@ fn draw_footer(app: &BilingualApp, view: &mut View<'_>, w: u16, _h: u16, footer_
             ("退出 Quit", st(TEXT)),
         ],
     );
-    let sel = &ENTRIES[app.selected];
+    let sel = &ENTRIES[app.list.selected()];
     let tag = format!("已选 SELECTED: {} {}", sel.key, sel.zh);
     let sw = text_width(&tag);
     if w > sw + 48 {
@@ -905,36 +854,4 @@ fn run_dump(w: u16, h: u16) {
         out.push('\n');
     }
     print!("{out}");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::wrap_text;
-    use canvat::text_width;
-
-    #[test]
-    fn wraps_mixed_text_by_display_width() {
-        let lines = wrap_text("canvat 中英混排 demo", 10);
-        assert!(lines.iter().all(|l| text_width(l) <= 10));
-        assert!(lines.iter().all(|l| l == l.trim()));
-        let joined: String = lines.iter().map(|l| l.replace(' ', "")).collect();
-        assert_eq!(joined, "canvat中英混排demo");
-    }
-
-    #[test]
-    fn wraps_english_at_word_boundaries() {
-        assert_eq!(wrap_text("alpha beta gamma", 10), ["alpha beta", "gamma"]);
-        assert_eq!(
-            wrap_text("supercalifragilistic", 8),
-            ["supercal", "ifragili", "stic"]
-        );
-    }
-
-    #[test]
-    fn wraps_cjk_anywhere_and_honors_newlines() {
-        assert_eq!(
-            wrap_text("中英文混排测试\nABC", 6),
-            ["中英文", "混排测", "试", "ABC"]
-        );
-    }
 }
