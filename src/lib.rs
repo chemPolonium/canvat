@@ -23,6 +23,9 @@
 //!   [`wrap_text`] / [`wrap_line_count`] measurement helpers.
 //! * **List/scroll state** — [`ScrollState`] and [`ListState`] for selection,
 //!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing.
+//! * **Text input state** — [`TextInputState`] for single-line and multi-line
+//!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
+//!   selection, cursor movement, viewport scrolling and blink timing.
 //! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and
@@ -88,6 +91,7 @@ pub mod buffer;
 pub mod color;
 pub mod error;
 pub mod image;
+pub mod input;
 pub mod lines;
 pub mod rect;
 pub mod style;
@@ -107,10 +111,14 @@ pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
 pub use error::{Error, Result};
 pub use image::{Image, ImageFit, ImageMode, ImageOptions};
+pub use input::TextInputState;
 pub use lines::{Line, LineWeight};
 pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
 pub use style::{Mods, Style};
-pub use text::{TextSpan, WrapOptions, wrap_line_count, wrap_spans_line_count, wrap_text};
+pub use text::{
+    TextSpan, WhitespaceMode, WrapOptions, wrap_line_count, wrap_line_count_with,
+    wrap_spans_line_count, wrap_text, wrap_text_with,
+};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{ListState, ScrollState};
 

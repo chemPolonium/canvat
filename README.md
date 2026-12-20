@@ -10,8 +10,8 @@
 
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
-- **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、样式 `TextSpan`、最大行数与省略号截断；提供 `wrap_text` / `wrap_line_count` 等测量函数。
-- **轻量状态原语**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制等通用逻辑。
+- **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
+- **轻量状态原语**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行文本编辑、Unicode 簇光标移动、选区、粘贴、视口滚动与光标闪烁。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -93,6 +93,27 @@ cargo run --example bilingual -- --window --size=112x32
 ```
 
 控制：`↑`/`↓` 或 `J`/`K` 选择术语，鼠标点击列表条目，`P` 暂停/继续刷新，`Q`/`Esc` 退出。默认尺寸 112×32 格，最低 90×26 格。
+
+### 交互式输入 — Interactive Input（`examples/input.rs`）
+
+![Interactive input demo](assets/input.png)
+
+演示 `TextInputState` + `ListState`：
+
+```powershell
+cargo run --example input
+cargo run --example input -- --terminal
+cargo run --example input -- --dump --size=96x22
+cargo run --example input -- --window --size=96x22
+```
+
+- 可编辑搜索框：支持中文 / English / Emoji、选择与光标闪烁、横向滚动；
+- 根据输入实时过滤右侧中英命令列表（匹配中文、English 或描述）；
+- `↑`/`↓`、`PageUp`/`PageDown` 选择结果，`Enter` 执行所选条目；
+- `Ctrl+U` 清空输入，`Ctrl+V` 或 `WM_PASTE` 粘贴剪贴板文本，`Esc` 清空输入/为空时退出；
+- 鼠标点击选中结果；结果超出视口时显示并绘制滚动条。
+
+默认尺寸 96×22 格，最低 72×18 格。
 
 两个示例都支持：
 
@@ -225,8 +246,34 @@ let line_count = canvat::wrap_line_count("中英文混排测试", 12);
 ```
 
 - 宽字符（CJK）可在任意两个字之间换行；拉丁单词尽量整体换到下一行，超长单词才强制拆分。
-- `\n` 强制换行；行尾空格被裁剪，换行后的行首空格被忽略。
+- **CJK 禁则**：常见闭标点（`。，、；：！？）》」』` 等）不会出现在行首，开标点（`（《「『` 等）不会留在行尾，会连同相邻字符一起移到下一行。
+- `WhitespaceMode`：`Preserve`（保留行内空格）、`Collapse`（连续空格/制表符折叠为一个空格）、`Ignore`（忽略所有空白）。
+- `tab_width`：制表位宽度（默认 4 格，`0` 忽略制表符），`\t` 按当前列展开到下一个制表位。
+- `ellipsis_style`：省略号可继承最后一个保留字符的样式，也可显式指定样式。
+- 组合字符（combining marks）、变体选择符、emoji 修饰符与 ZWJ 序列会作为完整簇保留，不会被拆行或单独丢弃。
+- 超出 `max_lines` 时截断并追加 `ellipsis`（如 `"…"`）；`wrap_text_with` / `wrap_line_count_with` 可使用相同 `WrapOptions` 进行测量。
 - 返回实际打印的行数，并受 `max_lines` 与视图剩余高度限制。
+
+### 文本输入状态（`TextInputState`）
+
+`TextInputState` 提供单行 / 多行输入框所需的编辑状态，不绑定具体绘制样式：
+
+```rust
+use canvat::{KeyEvent, TextInputState};
+
+let mut input = TextInputState::new();       // 默认单行；.multiline(true) 启用多行
+let handled = input.handle_key(key_event, ticks); // 字符输入、方向键、Home/End、删除、Ctrl+A 等
+input.insert("粘贴的文本");                    // 或 Event::Paste 中调用 input.paste(&text)
+input.set_viewport(40, 1);                    // 视口尺寸（字符格），自动滚动保持光标可见
+```
+
+- 光标与选区以 **字符索引** 表示：`cursor()`、`selection()`、`selected_text()`、`select_all()`、`select_range(start, end)`。
+- 编辑：`insert` / `paste` / `backspace` / `delete` / `delete_word_left` / `delete_word_right`（支持选区替换）。
+- 移动：`move_left` / `move_right` / `move_word` / `move_line_edge` / `move_vertical`，以及 `handle_key` 键盘映射。
+- Unicode 簇处理：CJK 宽字符、组合字符、emoji 修饰符、ZWJ 序列整体移动/删除；多行模式支持逻辑行上下移动并保持显示列。
+- 视口：`set_viewport(width, height)`、`ensure_cursor_visible()`、`scroll_row()`、`scroll_col()`、`cursor_row()`、`cursor_col()`；横向滚动对齐到字符簇边界，不截断宽字形。
+- 光标闪烁：`touch(ticks)` 重置计时，`cursor_visible(ticks, half_period)` 返回当前是否显示；编辑操作自动处理选区与视口。
+- 单行模式下粘贴的换行转为空格，制表符转为 4 个空格；多行模式 `\r\n` / `\r` 归一为 `\n`。
 
 ### 布局与辅助类型
 
@@ -345,8 +392,9 @@ src/
   style.rs     Style 与 Mods
   rect.rs      Rect、Align、Constraint、layout_h / layout_v
   buffer.rs    Buffer、Cell、View 绘制 API、宽字符处理
-  text.rs      自动换行、TextSpan、WrapOptions、文本宽度/行数测量
+  text.rs      自动换行、TextSpan、WrapOptions、CJK 禁则、制表位、测量
   widgets.rs   ScrollState / ListState 列表与滚动状态原语
+  input.rs     TextInputState 文本输入/编辑状态
   error.rs     Error / Result
   lines.rs     边界规则线 API
   vector.rs    矢量区域 API（VectorCanvas / Path / Fill / Stroke）
@@ -358,9 +406,11 @@ src/
 examples/
   bloomberg.rs CANVAT PRO 彭博终端风格演示
   bilingual.rs 中英文混排演示
+  input.rs     交互式文本输入与过滤列表演示
 assets/
   screenshot.png
   bilingual.png
+  input.png
 ```
 
 ## 已知限制与注意事项

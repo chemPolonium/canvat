@@ -10,7 +10,8 @@
 
 - **Character grid & regions**: `Buffer` holds the screen, `View` is a clipped drawing surface; `View::region(rect)` creates sub-regions with local coordinates and automatic clipping.
 - **Text & CJK**: `print`, `print_spans`, `print_clipped`, `print_aligned`; CJK wide characters occupy two cells; `char_width` / `text_width` measure display widths.
-- **Wrapping & measurement**: `print_wrapped` / `print_wrapped_spans` wrap CJK per character and Latin per word, with styled `TextSpan`, `max_lines` and ellipsis truncation; `wrap_text` / `wrap_line_count` measure without drawing.
+- **Wrapping & measurement**: `print_wrapped` / `print_wrapped_spans` wrap CJK per character and Latin per word, with CJK kinsoku punctuation rules, styled `TextSpan`, `max_lines` and styled ellipsis truncation, `WhitespaceMode` (`Preserve` / `Collapse` / `Ignore`), configurable tab stops, and combining-mark / ZWJ cluster preservation; `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_line_count_with` measure without drawing.
+- **Text input state**: `TextInputState` for single-line and multi-line editing with Unicode cluster cursor movement (CJK, combining marks, emoji ZWJ), selection (`selection`, `selected_text`, `select_all`, `select_range`), paste, horizontal/vertical viewport scrolling and blink timing.
 - **Styles & backgrounds**: foreground/background colors, bold/dim/italic/underline/reversed, `fill_bg`, `fill_style`, `fill_char`, `fill_with`, horizontal/vertical gradients.
 - **Boundary grid rules**: `hline`, `vline`, `outline`, `grid` draw 1/2/3 px rules **on cell boundaries**, never consuming character cells.
 - **Real vector regions**: `View::vector(rect)` gives a vector canvas with lines, polylines, dashed lines, polygons, rectangles, rounded rectangles, circles, ellipses and custom Bézier `Path`s, rendered natively by Direct2D path geometries.
@@ -68,6 +69,7 @@ cargo run --example bilingual -- --dump --size=112x32
 
 - **CANVAT PRO** (`examples/bloomberg.rs`, default 120×36): watchlist, real vector chart, order book, generated globe image, news, function keys and status bar. Keys: `↑/↓`/`J/K` select, `M`/`Tab` cycle image mode, `P` pause, `Q`/`Esc` quit; clicking a watchlist row selects it.
 - **Bilingual typesetting** (`examples/bilingual.rs`, default 112×32, minimum 90×26): mixed-width alignment, boundary-rule table, CJK/Latin word wrapping, term list + bilingual detail box, style samples, width examples and refresh meter. Keys: `↑/↓`/`J/K` select, `P` pause, `Q`/`Esc` quit; clicking a list row selects it.
+- **Interactive input** (`examples/input.rs`, default 96×22, minimum 72×18): editable search field with Chinese/English/emoji editing, cursor blink, selection and horizontal scrolling; live filtering of a bilingual command list; keyboard/mouse navigation, scrolling and scrollbar; clipboard paste (`Ctrl+V` / `WM_PASTE` or terminal bracketed paste) and `Enter` to run the selected command. Keys: type to filter, `↑/↓`/`PageUp`/`PageDown` select, `Enter` run, `Ctrl+U` clear, `Esc` clear or quit.
 
 ## Backends
 

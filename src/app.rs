@@ -134,7 +134,7 @@ pub enum Event {
     Key(KeyEvent),
     /// Mouse action.
     Mouse(MouseEvent),
-    /// Pasted text (terminal backend).
+    /// Pasted text (terminal bracketed paste or window clipboard paste).
     Paste(String),
     /// The character grid was resized to `(cols, rows)`.
     Resize(u16, u16),
