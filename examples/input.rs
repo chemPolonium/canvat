@@ -3,6 +3,9 @@
 //! Showcases `TextInputState` and `ListState`:
 //! * editable single-line search input with Unicode editing (CJK, combining
 //!   marks, emoji ZWJ clusters), selection, cursor blink and horizontal scroll,
+//! * inline IME raw-input display (Chinese pinyin / shuangpin preedit) rendered
+//!   inside the input field in the app's font, with the native candidate box
+//!   following the caret,
 //! * live bilingual filtering of a command list (中文 / English / description),
 //! * keyboard navigation, mouse selection, scrolling and scrollbar,
 //! * clipboard paste through `Event::Paste` (window `Ctrl+V` / `WM_PASTE` and
@@ -264,6 +267,12 @@ impl App for InputDemoApp {
                 self.input.touch(ctx.ticks);
                 self.message.clear();
                 self.refilter(true);
+            }
+            Event::Composition(text) => {
+                // Native IME preedit is drawn inline by `TextInputState::render`
+                // in the app's own font and style (default: underlined).
+                self.input.set_composition(text.unwrap_or_default());
+                self.input.touch(ctx.ticks);
             }
             Event::Mouse(m) => {
                 let in_input = ctx.width >= MIN_W

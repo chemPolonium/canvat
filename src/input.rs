@@ -7,7 +7,7 @@
 //! as single clusters.
 
 use crate::app::{Key, KeyEvent};
-use crate::buffer::{View, char_width};
+use crate::buffer::{View, char_width, text_width};
 use crate::rect::Rect;
 use crate::style::Style;
 
@@ -303,6 +303,9 @@ pub struct TextInputOptions<'a> {
     /// Optional background style; when set, the whole input rectangle is
     /// cleared with spaces in this style before drawing.
     pub background: Option<Style>,
+    /// Style for IME composition (preedit) text drawn inline at the caret.
+    /// `None` uses `text_style` with an underline.
+    pub composition_style: Option<Style>,
 }
 
 impl Default for TextInputOptions<'_> {
@@ -317,6 +320,7 @@ impl Default for TextInputOptions<'_> {
             mask: None,
             blink_half_period: 5,
             background: None,
+            composition_style: None,
         }
     }
 }
@@ -366,6 +370,12 @@ impl<'a> TextInputOptions<'a> {
         self.background = Some(style);
         self
     }
+
+    /// Set a custom style for IME composition (preedit) text.
+    pub const fn composition_style(mut self, style: Style) -> Self {
+        self.composition_style = Some(style);
+        self
+    }
 }
 
 /// Metrics returned by [`TextInputState::render`].
@@ -405,6 +415,9 @@ pub struct TextInputState {
     viewport_w: u16,
     viewport_h: u16,
     last_activity_tick: u64,
+    /// Active IME composition (preedit) drawn inline at the caret; empty when
+    /// not composing.
+    composition: String,
 }
 
 impl Default for TextInputState {
@@ -428,6 +441,7 @@ impl TextInputState {
             viewport_w: 0,
             viewport_h: 0,
             last_activity_tick: 0,
+            composition: String::new(),
         }
     }
 
@@ -478,14 +492,40 @@ impl TextInputState {
     }
 
     /// Replace the text (normalized for the current input mode), clear the
-    /// selection and move the cursor to the end.
+    /// selection and IME composition, and move the cursor to the end.
     pub fn set_text(&mut self, text: impl AsRef<str>) {
         self.text = self.normalize(text.as_ref());
         self.cursor = char_count(&self.text);
         self.anchor = None;
         self.scroll_row = 0;
         self.scroll_col = 0;
+        self.composition.clear();
         self.ensure_cursor_visible();
+    }
+
+    /// Set the IME composition (preedit) text shown inline at the caret
+    /// without modifying [`text`](Self::text). An empty string clears it.
+    ///
+    /// Usually called from an [`Event::Composition`](crate::Event::Composition)
+    /// handler; [`TextInputState::render`] draws it at the cursor using
+    /// [`TextInputOptions::composition_style`] (by default the text style with
+    /// an underline) and keeps the candidate window beside it.
+    pub fn set_composition(&mut self, text: impl Into<String>) {
+        self.composition = text.into();
+    }
+
+    /// Clear the IME composition (preedit) text.
+    pub fn clear_composition(&mut self) {
+        self.composition.clear();
+    }
+
+    /// Active IME composition (preedit) text, if any.
+    pub fn composition(&self) -> Option<&str> {
+        if self.composition.is_empty() {
+            None
+        } else {
+            Some(&self.composition)
+        }
     }
 
     /// Cursor position as a Unicode scalar index (`0..=char_count`).
@@ -571,6 +611,7 @@ impl TextInputState {
     /// spaces; in multi-line mode `\r\n` / `\r` are normalized to `\n`.
     pub fn insert(&mut self, text: &str) {
         let insert = self.normalize(text);
+        self.composition.clear();
         if insert.is_empty() {
             self.delete_selection();
             return;
@@ -970,8 +1011,11 @@ impl TextInputState {
     /// Render the input into `rect` using `options`, updating the viewport and
     /// scroll offsets automatically.
     ///
-    /// Reports the caret cell through [`View::set_ime_position`] so the native
-    /// window backend keeps IME composition/candidate windows on the cursor.
+    /// Draws active IME composition text inline at the caret using
+    /// [`TextInputOptions::composition_style`] (default: text style with an
+    /// underline), shifting the remaining text to the right, and reports the
+    /// preedit end (or caret) through [`View::set_ime_position`] so the native
+    /// window backend keeps the IME candidate window beside it.
     /// Returns cursor position (relative to `rect`) and scroll metrics.
     pub fn render(
         &mut self,
@@ -998,30 +1042,7 @@ impl TextInputState {
         let (soft, width) = self.effective_wrap();
         let lines = visual_lines(&chars, width, soft);
         let selection = self.selection();
-
-        if self.text.is_empty() {
-            if let Some(placeholder) = options.placeholder {
-                let px = if field.width() > 1 { 1 } else { 0 };
-                field.print(px, 0, placeholder, options.placeholder_style);
-            }
-        } else {
-            let visible_h = field.height() as usize;
-            for row in 0..visible_h {
-                let Some(line) = lines.get(self.scroll_row + row) else {
-                    break;
-                };
-                render_input_line(
-                    &mut field,
-                    row as u16,
-                    *line,
-                    &chars,
-                    selection,
-                    if soft { 0 } else { self.scroll_col },
-                    options,
-                );
-            }
-        }
-
+        let composition = self.composition.clone();
         let (line_idx, _, col) =
             layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up);
         let cursor_row = line_idx.saturating_sub(self.scroll_row);
@@ -1031,9 +1052,50 @@ impl TextInputState {
             col.saturating_sub(self.scroll_col)
         };
         let cursor_row_u16 = cursor_row.min(u16::MAX as usize) as u16;
-        // Keep the IME candidate/composition window anchored at the caret.
-        field.set_ime_position(cursor_col, cursor_row_u16);
-        if self.cursor_visible(ticks, options.blink_half_period)
+
+        if self.text.is_empty() && composition.is_empty() {
+            if let Some(placeholder) = options.placeholder {
+                let px = if field.width() > 1 { 1 } else { 0 };
+                field.print(px, 0, placeholder, options.placeholder_style);
+            }
+        } else {
+            let preedit_style = options
+                .composition_style
+                .unwrap_or_else(|| options.text_style.underline());
+            let visible_h = field.height() as usize;
+            for row in 0..visible_h {
+                let abs_line = self.scroll_row + row;
+                let Some(line) = lines.get(abs_line) else {
+                    break;
+                };
+                let preedit = if !composition.is_empty() && abs_line == line_idx {
+                    Some((self.cursor, composition.as_str(), preedit_style))
+                } else {
+                    None
+                };
+                render_input_line(
+                    &mut field,
+                    row as u16,
+                    *line,
+                    &chars,
+                    selection,
+                    if soft { 0 } else { self.scroll_col },
+                    options,
+                    preedit,
+                );
+            }
+        }
+
+        // Anchor the IME candidate window at the end of the inline preedit
+        // (or the caret when not composing).
+        let comp_w = if composition.is_empty() {
+            0
+        } else {
+            text_width(&composition)
+        };
+        field.set_ime_position(cursor_col.saturating_add(comp_w), cursor_row_u16);
+        if composition.is_empty()
+            && self.cursor_visible(ticks, options.blink_half_period)
             && cursor_row < field.height() as usize
             && cursor_col < field.width()
         {
@@ -1150,6 +1212,63 @@ fn push_run(runs: &mut Vec<(String, Style)>, ch: char, style: Style) {
     }
 }
 
+fn emit_cluster<I>(
+    runs: &mut Vec<(String, Style)>,
+    start_x: &mut u16,
+    col: &mut u16,
+    scroll: u16,
+    width: u16,
+    style: Style,
+    glyphs: I,
+) where
+    I: IntoIterator<Item = char>,
+{
+    if width == 0 {
+        return;
+    }
+    let next = col.saturating_add(width);
+    if *col < scroll {
+        if next > scroll {
+            // A wide cluster partially scrolled out; start subsequent runs
+            // at the correct horizontal offset, leaving its clipped part
+            // blank.
+            *start_x = next - scroll;
+        }
+        *col = next;
+        return;
+    }
+    for ch in glyphs {
+        push_run(runs, ch, style);
+    }
+    *col = next;
+}
+
+fn render_preedit(
+    runs: &mut Vec<(String, Style)>,
+    start_x: &mut u16,
+    col: &mut u16,
+    scroll: u16,
+    text: &str,
+    style: Style,
+) {
+    for ch in text.chars() {
+        let width = char_width(ch);
+        if width == 0 {
+            continue;
+        }
+        emit_cluster(
+            runs,
+            start_x,
+            col,
+            scroll,
+            width,
+            style,
+            std::iter::once(ch),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_input_line(
     field: &mut View<'_>,
     row_y: u16,
@@ -1158,24 +1277,22 @@ fn render_input_line(
     selection: Option<(usize, usize)>,
     scroll: u16,
     options: &TextInputOptions<'_>,
+    preedit: Option<(usize, &str, Style)>,
 ) {
     let mut runs: Vec<(String, Style)> = Vec::new();
     let mut col = 0u16;
     let mut start_x = 0u16;
+    let mut preedit_done = false;
     for (cs, ce, cw) in line_clusters(chars, line.start, line.end) {
         if cw == 0 {
             continue;
         }
-        let next = col.saturating_add(cw);
-        if col < scroll {
-            if next > scroll {
-                // A wide cluster partially scrolled out; start subsequent runs
-                // at the correct horizontal offset, leaving its clipped part
-                // blank.
-                start_x = next - scroll;
-            }
-            col = next;
-            continue;
+        if let Some((at, text, style)) = preedit
+            && !preedit_done
+            && cs >= at
+        {
+            render_preedit(&mut runs, &mut start_x, &mut col, scroll, text, style);
+            preedit_done = true;
         }
         let selected = selection.is_some_and(|(a, b)| cs < b && ce > a);
         let style = if selected {
@@ -1184,15 +1301,31 @@ fn render_input_line(
             options.text_style
         };
         if let Some(mask) = options.mask {
-            for _ in 0..cw {
-                push_run(&mut runs, mask, style);
-            }
+            emit_cluster(
+                &mut runs,
+                &mut start_x,
+                &mut col,
+                scroll,
+                cw,
+                style,
+                std::iter::repeat_n(mask, cw as usize),
+            );
         } else {
-            for &ch in &chars[cs..ce] {
-                push_run(&mut runs, ch, style);
-            }
+            emit_cluster(
+                &mut runs,
+                &mut start_x,
+                &mut col,
+                scroll,
+                cw,
+                style,
+                chars[cs..ce].iter().copied(),
+            );
         }
-        col = next;
+    }
+    if let Some((_, text, style)) = preedit
+        && !preedit_done
+    {
+        render_preedit(&mut runs, &mut start_x, &mut col, scroll, text, style);
     }
     let refs: Vec<(&str, Style)> = runs.iter().map(|(s, st)| (s.as_str(), *st)).collect();
     if !refs.is_empty() {
@@ -1476,5 +1609,89 @@ mod tests {
             input.render(&mut v, Rect::new(0, 0, 8, 1), 5, &opts);
         }
         assert_ne!(buf.cell(3, 0).style, cur_style);
+    }
+
+    #[test]
+    fn render_draws_inline_composition_and_shifts_suffix() {
+        use crate::buffer::Buffer;
+        use crate::color::Color;
+        use crate::rect::Rect;
+        use crate::style::Mods;
+
+        let text_style = Style::new().fg(Color::rgb(1, 2, 3));
+        let sel_style = Style::new().fg(Color::rgb(4, 5, 6)).bg(Color::rgb(7, 8, 9));
+        let ph_style = Style::new().fg(Color::rgb(10, 11, 12));
+        let cur_style = Style::new()
+            .fg(Color::rgb(13, 14, 15))
+            .bg(Color::rgb(30, 31, 32));
+        let bg = Style::new().bg(Color::rgb(20, 21, 22));
+        let opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .background(bg)
+            .placeholder("hint")
+            .blink_half_period(0);
+
+        // Empty input with active composition: placeholder is hidden, the
+        // preedit uses the text style with an underline, and the candidate
+        // anchor sits after the preedit.
+        let mut input = TextInputState::new();
+        input.set_composition("ni'hao");
+        assert_eq!(input.composition(), Some("ni'hao"));
+        let mut buf = Buffer::new(12, 1);
+        {
+            let mut v = buf.view();
+            let m = input.render(&mut v, Rect::new(0, 0, 10, 1), 0, &opts);
+            assert_eq!(m.cursor_row, 0);
+            assert_eq!(m.cursor_col, 0);
+        }
+        for (i, ch) in "ni'hao".chars().enumerate() {
+            let cell = buf.cell(i as u16, 0);
+            assert_eq!(cell.ch, ch);
+            assert_eq!(cell.style.fg, text_style.fg);
+            assert_eq!(cell.style.bg, bg.bg);
+            assert!(cell.style.mods.contains(Mods::UNDERLINE));
+        }
+        assert_eq!(buf.cell(6, 0).ch, ' ');
+        assert_ne!(buf.cell(6, 0).style.bg, cur_style.bg); // no block cursor
+        assert_eq!(buf.ime_position(), Some((6, 0)));
+
+        // Composition inserted mid-text shifts the remaining text and can use
+        // a custom composition style.
+        let custom = Style::new()
+            .fg(Color::rgb(40, 41, 42))
+            .bg(Color::rgb(50, 51, 52))
+            .italic();
+        input.set_text("abcd");
+        assert_eq!(input.composition(), None);
+        assert!(input.move_left(false));
+        assert!(input.move_left(false));
+        assert_eq!(input.cursor(), 2);
+        input.set_composition("XY");
+        let opts2 = opts.clone().composition_style(custom);
+        let mut buf = Buffer::new(12, 1);
+        {
+            let mut v = buf.view();
+            let m = input.render(&mut v, Rect::new(0, 0, 10, 1), 0, &opts2);
+            assert_eq!(m.cursor_col, 2);
+        }
+        let row: Vec<char> = (0..6).map(|x| buf.cell(x, 0).ch).collect();
+        assert_eq!(row, ['a', 'b', 'X', 'Y', 'c', 'd']);
+        assert_eq!(buf.cell(2, 0).style.fg, custom.fg);
+        assert_eq!(buf.cell(2, 0).style.bg, custom.bg);
+        assert!(buf.cell(2, 0).style.mods.contains(Mods::ITALIC));
+        assert_eq!(buf.ime_position(), Some((4, 0)));
+
+        // Clearing composition restores the original rendering and anchor.
+        input.clear_composition();
+        let mut buf = Buffer::new(12, 1);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, Rect::new(0, 0, 10, 1), 0, &opts);
+        }
+        assert_eq!(buf.cell(1, 0).ch, 'b');
+        assert_eq!(buf.cell(2, 0).ch, ' '); // block cursor sits on 'c'
+        assert_eq!(buf.cell(2, 0).style, cur_style);
+        assert_eq!(buf.cell(3, 0).ch, 'd');
+        assert_eq!(buf.ime_position(), Some((2, 0)));
     }
 }

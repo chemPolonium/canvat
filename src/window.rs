@@ -43,10 +43,14 @@
 //! a border, Windows Snap, or `SetWindowPos`. Maximized windows fill the
 //! screen and render as many whole cells as fit.
 //!
-//! IME composition and candidate windows follow the text caret: each frame can
-//! report the caret cell with [`crate::View::set_ime_position`] (done
-//! automatically by [`crate::TextInputState::render`]) and the window backend
-//! anchors the IME windows there through `ImmSetCompositionWindow` and
+//! IME input is rendered inline in the character grid: the backend hides the
+//! default small composition window, reads the IME composition string and
+//! delivers [`Event::Composition`] so the application can draw the preedit
+//! with its own font (done automatically by
+//! [`crate::TextInputState::set_composition`] + [`crate::TextInputState::render`]).
+//! Result strings are committed as character events. The native candidate
+//! window stays enabled and follows the anchor cell reported by
+//! [`crate::View::set_ime_position`] through `ImmSetCompositionWindow` and
 //! `ImmSetCandidateWindow`.
 
 use std::cell::{Cell as StdCell, RefCell};
@@ -194,6 +198,12 @@ unsafe extern "system" {
     fn ImmReleaseContext(hwnd: HWND, himc: *mut core::ffi::c_void) -> i32;
     fn ImmSetCompositionWindow(himc: *mut core::ffi::c_void, form: *const CompositionForm) -> i32;
     fn ImmSetCandidateWindow(himc: *mut core::ffi::c_void, form: *const CandidateForm) -> i32;
+    fn ImmGetCompositionStringW(
+        himc: *mut core::ffi::c_void,
+        index: u32,
+        buf: *mut core::ffi::c_void,
+        len: u32,
+    ) -> i32;
 }
 
 const TIMER_ID: usize = 1;
@@ -201,10 +211,15 @@ const WM_PASTE: u32 = 0x0302;
 const WM_CHAR: u32 = 0x0102;
 const WM_IME_CHAR: u32 = 0x0286;
 const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
+const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
 const WM_IME_COMPOSITION: u32 = 0x010F;
+const WM_IME_SETCONTEXT: u32 = 0x0281;
 const WM_UNICHAR: u32 = 0x0109;
 const CFS_POINT: u32 = 0x0002;
 const CFS_EXCLUDE: u32 = 0x0080;
+const GCS_COMPSTR: u32 = 0x0008;
+const GCS_RESULTSTR: u32 = 0x0800;
+const ISC_SHOWUICOMPOSITIONWINDOW: u32 = 0x8000_0000;
 const CF_UNICODETEXT: u32 = 13;
 const GWL_STYLE: i32 = -16;
 const SWP_FRAMECHANGED: u32 = 0x0020;
@@ -2650,6 +2665,42 @@ impl<A: App> WindowState<A> {
         }
     }
 
+    /// Commit a string produced by the IME as printable character events.
+    fn dispatch_ime_result(&mut self, text: &str) {
+        for ch in text.chars() {
+            if ch == '\r' || ch == '\n' || ch == '\t' || ch >= ' ' && ch != '\x7f' {
+                self.dispatch(Event::Key(KeyEvent {
+                    key: Key::Char(ch),
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                }));
+            }
+        }
+    }
+
+    /// Handle `WM_IME_COMPOSITION` when the application draws the preedit
+    /// inline: commit results as keys and report composition updates.
+    unsafe fn handle_ime_composition(&mut self, hwnd: HWND, flags: u32) {
+        let himc = unsafe { ImmGetContext(hwnd) };
+        if himc.is_null() {
+            return;
+        }
+        if flags & GCS_RESULTSTR != 0 {
+            let text = unsafe { ime_composition_string(himc, GCS_RESULTSTR) };
+            self.dispatch(Event::Composition(None));
+            self.dispatch_ime_result(&text);
+        }
+        if flags & GCS_COMPSTR != 0 {
+            let text = unsafe { ime_composition_string(himc, GCS_COMPSTR) };
+            let composition = if text.is_empty() { None } else { Some(text) };
+            self.dispatch(Event::Composition(composition));
+        }
+        unsafe {
+            let _ = ImmReleaseContext(hwnd, himc);
+        }
+    }
+
     unsafe fn handle(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
             WM_CREATE => {
@@ -2782,10 +2833,14 @@ impl<A: App> WindowState<A> {
                 self.dispatch(Event::Key(ev));
                 0
             }
-            WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION => {
-                // Keep the IME composition/candidate windows anchored at the
-                // caret reported by the latest frame before default IME
-                // processing displays or updates them.
+            WM_IME_SETCONTEXT => {
+                // The application draws the composition (preedit) inline in
+                // the character grid; hide only the default IME composition
+                // window and keep candidate windows enabled.
+                let lp = lparam & !((ISC_SHOWUICOMPOSITIONWINDOW as usize) as LPARAM);
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lp) }
+            }
+            WM_IME_STARTCOMPOSITION => {
                 if !hwnd.is_null() {
                     if self.dirty {
                         self.redraw();
@@ -2793,7 +2848,19 @@ impl<A: App> WindowState<A> {
                     }
                     self.sync_ime_position(hwnd, true);
                 }
-                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                self.dispatch(Event::Composition(None));
+                0
+            }
+            WM_IME_COMPOSITION => {
+                if !hwnd.is_null() {
+                    self.sync_ime_position(hwnd, true);
+                    unsafe { self.handle_ime_composition(hwnd, lparam as u32) };
+                }
+                0
+            }
+            WM_IME_ENDCOMPOSITION => {
+                self.dispatch(Event::Composition(None));
+                0
             }
             WM_CHAR | WM_IME_CHAR => {
                 self.dispatch_text_code((wparam & 0xFFFF) as u32);
@@ -2882,6 +2949,29 @@ impl<A: App> WindowState<A> {
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
     }
+}
+
+/// Read a Unicode composition/result string from the IME context.
+unsafe fn ime_composition_string(himc: *mut core::ffi::c_void, index: u32) -> String {
+    let bytes = unsafe { ImmGetCompositionStringW(himc, index, ptr::null_mut(), 0) };
+    if bytes <= 0 {
+        return String::new();
+    }
+    let units = (bytes as usize).div_ceil(2);
+    let mut buf = vec![0u16; units];
+    let copied = unsafe {
+        ImmGetCompositionStringW(
+            himc,
+            index,
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            (units * 2) as u32,
+        )
+    };
+    if copied <= 0 {
+        return String::new();
+    }
+    let len = (copied as usize / 2).min(units);
+    String::from_utf16_lossy(&buf[..len])
 }
 
 /// Position the IME composition and candidate windows at `cell`.

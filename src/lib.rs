@@ -25,10 +25,11 @@
 //!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing.
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
-//!   selection, copy/cut, cursor movement, soft wrapping, viewport scrolling,
-//!   blink timing and a render helper ([`TextInputOptions`],
-//!   [`CursorShape`], [`InputMetrics`]); the render helper reports the caret
-//!   via [`View::set_ime_position`] so IME candidate windows follow it.
+//!   selection, copy/cut, cursor movement, IME composition preedit, soft
+//!   wrapping, viewport scrolling, blink timing and a render helper
+//!   ([`TextInputOptions`], [`CursorShape`], [`InputMetrics`]); the render
+//!   helper draws preedit inline at the caret and reports its anchor via
+//!   [`View::set_ime_position`] so IME candidate windows follow it.
 //! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and

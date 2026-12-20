@@ -11,7 +11,7 @@
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
-- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除）。
+- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -274,7 +274,8 @@ input.set_viewport(40, 1);                    // 视口尺寸（字符格），�
 - Unicode 簇处理：CJK 宽字符、组合字符、emoji 修饰符、ZWJ 序列整体移动/删除；多行模式支持逻辑行上下移动并保持显示列；开启 `.soft_wrap(true)` 后按视口宽度软换行，上下移动与 Home/End 基于视觉行，并在折行边界维护光标亲和性。
 - 视口：`set_viewport(width, height)`、`ensure_cursor_visible()`、`scroll_row()`、`scroll_col()`、`cursor_row()`、`cursor_col()`；横向滚动对齐到字符簇边界，不截断宽字形。
 - 光标闪烁：`touch(ticks)` 重置计时，`cursor_visible(ticks, half_period)` 返回当前是否显示；编辑操作自动处理选区与视口。
-- 渲染辅助：`TextInputState::render(view, rect, ticks, &TextInputOptions::default()...)` 自动设置视口、清除背景（可选）、绘制文本/选区/placeholder/密码掩码、绘制 `CursorShape::{Block, Bar, Underline}` 闪烁光标，返回 `InputMetrics`（光标相对行/列与滚动偏移），并通过 `View::set_ime_position` 上报光标格，使中文等 IME 组合/候选窗口跟随光标（自定义输入控件也可直接调用 `View::set_ime_position(col, row)`）。
+- 渲染辅助：`TextInputState::render(view, rect, ticks, &TextInputOptions::default()...)` 自动设置视口、清除背景（可选）、绘制文本/选区/placeholder/密码掩码、绘制 `CursorShape::{Block, Bar, Underline}` 闪烁光标，返回 `InputMetrics`（光标相对行/列与滚动偏移），并通过 `View::set_ime_position` 上报光标格，使中文等 IME 候选框跟随光标（自定义输入控件也可直接调用 `View::set_ime_position(col, row)`）。
+- IME 组合文本（preedit）：`set_composition(text)` / `clear_composition()` / `composition()` 在光标处内联显示输入法原始输入（不修改 `text()`），`TextInputOptions::composition_style` 默认为正文样式加下划线；组合期间隐藏 placeholder 与块光标，剩余文本右移，候选框锚定在组合文本末尾。原生窗口后端把 `GCS_COMPSTR` 作为 `Event::Composition(Some(text))` 投递、结束/清空投递 `None`，提交结果（`GCS_RESULTSTR`）转为普通 `Key::Char` 事件；示例 `examples/input.rs` 在 `Event::Composition` 中调用 `set_composition`。
 - 单行模式下粘贴的换行转为空格，制表符转为 4 个空格；多行模式 `\r\n` / `\r` 归一为 `\n`。
 
 ### 布局与辅助类型
@@ -342,7 +343,7 @@ if list.scrollbar_thumb().is_some() {
 - **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 16）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
 - **整格窗口**：非最大化时客户区始终是 `cols × cell_w` 与 `rows × cell_h` 的整数倍，拖拽或程序改尺寸都会吸附到最近整格；最大化/全屏时铺满屏幕并用默认背景填充边缘。初始窗口会按主显示器工作区裁剪到能完整容纳的整格数。
 - **增量渲染**：`App::draw` 延迟到 `WM_PAINT`，多个事件合并为一帧；渲染目标保留上一帧内容，与上一帧 `Buffer` 差分后将变化区域合并为少量脏矩形局部重绘；无变化帧跳过绘制。首帧、尺寸/DPI 变化、规则变化、遮挡暴露、设备丢失或大部分网格变化时回退全量重绘。
-- **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。**IME 候选/组合窗口**通过 `ImmSetCompositionWindow` + `ImmSetCandidateWindow` 锚定到最近一帧用 `View::set_ime_position` 上报的光标格（`TextInputState::render` 自动上报，输入时平移/滚动/折行后候选框仍跟随光标）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / Hidden），`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
+- **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。**IME 内联组合**：在 `WM_IME_SETCONTEXT` 中隐藏默认组合窗口，处理 `WM_IME_STARTCOMPOSITION` / `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，读取 `GCS_COMPSTR` 投递 `Event::Composition(Some(text))` / `None`，读取 `GCS_RESULTSTR` 转为普通字符事件提交；应用用 `TextInputState::set_composition` + `render` 即可按界面字体内联绘制拼音/原始输入，原生候选列表通过 `ImmSetCompositionWindow` + `ImmSetCandidateWindow` 锚定到 `View::set_ime_position` 上报的光标格（`TextInputState::render` 自动上报组合文本末尾；滚动/折行后仍跟随）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / Hidden），`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
 - 设置环境变量 `CANVAT_PROFILE=1` 可每 40 帧向 stderr 输出平均耗时统计（plan / draw / update、full / regions / skip 次数）。
 
 ### 终端后端（`term` feature）

@@ -6,14 +6,28 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- `Event::Composition(Option<String>)`: IME preedit updates delivered by the
+  native window backend (`Some` while composing, `None` when cleared/ended).
+- `TextInputState::{set_composition, clear_composition, composition}` and
+  `TextInputOptions::composition_style`: inline IME preedit drawn at the caret
+  in the application's own font (default style: text style + underline). The
+  suffix shifts right, placeholder/cursor are hidden while composing, and
+  `TextInputState::render` anchors the candidate window at the end of the
+  preedit.
 - `View::set_ime_position(col, row)` and `Buffer::ime_position()`: frame
   metadata reporting the caret cell for the IME anchor (reset by
   `Buffer::clear`/`Buffer::fill`).
-- `TextInputState::render` reports the caret cell automatically.
-- Native window backend anchors IME composition/candidate windows to that cell
-  via `ImmSetCompositionWindow` + `ImmSetCandidateWindow` (including on
-  `WM_IME_STARTCOMPOSITION`/`WM_IME_COMPOSITION`), so Chinese/CJK candidate
+- Native window backend anchors the candidate window to that cell via
+  `ImmSetCompositionWindow` + `ImmSetCandidateWindow`, so Chinese/CJK candidate
   windows follow the caret while editing, scrolling and soft-wrapping.
+- Interactive input demo handles `Event::Composition` so Chinese/Japanese/Korean
+  IME raw input (pinyin, shuangpin, ...) appears inline in the search field.
+
+### Changed
+- The native window backend hides the default small IME composition window
+  (`WM_IME_SETCONTEXT` clears `ISC_SHOWUICOMPOSITIONWINDOW`), reads
+  `GCS_COMPSTR`/`GCS_RESULTSTR` on `WM_IME_COMPOSITION`, and commits result
+  strings as normal character events.
 
 ## v0.2.0-alpha.4
 

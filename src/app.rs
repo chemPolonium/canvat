@@ -136,6 +136,12 @@ pub enum Event {
     Mouse(MouseEvent),
     /// Pasted text (terminal bracketed paste or window clipboard paste).
     Paste(String),
+    /// IME composition (preedit) text changed (`Some` while composing,
+    /// `None` when composition ends). Delivered by the native window backend,
+    /// which hides the default IME composition window so the application can
+    /// draw the preedit inline (for example with
+    /// [`TextInputState::set_composition`](crate::TextInputState::set_composition)).
+    Composition(Option<String>),
     /// The character grid was resized to `(cols, rows)`.
     Resize(u16, u16),
     /// A periodic tick (see [`RuntimeConfig::tick_rate`]).
