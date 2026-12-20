@@ -17,7 +17,7 @@
 - **Boundary grid rules**: `hline`, `vline`, `outline`, `grid` draw 1/2/3 px rules **on cell boundaries**, never consuming character cells.
 - **Real vector regions**: `View::vector(rect)` gives a vector canvas with lines, polylines, dashed lines, polygons, rectangles, rounded rectangles, circles, ellipses and custom Bézier `Path`s, rendered natively by Direct2D path geometries.
 - **Images & braille**: `Image` rendered to cells in half-block, ASCII or braille modes; `BrailleCanvas` for 2×4-dot cell graphics.
-- **State primitives**: `ScrollState` and `ListState` for selection, scrolling, viewport ranges, mouse hit testing and scrollbar drawing.
+- **State primitives & controls**: `ScrollState` and `ListState` for selection, scrolling, viewport ranges, mouse hit testing and scrollbar drawing; `ButtonState`, `CheckboxState`, `SwitchState`, `RadioGroupState`, `SliderState`, `ProgressState` + `ProgressOptions` and `TabsState` for hover/click/drag, keyboard editing, hit testing and cell rendering, styled uniformly with `ControlStyle` (normal / hover / active / focused / disabled).
 - **Layout**: `Rect`, `Align`, `Constraint`, `layout_h`, `layout_v`.
 - **Errors**: fallible APIs return `canvat::Result<T>` with `canvat::Error::{Io, Message}`.
 
@@ -65,6 +65,11 @@ cargo run --example bilingual
 cargo run --example bilingual -- --terminal
 cargo run --example bilingual -- --dump --size=112x32
 
+# Widget gallery (buttons, checkboxes, switch, radio, slider, progress, tabs, input)
+cargo run --example widgets
+cargo run --example widgets -- --terminal
+cargo run --example widgets -- --dump --size=100x30
+
 # Common flags: --window / --terminal / --dump / --size=WxH
 ```
 
@@ -73,6 +78,7 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
 - **CANVAT PRO** (`examples/bloomberg.rs`, default 120×36): watchlist, real vector chart, order book, generated globe image, news, function keys and status bar. Keys: `↑/↓`/`J/K` select, `M`/`Tab` cycle image mode, `P` pause, `Q`/`Esc` quit; clicking a watchlist row selects it.
 - **Bilingual typesetting** (`examples/bilingual.rs`, default 112×32, minimum 90×26): mixed-width alignment, boundary-rule table, CJK/Latin word wrapping, term list + bilingual detail box, style samples, width examples and refresh meter. Keys: `↑/↓`/`J/K` select, `P` pause, `Q`/`Esc` quit; clicking a list row selects it.
 - **Interactive input** (`examples/input.rs`, default 96×22, minimum 72×18): editable search field with Chinese/English/emoji editing, cursor blink, selection and horizontal scrolling; live filtering of a bilingual command list; keyboard/mouse navigation, scrolling and scrollbar; clipboard paste (`Ctrl+V` / `WM_PASTE` or terminal bracketed paste), copy/cut (`Ctrl+C`/`Ctrl+X`), pointer shape switching on hover, `F11` fullscreen and `Enter` to run the selected command. Keys: type to filter, `↑/↓`/`PageUp`/`PageDown` select, `Enter` run, `Ctrl+U` clear, `Esc` clear or quit.
+- **Widget gallery** (`examples/widgets.rs`, default 100×30, minimum 84×26): buttons (enabled/disabled), checkboxes, on/off switch, vertical radio group, slider, progress bars, tabs and a text input with mouse hover/click/drag, `Tab`/`Shift+Tab` focus cycling, `Enter`/`Space` activation, arrow/`Home`/`End`/`PageUp`/`PageDown` adjustment and pointer-shape switching.
 
 ## Backends
 
@@ -126,7 +132,7 @@ canvat = { path = "...", default-features = false, features = ["window"] }
 - `View::clear` clears cells only; `Buffer::clear` clears cells, rules and vector layers; `Buffer::fill` replaces the whole buffer (cells, rules, vectors).
 - `Buffer::resize` keeps overlapping cells/rules; vector layers keep absolute cell coordinates and are clipped by the backend.
 - The window backend is Windows-only and expects Consolas plus one of the CJK fallback families to be installed (otherwise it falls back through the candidate lists).
-- No built-in widget toolkit (buttons, lists, tables, ...) — only lightweight state helpers and drawing primitives.
+- No retained widget tree/DOM: the framework provides lightweight control states and render helpers (button, checkbox, switch, radio group, slider, progress bar, tabs, text input, list/scrollbar); the application composes layout and focus order.
 - The window backend may defer/coalesce `App::draw` to `WM_PAINT` and skip unchanged frames.
 
 ## Development

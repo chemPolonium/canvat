@@ -23,6 +23,12 @@
 //!   [`wrap_text`] / [`wrap_line_count`] measurement helpers.
 //! * **List/scroll state** — [`ScrollState`] and [`ListState`] for selection,
 //!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing.
+//! * **Controls** — [`ControlStyle`] (normal / hover / active / focused /
+//!   disabled) plus [`ButtonState`], [`CheckboxState`], [`SwitchState`],
+//!   [`RadioGroupState`], [`SliderState`], [`ProgressState`] /
+//!   [`ProgressOptions`] and [`TabsState`]: stateful controls with mouse
+//!   hover/click/drag and keyboard handling, hit testing and grid rendering
+//!   helpers (no retained widget tree).
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
 //!   selection, copy/cut, cursor movement, IME composition preedit, soft
@@ -128,7 +134,10 @@ pub use text::{
     wrap_spans_line_count, wrap_text, wrap_text_with,
 };
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
-pub use widgets::{ListState, ScrollState};
+pub use widgets::{
+    ButtonState, CheckboxState, ControlStyle, ListState, ProgressOptions, ProgressState,
+    RadioGroupState, ScrollState, SliderState, SwitchState, TabsState,
+};
 
 #[cfg(feature = "term")]
 pub use term::{run_terminal, run_terminal_with};

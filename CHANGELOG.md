@@ -3,6 +3,23 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- Widget/control states + render helpers in `widgets.rs`:
+  - `ControlStyle` (normal / hover / active / focused / disabled).
+  - `ButtonState`: hover/press/focus/enabled, click via mouse, `Enter`/`Space` activation, centered label rendering.
+  - `CheckboxState`: checked toggle via mouse or keyboard, `[x]` / `[ ]` rendering.
+  - `SwitchState`: on/off toggle, `[ ON ]` / `[ OFF]` rendering.
+  - `RadioGroupState`: vertical option column with wrapping arrow/Home/End navigation, hit testing, mouse selection and `(*)` / `( )` rendering.
+  - `SliderState`: min/max/step/value, keyboard increments/pages/Home/End, click/drag positioning, `━`/`●`/`─` bar rendering.
+  - `ProgressState` + `ProgressOptions`: value/ratio/percent, configurable filled/track characters and styles, centered percentage label.
+  - `TabsState`: owned tab labels, selection/move/keyboard/mouse handling, hit testing and padded tab rendering.
+- `examples/widgets.rs` widget gallery demo (window/terminal/dump modes) and
+  `assets/widgets.png` screenshot, exercising mouse hover/click/drag, focus
+  cycling, keyboard activation/adjustment and pointer shapes.
+- README / README.en control API overview and gallery documentation.
+
 ## v0.2.0-alpha.5
 
 ### Added

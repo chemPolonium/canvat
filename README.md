@@ -12,6 +12,7 @@
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
 - **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除，以及与应用相同字体绘制的内联 IME 组合文本）。
+- **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -62,7 +63,7 @@ fn main() -> canvat::Result<()> {
 
 ## 示例程序
 
-仓库包含两个只使用 `canvat` 公开 API 的示例：
+仓库包含四个只使用 `canvat` 公开 API 的示例：
 
 ### CANVAT PRO — 彭博终端风格（`examples/bloomberg.rs`）
 
@@ -116,7 +117,22 @@ cargo run --example input -- --window --size=96x22
 
 默认尺寸 96×22 格并通过 `WindowConfig::min_size` 限制最小 72×18 格。
 
-两个示例都支持：
+### 控件画廊 — Widget Gallery（`examples/widgets.rs`）
+
+![Widget gallery demo](assets/widgets.png)
+
+展示框架内置控件：可点击按钮（含禁用态）、复选框、开关、单选组、滑块、进度条、标签页与文本输入；支持鼠标悬停/点击/拖拽、`Tab`/`Shift+Tab` 焦点切换、`Enter`/`Space` 激活、方向键/`Home`/`End`/`PageUp`/`PageDown` 调整以及 I-beam / 手型指针切换。
+
+```powershell
+cargo run --example widgets
+cargo run --example widgets -- --terminal
+cargo run --example widgets -- --dump --size=100x30
+cargo run --example widgets -- --window --size=100x30
+```
+
+默认尺寸 100×30 格，最小 84×26 格。
+
+四个示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
 - `--terminal` / `-t`：ANSI 终端后端；
@@ -326,6 +342,41 @@ if list.scrollbar_thumb().is_some() {
 
 `ScrollState` 可单独用于文档/任意长内容，提供 `scroll_to`、`scroll_by`、`ensure_visible`、`visible_range`、`scrollbar_thumb` 和 `draw_scrollbar`。
 
+### 图形控件状态与渲染
+
+控件保持“状态 + 渲染辅助”的轻量模型，不引入保留式控件树；应用负责布局与焦点顺序，控件负责状态、鼠标/键盘交互、命中测试与单元格绘制：
+
+```rust
+use canvat::{
+    ButtonState, CheckboxState, ControlStyle, MouseButton, MouseKind, ProgressOptions,
+    ProgressState, RadioGroupState, Rect, SliderState, Style, SwitchState, TabsState,
+};
+
+let form = ControlStyle::new(Style::new().fg(canvat::Color::Reset))
+    .hover(Style::new().reversed())
+    .active(Style::new().reversed().bold())
+    .focused(Style::new().bold().underline())
+    .disabled(Style::new().dim());
+
+let mut button = ButtonState::new();
+let mut check = CheckboxState::new();
+let mut switch = SwitchState::new();
+let mut radio = RadioGroupState::new(3);        // 垂直单选组
+let mut slider = SliderState::new(0.0, 100.0);  // 可设 set_step / set_value
+let mut tabs = TabsState::new(["One", "Two", "Three"]);
+let mut progress = ProgressState::new(100.0);   // 0..=max
+```
+
+- **按钮** `ButtonState`：`handle_mouse(rect, event)`（左键按下抬起算点击）、`handle_key(Key::Enter | Key::Char(' '))`、`set_enabled`、`set_focused`、`render(view, rect, label, &ControlStyle)`。
+- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换，绘制 `[x]`/`[ ]` 与 `[ ON ]`/`[ OFF]` + 标签。
+- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，绘制 `(*)` / `( )` 选项列。
+- **滑块** `SliderState`：支持单击/拖拽定位、方向键/PageUp/PageDown/Home/End、`set_value` / `set_ratio` / `increment`、`value()` / `ratio()`，绘制 `━` 填充、`●` 滑块与 `─` 轨道。
+- **进度条** `ProgressState` + `ProgressOptions`：`set_value` / `set_ratio`、`ratio()` / `percent()`、`render(view, rect, &ProgressOptions)`（可配置填充/轨道/文字样式、字符与居中百分比）。
+- **标签页** `TabsState`：`new` / `set_tabs`、`selected` / `select` / `move_by`、`handle_key`、`hit`、`handle_mouse`、`render(view, rect, &ControlStyle)`。
+- **统一状态样式** `ControlStyle`：normal / hover / active / focused / disabled，`resolve` 按 disabled → active → hover → focused → normal 顺序解析。
+
+完整交互见 `examples/widgets.rs`（鼠标悬停/点击/拖拽、焦点切换与键盘调整）。
+
 ## 后端与渲染
 
 ### 原生窗口后端（`window` feature，Windows）
@@ -401,7 +452,7 @@ src/
   rect.rs      Rect、Align、Constraint、layout_h / layout_v
   buffer.rs    Buffer、Cell、View 绘制 API、宽字符处理
   text.rs      自动换行、TextSpan、WrapOptions、CJK 禁则、制表位、测量
-  widgets.rs   ScrollState / ListState 列表与滚动状态原语
+  widgets.rs   ScrollState / ListState 与控件状态（按钮/复选框/开关/单选/滑块/进度/标签页）
   input.rs     TextInputState 文本输入/编辑状态
   error.rs     Error / Result
   lines.rs     边界规则线 API
@@ -415,10 +466,12 @@ examples/
   bloomberg.rs CANVAT PRO 彭博终端风格演示
   bilingual.rs 中英文混排演示
   input.rs     交互式文本输入与过滤列表演示
+  widgets.rs   控件画廊演示（按钮/复选框/开关/单选/滑块/进度/标签页）
 assets/
   screenshot.png
   bilingual.png
   input.png
+  widgets.png
 ```
 
 ## 已知限制与注意事项
@@ -430,7 +483,7 @@ assets/
 - `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则和矢量图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则与矢量层）。
 - `Buffer::resize` 保留重叠区域的字符与规则；矢量图层保持绝对单元格坐标，由后端在渲染时裁剪。
 - 窗口后端仅在 Windows 上可用，需要系统存在 Consolas 及至少一个 CJK fallback 字体（缺失时按候选顺序回退）。
-- 核心不内置控件集（按钮、列表、表格等），保持极简原语；示例中的表格、订单簿与图表均由 `View` 原语组合而成。
+- 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、列表/滚动条），布局与焦点顺序由应用组合。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
 
 ## 测试与开发
