@@ -96,11 +96,8 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
                         alt: key.modifiers.contains(KeyModifiers::ALT),
                         shift: key.modifiers.contains(KeyModifiers::SHIFT),
                     };
-                    let ctrl_c = ev.is_ctrl('c');
                     app.update(&mut ctx, Event::Key(ev));
-                    if ctrl_c {
-                        ctx.quit();
-                    }
+                    flush_clipboard(&mut out, &mut ctx)?;
                     dirty = true;
                 }
                 CtEvent::Mouse(m) => {
@@ -108,6 +105,7 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
                         && let Some(m) = convert_mouse(m)
                     {
                         app.update(&mut ctx, Event::Mouse(m));
+                        flush_clipboard(&mut out, &mut ctx)?;
                         dirty = true;
                     }
                 }
@@ -118,10 +116,12 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
                     ctx.width = w;
                     ctx.height = h;
                     app.update(&mut ctx, Event::Resize(w, h));
+                    flush_clipboard(&mut out, &mut ctx)?;
                     dirty = true;
                 }
                 CtEvent::Paste(text) => {
                     app.update(&mut ctx, Event::Paste(text));
+                    flush_clipboard(&mut out, &mut ctx)?;
                     dirty = true;
                 }
                 _ => {}
@@ -144,12 +144,48 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
             }
             ctx.ticks = ctx.ticks.wrapping_add(1);
             app.update(&mut ctx, Event::Tick);
+            flush_clipboard(&mut out, &mut ctx)?;
             next_tick = Instant::now() + tick;
             dirty = true;
         }
     }
 
     Ok(())
+}
+
+/// Send an OSC 52 clipboard write when the application requested one.
+fn flush_clipboard(out: &mut impl Write, ctx: &mut Context) -> io::Result<()> {
+    if let Some(text) = ctx.take_clipboard() {
+        let encoded = base64_encode(text.as_bytes());
+        out.write_all(b"\x1b]52;c;")?;
+        out.write_all(encoded.as_bytes())?;
+        out.write_all(b"\x07")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 struct TermGuard {
@@ -417,6 +453,15 @@ mod tests {
         assert!(third.contains("\x1b[2;5H"));
         assert!(third.contains('Z'));
         assert!(!third.contains("HELLO"));
+    }
+
+    #[test]
+    fn base64_encodes_clipboard_payloads() {
+        assert_eq!(super::base64_encode(b""), "");
+        assert_eq!(super::base64_encode(b"f"), "Zg==");
+        assert_eq!(super::base64_encode(b"fo"), "Zm8=");
+        assert_eq!(super::base64_encode(b"foo"), "Zm9v");
+        assert_eq!(super::base64_encode("你好".as_bytes()), "5L2g5aW9");
     }
 
     #[test]

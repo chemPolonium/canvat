@@ -7,7 +7,9 @@
 //! as single clusters.
 
 use crate::app::{Key, KeyEvent};
-use crate::buffer::char_width;
+use crate::buffer::{View, char_width};
+use crate::rect::Rect;
+use crate::style::Style;
 
 fn char_count(s: &str) -> usize {
     s.chars().count()
@@ -79,6 +81,312 @@ fn is_ascii_word_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_'
 }
 
+fn line_clusters(chars: &[char], start: usize, end: usize) -> Vec<(usize, usize, u16)> {
+    let mut out = Vec::new();
+    let mut i = start;
+    while i < end {
+        let s = i;
+        i += 1;
+        while i < end && (is_cluster_extend(chars[i]) || chars[i - 1] == '\u{200D}') {
+            i += 1;
+        }
+        let w: u16 = chars[s..i].iter().map(|&c| char_width(c)).sum();
+        out.push((s, i, w));
+    }
+    out
+}
+
+struct WrapTok {
+    is_word: bool,
+    cl_start: usize,
+    cl_end: usize,
+    start: usize,
+    end: usize,
+    width: usize,
+}
+
+fn wrap_input_line(
+    chars: &[char],
+    start: usize,
+    end: usize,
+    max: usize,
+    out: &mut Vec<VisualLine>,
+) {
+    if start == end {
+        out.push(VisualLine { start, end });
+        return;
+    }
+    let cl = line_clusters(chars, start, end);
+    let mut toks: Vec<WrapTok> = Vec::new();
+    let mut i = 0usize;
+    while i < cl.len() {
+        let (s, e, w) = cl[i];
+        if chars[s] == ' ' || w > 1 || e - s > 1 {
+            toks.push(WrapTok {
+                is_word: false,
+                cl_start: i,
+                cl_end: i + 1,
+                start: s,
+                end: e,
+                width: w as usize,
+            });
+            i += 1;
+        } else {
+            let cs = i;
+            let ts = s;
+            let mut te = e;
+            let mut tw = w as usize;
+            i += 1;
+            while i < cl.len() {
+                let (s2, e2, w2) = cl[i];
+                if chars[s2] != ' ' && w2 == 1 && e2 - s2 == 1 {
+                    te = e2;
+                    tw += w2 as usize;
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            toks.push(WrapTok {
+                is_word: true,
+                cl_start: cs,
+                cl_end: i,
+                start: ts,
+                end: te,
+                width: tw,
+            });
+        }
+    }
+    let mut cur_start = start;
+    let mut cur_end = start;
+    let mut cur_w = 0usize;
+    for tok in toks {
+        if cur_w > 0 && cur_w + tok.width > max {
+            out.push(VisualLine {
+                start: cur_start,
+                end: cur_end,
+            });
+            cur_start = tok.start;
+            cur_end = tok.start;
+            cur_w = 0;
+        }
+        if tok.is_word && tok.width > max {
+            for (cs, ce, cw) in &cl[tok.cl_start..tok.cl_end] {
+                let cw = *cw as usize;
+                if cur_w > 0 && cur_w + cw > max {
+                    out.push(VisualLine {
+                        start: cur_start,
+                        end: cur_end,
+                    });
+                    cur_start = *cs;
+                    cur_w = 0;
+                }
+                if cur_w == 0 {
+                    cur_start = *cs;
+                }
+                cur_end = *ce;
+                cur_w += cw;
+            }
+            continue;
+        }
+        if cur_w == 0 {
+            cur_start = tok.start;
+        }
+        cur_end = tok.end;
+        cur_w += tok.width;
+    }
+    out.push(VisualLine {
+        start: cur_start,
+        end: cur_end,
+    });
+}
+
+fn visual_lines(chars: &[char], width: u16, soft_wrap: bool) -> Vec<VisualLine> {
+    let mut out = Vec::new();
+    if !soft_wrap || width == 0 {
+        let mut start = 0usize;
+        for (i, &ch) in chars.iter().enumerate() {
+            if ch == '\n' {
+                out.push(VisualLine { start, end: i });
+                start = i + 1;
+            }
+        }
+        out.push(VisualLine {
+            start,
+            end: chars.len(),
+        });
+        return out;
+    }
+    let max = width as usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '\n' {
+            wrap_input_line(chars, start, i, max, &mut out);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    wrap_input_line(chars, start, chars.len(), max, &mut out);
+    out
+}
+
+fn layout_cursor(
+    chars: &[char],
+    cursor: usize,
+    width: u16,
+    soft_wrap: bool,
+    affinity_up: bool,
+) -> (usize, usize, u16) {
+    let lines = visual_lines(chars, width, soft_wrap);
+    let cursor = cursor.min(chars.len());
+    let mut chosen = lines.len().saturating_sub(1);
+    for (i, line) in lines.iter().enumerate() {
+        if cursor < line.end {
+            chosen = i;
+            break;
+        }
+        if cursor == line.end {
+            if i + 1 < lines.len() && lines[i + 1].start == cursor && lines[i + 1].end > cursor {
+                if affinity_up {
+                    chosen = i;
+                    break;
+                }
+                continue;
+            }
+            chosen = i;
+            break;
+        }
+    }
+    let line = lines[chosen];
+    let from = line.start.min(cursor);
+    let to = cursor.min(line.end).max(from);
+    let col: u16 = chars[from..to]
+        .iter()
+        .map(|&c| char_width(c))
+        .fold(0u16, |a, b| a.saturating_add(b));
+    (chosen, chosen, col)
+}
+
+/// Cursor drawing style for [`TextInputState::render`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorShape {
+    /// Solid block covering one cell.
+    #[default]
+    Block,
+    /// Thin vertical bar glyph (`▏`).
+    Bar,
+    /// Underline glyph (`▁`).
+    Underline,
+}
+
+/// Options for [`TextInputState::render`].
+#[derive(Clone, Debug)]
+pub struct TextInputOptions<'a> {
+    /// Style for normal text.
+    pub text_style: Style,
+    /// Style for selected text.
+    pub selection_style: Style,
+    /// Style for placeholder text (shown when the input is empty).
+    pub placeholder_style: Style,
+    /// Style for the cursor (foreground/background colors, modifiers).
+    pub cursor_style: Style,
+    /// Cursor shape.
+    pub cursor_shape: CursorShape,
+    /// Optional placeholder text.
+    pub placeholder: Option<&'a str>,
+    /// Optional password mask character. Each cell of the original glyph is
+    /// drawn as one mask character.
+    pub mask: Option<char>,
+    /// Cursor blink half-period in ticks (`0` disables blinking).
+    pub blink_half_period: u32,
+    /// Optional background style; when set, the whole input rectangle is
+    /// cleared with spaces in this style before drawing.
+    pub background: Option<Style>,
+}
+
+impl Default for TextInputOptions<'_> {
+    fn default() -> Self {
+        Self {
+            text_style: Style::DEFAULT,
+            selection_style: Style::new().reversed(),
+            placeholder_style: Style::new().dim(),
+            cursor_style: Style::new().reversed(),
+            cursor_shape: CursorShape::Block,
+            placeholder: None,
+            mask: None,
+            blink_half_period: 5,
+            background: None,
+        }
+    }
+}
+
+impl<'a> TextInputOptions<'a> {
+    /// Set styles for text, selection, placeholder and cursor.
+    pub fn styles(
+        mut self,
+        text: Style,
+        selection: Style,
+        placeholder: Style,
+        cursor: Style,
+    ) -> Self {
+        self.text_style = text;
+        self.selection_style = selection;
+        self.placeholder_style = placeholder;
+        self.cursor_style = cursor;
+        self
+    }
+
+    /// Set the cursor shape.
+    pub const fn cursor_shape(mut self, shape: CursorShape) -> Self {
+        self.cursor_shape = shape;
+        self
+    }
+
+    /// Set placeholder text.
+    pub const fn placeholder(mut self, placeholder: &'a str) -> Self {
+        self.placeholder = Some(placeholder);
+        self
+    }
+
+    /// Set a password mask character.
+    pub const fn mask(mut self, mask: char) -> Self {
+        self.mask = Some(mask);
+        self
+    }
+
+    /// Set the cursor blink half-period in ticks (`0` = always visible).
+    pub const fn blink_half_period(mut self, ticks: u32) -> Self {
+        self.blink_half_period = ticks;
+        self
+    }
+
+    /// Clear `rect` with spaces in `style` before drawing.
+    pub const fn background(mut self, style: Style) -> Self {
+        self.background = Some(style);
+        self
+    }
+}
+
+/// Metrics returned by [`TextInputState::render`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputMetrics {
+    /// Cursor row relative to the top of the input rectangle.
+    pub cursor_row: u16,
+    /// Cursor column in cells relative to the left of the input rectangle.
+    pub cursor_col: u16,
+    /// First visible row (visual/logical depending on soft wrap).
+    pub scroll_row: usize,
+    /// First visible column in cells.
+    pub scroll_col: u16,
+}
+
+#[derive(Clone, Copy)]
+struct VisualLine {
+    start: usize,
+    end: usize,
+}
+
 /// Editable text input state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextInputState {
@@ -88,6 +396,10 @@ pub struct TextInputState {
     /// Selection anchor in char indices; `None` when there is no selection.
     anchor: Option<usize>,
     multiline: bool,
+    soft_wrap: bool,
+    /// When the cursor sits on a soft-wrap boundary, show it at the end of the
+    /// previous visual line (upstream) instead of the start of the next one.
+    wrap_affinity_up: bool,
     scroll_row: usize,
     scroll_col: u16,
     viewport_w: u16,
@@ -109,6 +421,8 @@ impl TextInputState {
             cursor: 0,
             anchor: None,
             multiline: false,
+            soft_wrap: false,
+            wrap_affinity_up: false,
             scroll_row: 0,
             scroll_col: 0,
             viewport_w: 0,
@@ -138,9 +452,24 @@ impl TextInputState {
         self
     }
 
+    /// Enable or disable soft wrapping in multi-line mode. When enabled,
+    /// long logical lines wrap at the viewport width and vertical movement
+    /// (Up/Down) operates on visual rows.
+    pub fn soft_wrap(mut self, enabled: bool) -> Self {
+        self.soft_wrap = enabled;
+        self.scroll_col = 0;
+        self.ensure_cursor_visible();
+        self
+    }
+
     /// True if multi-line mode is enabled.
     pub const fn is_multiline(&self) -> bool {
         self.multiline
+    }
+
+    /// True if soft wrapping is enabled.
+    pub const fn is_soft_wrap(&self) -> bool {
+        self.soft_wrap
     }
 
     /// Current text.
@@ -216,6 +545,19 @@ impl TextInputState {
             self.cursor = hi;
         }
         self.ensure_cursor_visible();
+    }
+
+    /// Copy the selected text (returns `None` when nothing is selected).
+    pub fn copy_selection(&self) -> Option<String> {
+        self.selected_text().map(str::to_string)
+    }
+
+    /// Cut the selected text: returns the removed text (and clears it from the
+    /// buffer) or `None` when nothing is selected.
+    pub fn cut_selection(&mut self) -> Option<String> {
+        let text = self.selected_text()?.to_string();
+        self.delete_selection();
+        Some(text)
     }
 
     /// Clear the selection (cursor stays in place).
@@ -352,8 +694,9 @@ impl TextInputState {
         true
     }
 
-    fn set_cursor(&mut self, next: usize, extend: bool) {
+    fn set_cursor_with(&mut self, next: usize, extend: bool, affinity_up: bool) {
         let next = next.min(char_count(&self.text));
+        self.wrap_affinity_up = affinity_up;
         if extend {
             if self.anchor.is_none() {
                 self.anchor = Some(self.cursor);
@@ -367,6 +710,10 @@ impl TextInputState {
             self.anchor = None;
         }
         self.ensure_cursor_visible();
+    }
+
+    fn set_cursor(&mut self, next: usize, extend: bool) {
+        self.set_cursor_with(next, extend, false);
     }
 
     /// Move left one cluster. Without Shift, collapses a selection to its
@@ -444,51 +791,69 @@ impl TextInputState {
         true
     }
 
-    /// Move to the start (`direction < 0`) or end of the current line. With
-    /// `whole_text`, move to the start/end of the whole document instead.
+    /// Effective soft-wrap mode and width (`None` when wrapping is disabled).
+    fn effective_wrap(&self) -> (bool, u16) {
+        if self.soft_wrap && self.multiline && self.viewport_w > 0 {
+            (true, self.viewport_w)
+        } else {
+            (false, 0)
+        }
+    }
+
+    /// Move to the start (`direction < 0`) or end of the current visual/logical
+    /// line. With `whole_text`, move to the start/end of the whole document.
     pub fn move_line_edge(&mut self, direction: i32, whole_text: bool, extend: bool) -> bool {
         let chars: Vec<char> = self.text.chars().collect();
-        let (line_start, line_end, _, _) = line_metrics(&chars, self.cursor);
-        let target = match (direction < 0, whole_text) {
-            (true, false) => line_start,
-            (true, true) => 0,
-            (false, false) => line_end,
-            (false, true) => chars.len(),
+        let (soft, width) = self.effective_wrap();
+        let lines = visual_lines(&chars, width, soft);
+        let (line_idx, _, _) =
+            layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up);
+        let line = lines[line_idx.min(lines.len().saturating_sub(1))];
+        let (line_start, line_end) = if whole_text {
+            (0, chars.len())
+        } else {
+            (line.start, line.end)
         };
+        let target = if direction < 0 { line_start } else { line_end };
         if target == self.cursor && self.anchor.is_none() {
             return false;
         }
-        self.set_cursor(target, extend);
+        let upstream =
+            direction > 0 && !whole_text && line.end < chars.len() && chars[line.end] != '\n';
+        self.set_cursor_with(target, extend, upstream);
         true
     }
 
-    /// Move vertically by `delta` lines in multi-line mode while preserving
-    /// the display column as closely as possible.
+    /// Move vertically by `delta` visual/logical lines in multi-line mode while
+    /// preserving the display column as closely as possible. With soft wrap
+    /// enabled this moves between wrapped visual rows.
     pub fn move_vertical(&mut self, delta: i32, extend: bool) -> bool {
         if !self.multiline || delta == 0 {
             return false;
         }
         let chars: Vec<char> = self.text.chars().collect();
-        let (_, _, row, col) = line_metrics(&chars, self.cursor);
-        let line_count = 1 + chars.iter().filter(|&&c| c == '\n').count();
-        let target_row = (row as i64 + delta as i64).clamp(0, line_count as i64 - 1) as usize;
-        if target_row == row {
+        let (soft, width) = self.effective_wrap();
+        let lines = visual_lines(&chars, width, soft);
+        let (line_idx, _, col) =
+            layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up);
+        let target_row = (line_idx as i64 + delta as i64).clamp(0, lines.len() as i64 - 1) as usize;
+        if target_row == line_idx {
             return false;
         }
-        let (start, end) = line_bounds(&chars, target_row);
-        // Walk clusters of the target line until the display column is reached.
-        let line_text: String = chars[start..end].iter().collect();
-        let mut target_col = 0u16;
-        let mut target = start;
-        for (s, e) in clusters(&line_text) {
-            let cluster_w: u16 = line_text.chars().skip(s).take(e - s).map(char_width).sum();
-            if target_col + cluster_w > col {
+        let target_line = lines[target_row];
+        let mut target = target_line.start;
+        let mut col_w = 0u16;
+        for (_, e, w) in line_clusters(&chars, target_line.start, target_line.end) {
+            if col_w.saturating_add(w) > col {
                 break;
             }
-            target_col += cluster_w;
-            target = start + e;
+            col_w = col_w.saturating_add(w);
+            target = e;
         }
-        self.set_cursor(target, extend);
+        let upstream = target == target_line.end
+            && target_line.end < chars.len()
+            && chars[target_line.end] != '\n';
+        self.set_cursor_with(target, extend, upstream);
         true
     }
 
@@ -499,16 +864,20 @@ impl TextInputState {
         self.ensure_cursor_visible();
     }
 
-    /// Logical row (0-based line index) of the cursor.
+    /// Cursor row (visual row when soft wrap is active, otherwise logical
+    /// line index).
     pub fn cursor_row(&self) -> usize {
         let chars: Vec<char> = self.text.chars().collect();
-        line_metrics(&chars, self.cursor).2
+        let (soft, width) = self.effective_wrap();
+        layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up).0
     }
 
-    /// Display column (in cells) of the cursor within its current line.
+    /// Display column (in cells) of the cursor within its current visual/logical
+    /// line.
     pub fn cursor_col(&self) -> u16 {
         let chars: Vec<char> = self.text.chars().collect();
-        line_metrics(&chars, self.cursor).3
+        let (soft, width) = self.effective_wrap();
+        layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up).2
     }
 
     /// First visible row.
@@ -529,22 +898,28 @@ impl TextInputState {
             return;
         }
         let chars: Vec<char> = self.text.chars().collect();
-        let (line_start, line_end, row, col) = line_metrics(&chars, self.cursor);
+        let (soft, width) = self.effective_wrap();
+        let lines = visual_lines(&chars, width, soft);
+        let (row, _, col) = layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up);
         let vh = self.viewport_h as usize;
-        let line_count = 1 + chars.iter().filter(|&&c| c == '\n').count();
-        if line_count <= vh {
+        if lines.len() <= vh {
             self.scroll_row = 0;
         } else if row < self.scroll_row {
             self.scroll_row = row;
         } else if row >= self.scroll_row + vh {
             self.scroll_row = row + 1 - vh;
         }
+        if soft {
+            self.scroll_col = 0;
+            return;
+        }
         let vw = self.viewport_w;
-        let line_w: usize = chars[line_start..line_end]
+        let line = lines[row.min(lines.len().saturating_sub(1))];
+        let line_w: u16 = chars[line.start..line.end]
             .iter()
-            .map(|&c| char_width(c) as usize)
-            .sum();
-        if line_w < vw as usize {
+            .map(|&c| char_width(c))
+            .fold(0u16, |a, b| a.saturating_add(b));
+        if line_w < vw {
             self.scroll_col = 0;
         } else if col < self.scroll_col {
             self.scroll_col = col;
@@ -552,17 +927,16 @@ impl TextInputState {
             // Align the scroll offset to a cluster boundary so wide glyphs
             // are never cut in half.
             let target = col + 1 - vw;
-            let line_text: String = chars[line_start..line_end].iter().collect();
             let mut boundary = 0u16;
-            for (s, e) in clusters(&line_text) {
+            for (_, e, w) in line_clusters(&chars, line.start, line.end) {
                 if boundary >= target {
                     break;
                 }
-                let cw: u16 = line_text.chars().skip(s).take(e - s).map(char_width).sum();
-                if boundary + cw > col {
+                if boundary.saturating_add(w) > col {
                     break;
                 }
-                boundary += cw;
+                boundary = boundary.saturating_add(w);
+                let _ = e;
             }
             self.scroll_col = boundary.min(col);
         }
@@ -591,6 +965,86 @@ impl TextInputState {
     /// Text of logical line `row` (without its trailing newline).
     pub fn line(&self, row: usize) -> Option<&str> {
         self.text.split('\n').nth(row)
+    }
+
+    /// Render the input into `rect` using `options`, updating the viewport and
+    /// scroll offsets automatically.
+    ///
+    /// Returns cursor position (relative to `rect`) and scroll metrics.
+    pub fn render(
+        &mut self,
+        view: &mut View<'_>,
+        rect: Rect,
+        ticks: u64,
+        options: &TextInputOptions<'_>,
+    ) -> InputMetrics {
+        if rect.is_empty() {
+            return InputMetrics {
+                cursor_row: 0,
+                cursor_col: 0,
+                scroll_row: self.scroll_row,
+                scroll_col: self.scroll_col,
+            };
+        }
+        let mut field = view.region(rect);
+        if let Some(bg) = options.background {
+            field.fill_char(field.rect(), ' ', bg);
+        }
+        self.set_viewport(field.width(), field.height());
+
+        let chars: Vec<char> = self.text.chars().collect();
+        let (soft, width) = self.effective_wrap();
+        let lines = visual_lines(&chars, width, soft);
+        let selection = self.selection();
+
+        if self.text.is_empty() {
+            if let Some(placeholder) = options.placeholder {
+                let px = if field.width() > 1 { 1 } else { 0 };
+                field.print(px, 0, placeholder, options.placeholder_style);
+            }
+        } else {
+            let visible_h = field.height() as usize;
+            for row in 0..visible_h {
+                let Some(line) = lines.get(self.scroll_row + row) else {
+                    break;
+                };
+                render_input_line(
+                    &mut field,
+                    row as u16,
+                    *line,
+                    &chars,
+                    selection,
+                    if soft { 0 } else { self.scroll_col },
+                    options,
+                );
+            }
+        }
+
+        let (line_idx, _, col) =
+            layout_cursor(&chars, self.cursor, width, soft, self.wrap_affinity_up);
+        let cursor_row = line_idx.saturating_sub(self.scroll_row);
+        let cursor_col = if soft {
+            col
+        } else {
+            col.saturating_sub(self.scroll_col)
+        };
+        if self.cursor_visible(ticks, options.blink_half_period)
+            && cursor_row < field.height() as usize
+            && cursor_col < field.width()
+        {
+            let glyph = match options.cursor_shape {
+                CursorShape::Block => " ",
+                CursorShape::Bar => "▏",
+                CursorShape::Underline => "▁",
+            };
+            field.print(cursor_col, cursor_row as u16, glyph, options.cursor_style);
+        }
+        InputMetrics {
+            cursor_row: cursor_row.min(u16::MAX as usize) as u16,
+            cursor_col,
+            scroll_row: self.scroll_row,
+            scroll_col: self.scroll_col,
+        }
     }
 
     /// Handle a key event. Returns `true` if the key was consumed and the
@@ -679,48 +1133,66 @@ impl TextInputState {
     }
 }
 
-fn line_bounds(chars: &[char], row: usize) -> (usize, usize) {
-    let mut current = 0usize;
-    let mut start = 0usize;
-    for (i, &ch) in chars.iter().enumerate() {
-        if ch == '\n' {
-            if current == row {
-                return (start, i);
-            }
-            current += 1;
-            start = i + 1;
-        }
+fn push_run(runs: &mut Vec<(String, Style)>, ch: char, style: Style) {
+    if let Some((text, st)) = runs.last_mut()
+        && *st == style
+    {
+        text.push(ch);
+    } else {
+        let mut s = String::new();
+        s.push(ch);
+        runs.push((s, style));
     }
-    (start, chars.len())
 }
 
-fn line_metrics(chars: &[char], cursor: usize) -> (usize, usize, usize, u16) {
-    let mut row = 0usize;
-    let mut line_start = 0usize;
-    let cursor = cursor.min(chars.len());
-    for (i, &ch) in chars.iter().enumerate() {
-        if i == cursor {
-            let end = chars[i..]
-                .iter()
-                .position(|&c| c == '\n')
-                .map(|p| i + p)
-                .unwrap_or(chars.len());
-            let col: u16 = chars[line_start..cursor]
-                .iter()
-                .map(|&c| char_width(c))
-                .fold(0u16, |a, b| a.saturating_add(b));
-            return (line_start, end, row, col);
+fn render_input_line(
+    field: &mut View<'_>,
+    row_y: u16,
+    line: VisualLine,
+    chars: &[char],
+    selection: Option<(usize, usize)>,
+    scroll: u16,
+    options: &TextInputOptions<'_>,
+) {
+    let mut runs: Vec<(String, Style)> = Vec::new();
+    let mut col = 0u16;
+    let mut start_x = 0u16;
+    for (cs, ce, cw) in line_clusters(chars, line.start, line.end) {
+        if cw == 0 {
+            continue;
         }
-        if ch == '\n' {
-            row += 1;
-            line_start = i + 1;
+        let next = col.saturating_add(cw);
+        if col < scroll {
+            if next > scroll {
+                // A wide cluster partially scrolled out; start subsequent runs
+                // at the correct horizontal offset, leaving its clipped part
+                // blank.
+                start_x = next - scroll;
+            }
+            col = next;
+            continue;
         }
+        let selected = selection.is_some_and(|(a, b)| cs < b && ce > a);
+        let style = if selected {
+            options.selection_style
+        } else {
+            options.text_style
+        };
+        if let Some(mask) = options.mask {
+            for _ in 0..cw {
+                push_run(&mut runs, mask, style);
+            }
+        } else {
+            for &ch in &chars[cs..ce] {
+                push_run(&mut runs, ch, style);
+            }
+        }
+        col = next;
     }
-    let col: u16 = chars[line_start..cursor]
-        .iter()
-        .map(|&c| char_width(c))
-        .fold(0u16, |a, b| a.saturating_add(b));
-    (line_start, chars.len(), row, col)
+    let refs: Vec<(&str, Style)> = runs.iter().map(|(s, st)| (s.as_str(), *st)).collect();
+    if !refs.is_empty() {
+        field.print_spans(start_x, row_y, &refs);
+    }
 }
 
 #[cfg(test)]
@@ -828,6 +1300,10 @@ mod tests {
         assert_eq!(input.text(), "Zbc 中");
         assert!(input.handle_key(ctrl(Key::Char('a')), 9));
         assert_eq!(input.selected_text(), Some("Zbc 中"));
+        assert_eq!(input.copy_selection().as_deref(), Some("Zbc 中"));
+        assert_eq!(input.cut_selection().as_deref(), Some("Zbc 中"));
+        assert_eq!(input.text(), "");
+        assert!(input.cut_selection().is_none());
     }
 
     #[test]
@@ -882,5 +1358,106 @@ mod tests {
         assert!(!input.cursor_visible(15, 5));
         assert!(input.cursor_visible(20, 5));
         assert!(input.cursor_visible(20, 0));
+    }
+
+    #[test]
+    fn soft_wrap_visual_rows_and_vertical_movement() {
+        let mut input = TextInputState::new().multiline(true).soft_wrap(true);
+        input.insert("一二三四五六");
+        input.set_viewport(4, 2);
+        // 2 wide chars fit per row; cursor at end is row 2, col 4; viewport
+        // height 2 scrolls so the cursor row is visible.
+        assert_eq!(input.cursor_row(), 2);
+        assert_eq!(input.cursor_col(), 4);
+        assert_eq!(input.scroll_row(), 1);
+        assert_eq!(input.scroll_col(), 0);
+        assert!(input.move_vertical(-1, false));
+        assert_eq!(input.cursor_row(), 1);
+        assert_eq!(input.cursor_col(), 4);
+        assert_eq!(input.cursor(), 4);
+        assert!(input.move_line_edge(-1, false, false));
+        assert_eq!(input.cursor(), 2);
+
+        // English words prefer wrapping before the word.
+        let mut en = TextInputState::new().multiline(true).soft_wrap(true);
+        en.insert("abc def");
+        en.set_viewport(4, 2);
+        assert_eq!(en.cursor_row(), 1);
+        assert_eq!(en.cursor_col(), 3);
+        assert!(en.move_vertical(-1, false));
+        assert_eq!(en.cursor_row(), 0);
+        assert_eq!(en.cursor_col(), 3);
+    }
+
+    #[test]
+    fn render_helper_draws_text_selection_cursor_mask_and_placeholder() {
+        use crate::buffer::Buffer;
+        use crate::color::Color;
+        use crate::rect::Rect;
+
+        let text_style = Style::new().fg(Color::rgb(1, 2, 3));
+        let sel_style = Style::new().fg(Color::rgb(4, 5, 6)).bg(Color::rgb(7, 8, 9));
+        let ph_style = Style::new().fg(Color::rgb(10, 11, 12));
+        let cur_style = Style::new()
+            .fg(Color::rgb(13, 14, 15))
+            .bg(Color::rgb(30, 31, 32));
+        let bg = Style::new().bg(Color::rgb(20, 21, 22));
+        let opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .background(bg)
+            .placeholder("hint")
+            .blink_half_period(5);
+
+        let mut buf = Buffer::new(10, 2);
+        let mut input = TextInputState::new();
+        {
+            let mut v = buf.view();
+            let m = input.render(&mut v, Rect::new(0, 0, 8, 1), 0, &opts);
+            assert_eq!(m.cursor_row, 0);
+            assert_eq!(m.cursor_col, 0);
+        }
+        assert_eq!(buf.cell(0, 0).style, cur_style);
+        assert_eq!(buf.cell(1, 0).ch, 'h');
+        assert_eq!(buf.cell(1, 0).style.fg, ph_style.fg);
+        assert_eq!(buf.cell(1, 0).style.bg, bg.bg);
+
+        input.insert("中a");
+        input.select_range(0, 1);
+        let mut buf = Buffer::new(10, 2);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, Rect::new(0, 0, 8, 1), 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '中');
+        assert_eq!(buf.cell(0, 0).style, sel_style);
+        assert_eq!(buf.cell(1, 0).style, sel_style);
+        // Selection cursor sits at the selection end (col 2), drawn as a block.
+        assert_eq!(buf.cell(2, 0).ch, ' ');
+        assert_eq!(buf.cell(2, 0).style, cur_style);
+
+        // Mask draws one mask character per cell of the original glyph.
+        let mask_opts = TextInputOptions::default()
+            .background(bg)
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .mask('*');
+        let mut buf = Buffer::new(10, 2);
+        input.clear_selection();
+        input.move_line_edge(1, false, false);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, Rect::new(0, 0, 8, 1), 0, &mask_opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '*');
+        assert_eq!(buf.cell(1, 0).ch, '*');
+        assert_eq!(buf.cell(2, 0).ch, '*');
+        assert_eq!(buf.cell(3, 0).style, cur_style);
+
+        // Cursor hides in the second half of its blink period.
+        let mut buf = Buffer::new(10, 2);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, Rect::new(0, 0, 8, 1), 5, &opts);
+        }
+        assert_ne!(buf.cell(3, 0).style, cur_style);
     }
 }

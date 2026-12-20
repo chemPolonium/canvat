@@ -11,7 +11,7 @@
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
-- **轻量状态原语**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行文本编辑、Unicode 簇光标移动、选区、粘贴、视口滚动与光标闪烁。
+- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除）。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -110,10 +110,11 @@ cargo run --example input -- --window --size=96x22
 - 可编辑搜索框：支持中文 / English / Emoji、选择与光标闪烁、横向滚动；
 - 根据输入实时过滤右侧中英命令列表（匹配中文、English 或描述）；
 - `↑`/`↓`、`PageUp`/`PageDown` 选择结果，`Enter` 执行所选条目；
-- `Ctrl+U` 清空输入，`Ctrl+V` 或 `WM_PASTE` 粘贴剪贴板文本，`Esc` 清空输入/为空时退出；
-- 鼠标点击选中结果；结果超出视口时显示并绘制滚动条。
+- `Ctrl+A` 全选、`Ctrl+C` 复制选区（无选区时退出）、`Ctrl+X` 剪切选区、`Ctrl+U` 清空输入；
+- `Ctrl+V` 或 `WM_PASTE` 粘贴剪贴板文本，`Esc` 清空输入/为空时退出；鼠标悬停输入框时切换 I-beam 指针；
+- `F11` 切换无边框全屏；鼠标点击选中结果；结果超出视口时显示并绘制滚动条。
 
-默认尺寸 96×22 格，最低 72×18 格。
+默认尺寸 96×22 格并通过 `WindowConfig::min_size` 限制最小 72×18 格。
 
 两个示例都支持：
 
@@ -267,12 +268,13 @@ input.insert("粘贴的文本");                    // 或 Event::Paste 中调�
 input.set_viewport(40, 1);                    // 视口尺寸（字符格），自动滚动保持光标可见
 ```
 
-- 光标与选区以 **字符索引** 表示：`cursor()`、`selection()`、`selected_text()`、`select_all()`、`select_range(start, end)`。
+- 光标与选区以 **字符索引** 表示：`cursor()`、`selection()`、`selected_text()`、`select_all()`、`select_range(start, end)`、`copy_selection()`、`cut_selection()`。
 - 编辑：`insert` / `paste` / `backspace` / `delete` / `delete_word_left` / `delete_word_right`（支持选区替换）。
 - 移动：`move_left` / `move_right` / `move_word` / `move_line_edge` / `move_vertical`，以及 `handle_key` 键盘映射。
-- Unicode 簇处理：CJK 宽字符、组合字符、emoji 修饰符、ZWJ 序列整体移动/删除；多行模式支持逻辑行上下移动并保持显示列。
+- Unicode 簇处理：CJK 宽字符、组合字符、emoji 修饰符、ZWJ 序列整体移动/删除；多行模式支持逻辑行上下移动并保持显示列；开启 `.soft_wrap(true)` 后按视口宽度软换行，上下移动与 Home/End 基于视觉行，并在折行边界维护光标亲和性。
 - 视口：`set_viewport(width, height)`、`ensure_cursor_visible()`、`scroll_row()`、`scroll_col()`、`cursor_row()`、`cursor_col()`；横向滚动对齐到字符簇边界，不截断宽字形。
 - 光标闪烁：`touch(ticks)` 重置计时，`cursor_visible(ticks, half_period)` 返回当前是否显示；编辑操作自动处理选区与视口。
+- 渲染辅助：`TextInputState::render(view, rect, ticks, &TextInputOptions::default()...)` 自动设置视口、清除背景（可选）、绘制文本/选区/placeholder/密码掩码、绘制 `CursorShape::{Block, Bar, Underline}` 闪烁光标，并返回 `InputMetrics`（光标相对行/列与滚动偏移）。
 - 单行模式下粘贴的换行转为空格，制表符转为 4 个空格；多行模式 `\r\n` / `\r` 归一为 `\n`。
 
 ### 布局与辅助类型
@@ -333,12 +335,14 @@ if list.scrollbar_thumb().is_some() {
   - `WindowConfig` 可配置：
     - `font_family`（`.font_family("Consolas")`）：首选主字体；不可用时回退到内置候选链；
     - `cjk_font_family`（`.cjk_font_family("SimHei")`）：首选 CJK fallback 字体；默认顺序 `SimHei`（普通黑体）→ `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`；
-    - `cjk_sizing`（`.cjk_sizing(CjkSizing::...)`）：`Fill`（默认，缩放 CJK 字体使 1em 恰好填满两个字符格）、`Center`（保持主字体字号，在双格内水平居中）、`Natural`（保持主字体字号，左对齐）。
+    - `cjk_sizing`（`.cjk_sizing(CjkSizing::...)`）：`Fill`（默认，缩放 CJK 字体使 1em 恰好填满两个字符格）、`Center`（保持主字体字号，在双格内水平居中）、`Natural`（保持主字体字号，左对齐）；
+    - `min_size(cols, rows)`：最小整格客户区尺寸（`WM_GETMINMAXINFO` + `WM_SIZING`/`WM_SIZE` 吸附均会遵守）；
+    - `borderless(bool)` / `fullscreen(bool)`：无边框窗口与启动时无边框全屏。
   - CJK 字形基线与主字体基线对齐。
 - **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 16）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
 - **整格窗口**：非最大化时客户区始终是 `cols × cell_w` 与 `rows × cell_h` 的整数倍，拖拽或程序改尺寸都会吸附到最近整格；最大化/全屏时铺满屏幕并用默认背景填充边缘。初始窗口会按主显示器工作区裁剪到能完整容纳的整格数。
 - **增量渲染**：`App::draw` 延迟到 `WM_PAINT`，多个事件合并为一帧；渲染目标保留上一帧内容，与上一帧 `Buffer` 差分后将变化区域合并为少量脏矩形局部重绘；无变化帧跳过绘制。首帧、尺寸/DPI 变化、规则变化、遮挡暴露、设备丢失或大部分网格变化时回退全量重绘。
-- **输入**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）。
+- **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / Hidden），`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
 - 设置环境变量 `CANVAT_PROFILE=1` 可每 40 帧向 stderr 输出平均耗时统计（plan / draw / update、full / regions / skip 次数）。
 
 ### 终端后端（`term` feature）
@@ -347,6 +351,7 @@ if list.scrollbar_thumb().is_some() {
 
 - 每帧与上一帧单元格比较，只输出变化的单元格（合并相邻改动、跳过宽字符第二半格），整帧无变化时不写终端；
 - 支持 resize、鼠标捕获（由 `RuntimeConfig::mouse` 控制）、bracketed paste（`Event::Paste(String)`）与同步输出序列；
+- `Context::set_clipboard` 通过 OSC 52 尽力写入系统剪贴板；`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，由应用决定复制或退出；
 - 终端无法在字符格之间画像素线，也不支持像素级矢量图层，因此忽略规则层与矢量层；字符内容、颜色与布局仍正常显示。
 
 ### 错误类型
@@ -437,4 +442,4 @@ cargo doc --no-deps --all-features
 
 ## License
 
-MIT（见 [`LICENSE`](LICENSE)）。
+MIT（见 [`LICENSE`](LICENSE)）。版本变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。

@@ -89,18 +89,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IDC_ARROW,
-    IsZoomed, LoadCursorW, MSG, PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA,
-    SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SIZE,
-    WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT,
-    WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCLIENT,
+    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_WAIT, IsZoomed, LoadCursorW, MINMAXINFO, MSG,
+    PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT,
+    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::app::{
-    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, tick_interval,
+    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
+    tick_interval,
 };
 use crate::buffer::{Buffer, Cell, char_width};
 use crate::lines::Line;
@@ -134,15 +136,32 @@ unsafe extern "system" {
     // Screen-to-client conversion for mouse wheel events (client buttons and
     // movement already carry client coordinates).
     fn ScreenToClient(hwnd: HWND, point: *mut POINT) -> i32;
-    // Clipboard text paste.
+    // Clipboard text read/write.
     fn OpenClipboard(owner: HWND) -> i32;
     fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
     fn GetClipboardData(format: u32) -> *mut core::ffi::c_void;
+    fn SetClipboardData(format: u32, memory: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn IsClipboardFormatAvailable(format: u32) -> i32;
+    // Fullscreen and monitor geometry.
+    fn MonitorFromWindow(hwnd: HWND, flags: u32) -> *mut core::ffi::c_void;
+    fn GetMonitorInfoW(monitor: *mut core::ffi::c_void, info: *mut MonitorInfo) -> i32;
+    fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
+    fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
+}
+
+#[repr(C)]
+struct MonitorInfo {
+    cb_size: u32,
+    rc_monitor: RECT,
+    rc_work: RECT,
+    flags: u32,
 }
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GlobalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+    fn GlobalFree(handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn GlobalLock(handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn GlobalUnlock(handle: *mut core::ffi::c_void) -> i32;
     fn GlobalSize(handle: *mut core::ffi::c_void) -> usize;
@@ -154,6 +173,9 @@ const WM_CHAR: u32 = 0x0102;
 const WM_IME_CHAR: u32 = 0x0286;
 const WM_UNICHAR: u32 = 0x0109;
 const CF_UNICODETEXT: u32 = 13;
+const GWL_STYLE: i32 = -16;
+const SWP_FRAMECHANGED: u32 = 0x0020;
+const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const DEFAULT_FG: (u8, u8, u8) = (226, 228, 232);
 const DEFAULT_BG: (u8, u8, u8) = (11, 13, 17);
 const DEFAULT_RULE: (u8, u8, u8) = (100, 112, 132);
@@ -217,6 +239,14 @@ pub struct WindowConfig {
     pub cjk_font_family: Option<String>,
     /// How CJK fallback glyphs fit into their two-cell span.
     pub cjk_sizing: CjkSizing,
+    /// Minimum window width in character columns (default: 1).
+    pub min_cols: u16,
+    /// Minimum window height in character rows (default: 1).
+    pub min_rows: u16,
+    /// Create a borderless (`WS_POPUP`) window.
+    pub borderless: bool,
+    /// Start in borderless fullscreen mode on the primary monitor.
+    pub fullscreen: bool,
     /// Tick interval for [`Event::Tick`]. Default: 100 ms; a zero duration is
     /// treated as the default.
     pub tick_rate: Duration,
@@ -246,6 +276,10 @@ impl WindowConfig {
             font_family: None,
             cjk_font_family: None,
             cjk_sizing: CjkSizing::Fill,
+            min_cols: 1,
+            min_rows: 1,
+            borderless: false,
+            fullscreen: false,
             tick_rate: Duration::from_millis(100),
             dpi_aware: true,
         }
@@ -272,6 +306,25 @@ impl WindowConfig {
     /// Choose how CJK glyphs fill their two-cell span.
     pub fn cjk_sizing(mut self, sizing: CjkSizing) -> Self {
         self.cjk_sizing = sizing;
+        self
+    }
+
+    /// Set the minimum window size in character cells.
+    pub fn min_size(mut self, cols: u16, rows: u16) -> Self {
+        self.min_cols = cols.max(1);
+        self.min_rows = rows.max(1);
+        self
+    }
+
+    /// Use a borderless window style.
+    pub fn borderless(mut self, borderless: bool) -> Self {
+        self.borderless = borderless;
+        self
+    }
+
+    /// Start in borderless fullscreen mode.
+    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
         self
     }
 
@@ -319,6 +372,11 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     let cell_h = gfx.fonts.cell_h;
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(ptr::null()) };
 
+    let base_style = if config.borderless || config.fullscreen {
+        WS_POPUP
+    } else {
+        WS_OVERLAPPEDWINDOW
+    };
     let mut cols = config.cols.max(1);
     let mut rows = config.rows.max(1);
     // Keep the initial whole-cell window inside the primary work area so a
@@ -340,7 +398,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
                 right: 0,
                 bottom: 0,
             };
-            unsafe { AdjustWindowRectEx(&mut adj, WS_OVERLAPPEDWINDOW, 0, 0) };
+            unsafe { AdjustWindowRectEx(&mut adj, base_style, 0, 0) };
             let frame_w = (adj.right - adj.left).max(0);
             let frame_h = (adj.bottom - adj.top).max(0);
             let max_cols = ((wa.right - wa.left - frame_w).max(0) / cell_w).max(1);
@@ -349,6 +407,11 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
             rows = rows.min(max_rows.min(u16::MAX as i32) as u16);
         }
     }
+    let min_cols = config.min_cols.max(1);
+    let min_rows = config.min_rows.max(1);
+    cols = cols.max(min_cols);
+    rows = rows.max(min_rows);
+    let start_fullscreen = config.fullscreen;
 
     let class_name = to_wide("CanvatWindowClass");
     let title = to_wide(&config.title);
@@ -372,6 +435,12 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         dpi,
         dpi_aware: config.dpi_aware,
         pending_high_surrogate: 0,
+        min_cols,
+        min_rows,
+        cursor: PointerShape::Arrow,
+        fullscreen: false,
+        windowed_style: 0,
+        windowed_rect: RECT::default(),
     });
 
     let wc = WndClassExW {
@@ -399,7 +468,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         right: cols as i32 * cell_w,
         bottom: rows as i32 * cell_h,
     };
-    unsafe { AdjustWindowRectEx(&mut wr, WS_OVERLAPPEDWINDOW, 0, 0) };
+    unsafe { AdjustWindowRectEx(&mut wr, base_style, 0, 0) };
     let win_w = (wr.right - wr.left).max(64);
     let win_h = (wr.bottom - wr.top).max(64);
 
@@ -410,7 +479,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
             0,
             class_name.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            base_style | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             win_w,
@@ -431,6 +500,9 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     state.hwnd = hwnd;
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
+        if start_fullscreen {
+            state.set_fullscreen_mode(hwnd, true);
+        }
         SetTimer(hwnd, TIMER_ID, state.timer_ms, None);
     }
     state.mark_dirty();
@@ -2281,6 +2353,12 @@ struct WindowState<A: App> {
     dpi_aware: bool,
     /// Pending UTF-16 high surrogate from a previous `WM_CHAR`.
     pending_high_surrogate: u16,
+    min_cols: u16,
+    min_rows: u16,
+    cursor: PointerShape,
+    fullscreen: bool,
+    windowed_style: isize,
+    windowed_rect: RECT,
 }
 
 impl<A: App> WindowState<A> {
@@ -2297,6 +2375,24 @@ impl<A: App> WindowState<A> {
             return;
         }
         self.app.update(&mut self.ctx, event);
+        if let Some(text) = self.ctx.take_clipboard()
+            && !self.hwnd.is_null()
+        {
+            unsafe {
+                let _ = write_clipboard_text(self.hwnd, &text);
+            }
+        }
+        if let Some(shape) = self.ctx.take_cursor() {
+            self.cursor = shape;
+            if !self.hwnd.is_null() {
+                self.apply_cursor();
+            }
+        }
+        if let Some(enabled) = self.ctx.take_fullscreen()
+            && !self.hwnd.is_null()
+        {
+            unsafe { self.set_fullscreen_mode(self.hwnd, enabled) };
+        }
         if !self.ctx.running {
             if !self.hwnd.is_null() {
                 unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) };
@@ -2305,6 +2401,72 @@ impl<A: App> WindowState<A> {
         }
         // Defer `App::draw` to `WM_PAINT`: multiple updates arriving before
         // the next paint are coalesced into a single frame build/render.
+        self.mark_dirty();
+    }
+
+    fn apply_cursor(&self) {
+        let handle = match self.cursor {
+            PointerShape::Arrow => unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
+            PointerShape::IBeam => unsafe { LoadCursorW(ptr::null_mut(), IDC_IBEAM) },
+            PointerShape::Hand => unsafe { LoadCursorW(ptr::null_mut(), IDC_HAND) },
+            PointerShape::Crosshair => unsafe { LoadCursorW(ptr::null_mut(), IDC_CROSS) },
+            PointerShape::Wait => unsafe { LoadCursorW(ptr::null_mut(), IDC_WAIT) },
+            PointerShape::Hidden => ptr::null_mut(),
+        };
+        unsafe {
+            SetCursor(handle);
+        }
+    }
+
+    unsafe fn set_fullscreen_mode(&mut self, hwnd: HWND, enabled: bool) {
+        if self.fullscreen == enabled {
+            return;
+        }
+        if enabled {
+            self.windowed_style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut rect) };
+            self.windowed_rect = rect;
+            let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+            let mut info = MonitorInfo {
+                cb_size: size_of::<MonitorInfo>() as u32,
+                rc_monitor: rect,
+                rc_work: rect,
+                flags: 0,
+            };
+            if !monitor.is_null() {
+                let _ = unsafe { GetMonitorInfoW(monitor, &mut info) };
+            }
+            let rc = info.rc_monitor;
+            self.fullscreen = true;
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE) as isize);
+                SetWindowPos(
+                    hwnd,
+                    ptr::null_mut(),
+                    rc.left,
+                    rc.top,
+                    (rc.right - rc.left).max(1),
+                    (rc.bottom - rc.top).max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        } else {
+            self.fullscreen = false;
+            let r = self.windowed_rect;
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, self.windowed_style);
+                SetWindowPos(
+                    hwnd,
+                    ptr::null_mut(),
+                    r.left,
+                    r.top,
+                    (r.right - r.left).max(1),
+                    (r.bottom - r.top).max(1),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
         self.mark_dirty();
     }
 
@@ -2332,10 +2494,11 @@ impl<A: App> WindowState<A> {
         // drags; this also catches off-grid sizes from Windows Snap / Aero /
         // programmatic SetWindowPos. Maximized (full-screen) windows are
         // exempt and simply show as many whole cells as fit.
-        let maximized = wparam as u32 == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd) != 0 };
+        let maximized =
+            wparam as u32 == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd) != 0 } || self.fullscreen;
         if !maximized {
-            let cols = nearest_cells(cw, cell_w);
-            let rows = nearest_cells(ch, cell_h);
+            let cols = nearest_cells(cw, cell_w).max(self.min_cols as i32);
+            let rows = nearest_cells(ch, cell_h).max(self.min_rows as i32);
             let mut wr = RECT::default();
             unsafe { GetWindowRect(hwnd, &mut wr) };
             let cur_outer_w = wr.right - wr.left;
@@ -2366,8 +2529,8 @@ impl<A: App> WindowState<A> {
 
         let px_changed = self.client_px != (cw, ch);
         self.client_px = (cw, ch);
-        let new_cols = (cw / cell_w).max(1).min(u16::MAX as i32) as u16;
-        let new_rows = (ch / cell_h).max(1).min(u16::MAX as i32) as u16;
+        let new_cols = (cw / cell_w).max(self.min_cols as i32).min(u16::MAX as i32) as u16;
+        let new_rows = (ch / cell_h).max(self.min_rows as i32).min(u16::MAX as i32) as u16;
         if new_cols != self.cols || new_rows != self.rows {
             self.cols = new_cols;
             self.rows = new_rows;
@@ -2448,6 +2611,24 @@ impl<A: App> WindowState<A> {
                 0
             }
             WM_ERASEBKGND => 1,
+            WM_GETMINMAXINFO => {
+                let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+                let (inset_w, inset_h) = frame_insets(hwnd);
+                info.ptMinTrackSize.x =
+                    (self.min_cols as i32 * self.gfx.fonts.cell_w + inset_w).max(1);
+                info.ptMinTrackSize.y =
+                    (self.min_rows as i32 * self.gfx.fonts.cell_h + inset_h).max(1);
+                0
+            }
+            WM_SETCURSOR => {
+                let hit = (lparam & 0xFFFF) as u32;
+                if hit == HTCLIENT {
+                    self.apply_cursor();
+                    1
+                } else {
+                    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                }
+            }
             WM_PASTE => {
                 if let Some(text) = unsafe { read_clipboard_text(hwnd) } {
                     self.dispatch(Event::Paste(text));
@@ -2495,8 +2676,8 @@ impl<A: App> WindowState<A> {
                 let rc = unsafe { &mut *(lparam as *mut RECT) };
                 let client_w = (rc.right - rc.left) - inset_w;
                 let client_h = (rc.bottom - rc.top) - inset_h;
-                let cols = nearest_cells(client_w, self.gfx.fonts.cell_w);
-                let rows = nearest_cells(client_h, self.gfx.fonts.cell_h);
+                let cols = nearest_cells(client_w, self.gfx.fonts.cell_w).max(self.min_cols as i32);
+                let rows = nearest_cells(client_h, self.gfx.fonts.cell_h).max(self.min_rows as i32);
                 let outer_w = cols * self.gfx.fonts.cell_w + inset_w;
                 let outer_h = rows * self.gfx.fonts.cell_h + inset_h;
                 let left_edge = matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT);
@@ -2544,12 +2725,7 @@ impl<A: App> WindowState<A> {
                 if matches!(ev.key, Key::Char(_)) && !(ctrl && !alt) {
                     return 0;
                 }
-                let cancel = ev.is_ctrl('c');
                 self.dispatch(Event::Key(ev));
-                if cancel && self.ctx.running {
-                    self.ctx.quit();
-                    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
-                }
                 0
             }
             WM_CHAR | WM_IME_CHAR => {
@@ -2645,6 +2821,38 @@ fn lparam_point(lparam: LPARAM) -> (i32, i32) {
     let x = (lparam & 0xFFFF) as u16 as i16 as i32;
     let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
     (x, y)
+}
+
+/// Write Unicode text to the system clipboard.
+unsafe fn write_clipboard_text(hwnd: HWND, text: &str) -> bool {
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    if unsafe { OpenClipboard(hwnd) } == 0 {
+        return false;
+    }
+    let mut ok = false;
+    unsafe {
+        if EmptyClipboard() != 0 {
+            let bytes = wide.len().saturating_mul(2);
+            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if !handle.is_null() {
+                let ptr = GlobalLock(handle) as *mut u16;
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                    let _ = GlobalUnlock(handle);
+                    if !SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+                        ok = true; // ownership transferred to the clipboard
+                    } else {
+                        let _ = GlobalFree(handle);
+                    }
+                } else {
+                    let _ = GlobalFree(handle);
+                }
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    ok
 }
 
 /// Read Unicode text from the system clipboard, if available.
@@ -2844,14 +3052,23 @@ mod tests {
         let cfg = WindowConfig::new("Test", 80, 24)
             .font_family("Consolas")
             .cjk_font_family("SimHei")
-            .cjk_sizing(CjkSizing::Center);
+            .cjk_sizing(CjkSizing::Center)
+            .min_size(40, 12)
+            .borderless(true)
+            .fullscreen(true);
         assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
         assert_eq!(cfg.cjk_font_family.as_deref(), Some("SimHei"));
         assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
+        assert_eq!((cfg.min_cols, cfg.min_rows), (40, 12));
+        assert!(cfg.borderless);
+        assert!(cfg.fullscreen);
         assert_eq!(CjkSizing::default(), CjkSizing::Fill);
         let defaults = WindowConfig::new("Test", 80, 24);
         assert!(defaults.font_family.is_none());
         assert!(defaults.cjk_font_family.is_none());
+        assert_eq!((defaults.min_cols, defaults.min_rows), (1, 1));
+        assert!(!defaults.borderless);
+        assert!(!defaults.fullscreen);
     }
 
     #[test]

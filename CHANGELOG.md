@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes to `canvat`. The project is in **alpha**: breaking changes
+are allowed and expected between releases.
+
+## v0.2.0-alpha.4
+
+### Added
+- `TextInputState::render` with `TextInputOptions` (`CursorShape`, placeholder,
+  password mask, selection styles, cursor blink, optional background clearing)
+  and `InputMetrics` return value.
+- Soft wrapping for multi-line inputs (`TextInputState::soft_wrap(true)`):
+  visual-line cursor movement, wrap affinity at line boundaries, and wrapped
+  rendering.
+- Clipboard copy/cut for text input: `TextInputState::copy_selection`,
+  `cut_selection`, and `Context::set_clipboard(text)`.
+  - Window backend writes `CF_UNICODETEXT` (`SetClipboardData`).
+  - Terminal backend emits best-effort OSC 52 sequences.
+- Window configuration: `WindowConfig::min_size(cols, rows)` (enforced via
+  `WM_GETMINMAXINFO`, `WM_SIZING` and `WM_SIZE`), `.borderless(bool)` and
+  `.fullscreen(bool)`.
+- Runtime window controls: `Context::set_cursor(PointerShape)` (arrow / I-beam /
+  hand / crosshair / wait / hidden) and `Context::set_fullscreen(bool)`.
+- Interactive input demo updated to use the framework render helper, copy/cut
+  shortcuts, minimum window size, pointer shape switching and F11 fullscreen.
+
+### Changed
+- `Ctrl+C` is no longer force-treated as quit by the terminal/window backends;
+  it is delivered as a normal `KeyEvent` so applications can implement copy
+  behavior (the demos still quit via `Esc`/`Q` or when nothing is selected).
+- `Context` gained private command fields for clipboard, pointer shape and
+  fullscreen requests (constructed only through the backend).
+
+## v0.2.0-alpha.3
+
+### Added
+- `TextInputState` (`src/input.rs`): single/multi-line editing, Unicode cluster
+  cursor movement, selection, paste, horizontal/vertical viewport scrolling,
+  blink timing and keyboard handling.
+- `examples/input.rs` interactive input/filter demo and screenshot.
+- Wrapping polish: CJK kinsoku punctuation rules, `WhitespaceMode`
+  (`Preserve`/`Collapse`/`Ignore`), configurable tab stops, styled ellipsis,
+  combining-mark/ZWJ cluster preservation, `wrap_text_with` and
+  `wrap_line_count_with`.
+
+### Fixed
+- Text wrapping keeps combining marks and ZWJ sequences attached to their base
+  characters.
+
+## v0.2.0-alpha.2
+
+### Added
+- Configurable window fonts: `WindowConfig::font_family`,
+  `cjk_font_family` and `cjk_sizing(CjkSizing::{Fill, Center, Natural})`.
+- Framework text wrapping APIs: `TextSpan`, `WrapOptions`,
+  `View::print_wrapped`, `View::print_wrapped_spans`, `wrap_text`,
+  `wrap_line_count`, `wrap_spans_line_count`.
+- `ListState` and `ScrollState` primitives (selection, viewport, hit testing,
+  scrollbar drawing).
+- Window clipboard paste (`WM_PASTE` / `Ctrl+V` -> `Event::Paste`),
+  `WM_IME_CHAR` and `WM_UNICHAR` text input.
+- Cargo metadata (`repository`, `homepage`, `keywords`, `categories`, `readme`)
+  and English README.
+
+## v0.2.0-alpha.1
+
+### Added
+- Initial public alpha release.
+- Core: grid-first `Buffer`/`View` drawing API, `Cell`, `Style`, `Color`,
+  `Rect`, layout solver, boundary grid rules, vector regions, images and
+  `BrailleCanvas`.
+- Direct2D + DirectWrite native window backend with DPI awareness, whole-cell
+  sizing, dirty-region incremental rendering and batched glyph runs.
+- Crossterm ANSI terminal backend with incremental cell diff output.
+- Unified `Error` / `Result` types.
+- Examples: `bloomberg.rs` (CANVAT PRO) and `bilingual.rs` (CJK/Latin
+  typesetting demo).

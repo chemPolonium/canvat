@@ -142,6 +142,24 @@ pub enum Event {
     Tick,
 }
 
+/// Mouse pointer shape requested by the application.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerShape {
+    /// Default arrow pointer.
+    #[default]
+    Arrow,
+    /// Text selection I-beam pointer.
+    IBeam,
+    /// Clickable link hand pointer.
+    Hand,
+    /// Crosshair pointer.
+    Crosshair,
+    /// Busy/wait pointer.
+    Wait,
+    /// Hide the system pointer over the window.
+    Hidden,
+}
+
 /// Mutable runtime state handed to [`App::update`].
 #[derive(Clone, Debug)]
 pub struct Context {
@@ -153,6 +171,12 @@ pub struct Context {
     pub width: u16,
     /// Current grid height in cells.
     pub height: u16,
+    /// Pending clipboard content requested by the application.
+    pub(crate) clipboard: Option<String>,
+    /// Pending pointer shape change requested by the application.
+    pub(crate) cursor: Option<PointerShape>,
+    /// Pending fullscreen toggle requested by the application.
+    pub(crate) fullscreen: Option<bool>,
 }
 
 impl Context {
@@ -163,7 +187,45 @@ impl Context {
             ticks: 0,
             width,
             height,
+            clipboard: None,
+            cursor: None,
+            fullscreen: None,
         }
+    }
+
+    /// Request the backend to copy `text` to the system clipboard.
+    ///
+    /// The window backend writes `CF_UNICODETEXT`; the terminal backend emits
+    /// an OSC 52 sequence on a best-effort basis.
+    pub fn set_clipboard(&mut self, text: impl Into<String>) {
+        self.clipboard = Some(text.into());
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
+    }
+
+    /// Request the mouse pointer shape over the window (window backend;
+    /// terminal ignores it).
+    pub fn set_cursor(&mut self, shape: PointerShape) {
+        self.cursor = Some(shape);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn take_cursor(&mut self) -> Option<PointerShape> {
+        self.cursor.take()
+    }
+
+    /// Request toggling borderless fullscreen mode (window backend; terminal
+    /// ignores it).
+    pub fn set_fullscreen(&mut self, enabled: bool) {
+        self.fullscreen = Some(enabled);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn take_fullscreen(&mut self) -> Option<bool> {
+        self.fullscreen.take()
     }
 
     /// Current grid size as `(width, height)` in cells.

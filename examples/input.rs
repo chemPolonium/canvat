@@ -19,8 +19,9 @@
 //! Esc clears the input or quits when empty, mouse click selects an item.
 
 use canvat::{
-    Align, App, Buffer, Cell, Color, Context, Event, Key, Line, ListState, MouseButton, MouseKind,
-    Rect, Style, TextInputState, View, char_width, text_width,
+    Align, App, Buffer, Cell, Color, Context, CursorShape, Event, Key, Line, ListState,
+    MouseButton, MouseKind, PointerShape, Rect, Style, TextInputOptions, TextInputState, View,
+    text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -150,6 +151,7 @@ struct InputDemoApp {
     filtered: Vec<usize>,
     message: String,
     ticks: u64,
+    fullscreen: bool,
 }
 
 impl InputDemoApp {
@@ -160,6 +162,7 @@ impl InputDemoApp {
             filtered: (0..COMMANDS.len()).collect(),
             message: String::new(),
             ticks: 0,
+            fullscreen: false,
         }
     }
 
@@ -196,6 +199,29 @@ impl App for InputDemoApp {
         self.list.set_viewport(list_rect.h);
         match event {
             Event::Key(ev) => {
+                if matches!(ev.key, Key::F(11)) && !ev.ctrl && !ev.alt && !ev.shift {
+                    self.fullscreen = !self.fullscreen;
+                    ctx.set_fullscreen(self.fullscreen);
+                    return;
+                }
+                if ev.ctrl && !ev.alt && ev.is_ctrl('c') {
+                    if let Some(text) = self.input.copy_selection() {
+                        ctx.set_clipboard(text.clone());
+                        self.message = format!("已复制 Copied: {text}");
+                    } else {
+                        ctx.quit();
+                    }
+                    return;
+                }
+                if ev.ctrl && !ev.alt && ev.is_ctrl('x') {
+                    if let Some(text) = self.input.cut_selection() {
+                        ctx.set_clipboard(text.clone());
+                        self.input.touch(ctx.ticks);
+                        self.refilter(true);
+                        self.message = format!("已剪切 Cut: {text}");
+                    }
+                    return;
+                }
                 // Esc clears the query first, then quits on the next press.
                 if !ev.ctrl && !ev.alt && matches!(ev.key, Key::Esc) {
                     if self.input.text().is_empty() {
@@ -240,6 +266,16 @@ impl App for InputDemoApp {
                 self.refilter(true);
             }
             Event::Mouse(m) => {
+                let in_input = ctx.width >= MIN_W
+                    && ctx.height >= MIN_H
+                    && m.y == 2
+                    && m.x >= 1
+                    && m.x < ctx.width.saturating_sub(1);
+                ctx.set_cursor(if in_input {
+                    PointerShape::IBeam
+                } else {
+                    PointerShape::Arrow
+                });
                 if let MouseKind::Down(MouseButton::Left) = m.kind
                     && let Some(index) = self.list.hit(list_rect, m.x, m.y)
                 {
@@ -338,8 +374,18 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
     let text_w = w.saturating_sub(text_x + 2);
     if text_w > 0 {
         let text_rect = Rect::new(text_x, 2, text_w, 1);
-        app.input.set_viewport(text_w, 1);
-        draw_input_field(&mut app.input, view, text_rect, app.ticks);
+        let options = TextInputOptions::default()
+            .styles(
+                st(TEXT).bold(),
+                Style::new().fg(BRIGHT).bg(SELECT_BG).bold(),
+                st(DIM),
+                Style::new().fg(INPUT_BG).bg(CYAN).bold(),
+            )
+            .placeholder("输入中文或 English 关键词…")
+            .cursor_shape(CursorShape::Block)
+            .blink_half_period(5)
+            .background(Style::new().bg(INPUT_BG));
+        let _ = app.input.render(view, text_rect, app.ticks, &options);
     }
 
     // Input hint and live state.
@@ -478,23 +524,19 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
         1,
         keys_y,
         &[
-            ("输入 Type", st(AMBER).bold()),
-            (" 过滤 ", st(TEXT)),
+            ("Type 过滤", st(AMBER).bold()),
             ("  ", st(DIM)),
-            ("↑↓", st(AMBER).bold()),
-            (" 选择 ", st(TEXT)),
+            ("↑↓ 选择", st(AMBER).bold()),
             ("  ", st(DIM)),
-            ("Enter", st(AMBER).bold()),
-            (" 执行 ", st(TEXT)),
+            ("Enter 执行", st(AMBER).bold()),
             ("  ", st(DIM)),
-            ("Ctrl+U", st(AMBER).bold()),
-            (" 清空 ", st(TEXT)),
+            ("Ctrl+U 清空", st(AMBER).bold()),
             ("  ", st(DIM)),
-            ("Ctrl+V", st(AMBER).bold()),
-            (" 粘贴 ", st(TEXT)),
+            ("Ctrl+V 粘贴", st(AMBER).bold()),
             ("  ", st(DIM)),
-            ("Esc", st(AMBER).bold()),
-            (" 清空/退出", st(TEXT)),
+            ("Ctrl+C/X 复制/剪切", st(AMBER).bold()),
+            ("  ", st(DIM)),
+            ("Esc 清空/退出", st(TEXT)),
         ],
     );
 
@@ -523,54 +565,6 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
     }
 }
 
-fn draw_input_field(input: &mut TextInputState, view: &mut View<'_>, rect: Rect, ticks: u64) {
-    let mut field = view.region(rect);
-    field.fill_bg(field.rect(), INPUT_BG);
-
-    if input.text().is_empty() {
-        let placeholder = "输入中文或 English 关键词…";
-        if field.width() > 2 {
-            field.print(1, 0, placeholder, st(DIM));
-        }
-    } else {
-        let scroll = input.scroll_col();
-        let selection = input.selection();
-        let normal = st(TEXT).bold();
-        let selected = Style::new().fg(BRIGHT).bg(SELECT_BG).bold();
-        let mut col = 0u16;
-        let mut runs: Vec<(String, Style)> = Vec::new();
-        for (idx, ch) in input.text().chars().enumerate() {
-            let cw = char_width(ch);
-            if col < scroll {
-                col = col.saturating_add(cw);
-                continue;
-            }
-            let style = if selection.is_some_and(|(a, b)| idx >= a && idx < b) {
-                selected
-            } else {
-                normal
-            };
-            if let Some((text, st)) = runs.last_mut()
-                && *st == style
-            {
-                text.push(ch);
-            } else {
-                runs.push((ch.to_string(), style));
-            }
-            col = col.saturating_add(cw);
-        }
-        let refs: Vec<(&str, Style)> = runs.iter().map(|(s, st)| (s.as_str(), *st)).collect();
-        field.print_spans(0, 0, &refs);
-    }
-
-    if input.cursor_visible(ticks, 5) {
-        let cx = input.cursor_col().saturating_sub(input.scroll_col());
-        if cx < field.width() {
-            field.print(cx, 0, " ", Style::new().fg(INPUT_BG).bg(CYAN).bold());
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
@@ -592,7 +586,7 @@ fn help() {
     println!("  --size=WxH    startup grid size for --window / --dump (default 96x22)");
     println!("  -h, --help    show this help");
     println!(
-        "controls: type to filter, Up/Down select, Enter run, Ctrl+U clear, Ctrl+V paste, Esc clear/quit"
+        "controls: type to filter, Up/Down select, Enter run, Ctrl+C/X copy/cut, Ctrl+U clear, Ctrl+V paste, F11 fullscreen, Esc clear/quit"
     );
 }
 
@@ -672,6 +666,7 @@ fn main() {
                     size.0,
                     size.1,
                 )
+                .min_size(MIN_W, MIN_H)
                 .tick_rate(std::time::Duration::from_millis(100));
                 if let Err(e) = canvat::run_window_with(app, cfg) {
                     eprintln!("window error: {e}");

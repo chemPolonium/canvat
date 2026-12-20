@@ -11,7 +11,8 @@
 - **Character grid & regions**: `Buffer` holds the screen, `View` is a clipped drawing surface; `View::region(rect)` creates sub-regions with local coordinates and automatic clipping.
 - **Text & CJK**: `print`, `print_spans`, `print_clipped`, `print_aligned`; CJK wide characters occupy two cells; `char_width` / `text_width` measure display widths.
 - **Wrapping & measurement**: `print_wrapped` / `print_wrapped_spans` wrap CJK per character and Latin per word, with CJK kinsoku punctuation rules, styled `TextSpan`, `max_lines` and styled ellipsis truncation, `WhitespaceMode` (`Preserve` / `Collapse` / `Ignore`), configurable tab stops, and combining-mark / ZWJ cluster preservation; `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_line_count_with` measure without drawing.
-- **Text input state**: `TextInputState` for single-line and multi-line editing with Unicode cluster cursor movement (CJK, combining marks, emoji ZWJ), selection (`selection`, `selected_text`, `select_all`, `select_range`), paste, horizontal/vertical viewport scrolling and blink timing.
+- **Text input state**: `TextInputState` for single-line and multi-line editing with Unicode cluster cursor movement (CJK, combining marks, emoji ZWJ), selection and copy/cut (`selection`, `selected_text`, `select_all`, `select_range`, `copy_selection`, `cut_selection`), paste, soft wrapping (`soft_wrap(true)`), horizontal/vertical viewport scrolling, blink timing and a framework render helper (`render`, `TextInputOptions`, `CursorShape`, placeholder, password mask, `InputMetrics`).
+- **Interaction helpers**: `Context::set_clipboard` (window `CF_UNICODETEXT` / terminal OSC 52), `Context::set_cursor(PointerShape)`, `Context::set_fullscreen(bool)`.
 - **Styles & backgrounds**: foreground/background colors, bold/dim/italic/underline/reversed, `fill_bg`, `fill_style`, `fill_char`, `fill_with`, horizontal/vertical gradients.
 - **Boundary grid rules**: `hline`, `vline`, `outline`, `grid` draw 1/2/3 px rules **on cell boundaries**, never consuming character cells.
 - **Real vector regions**: `View::vector(rect)` gives a vector canvas with lines, polylines, dashed lines, polygons, rectangles, rounded rectangles, circles, ellipses and custom Bézier `Path`s, rendered natively by Direct2D path geometries.
@@ -69,7 +70,7 @@ cargo run --example bilingual -- --dump --size=112x32
 
 - **CANVAT PRO** (`examples/bloomberg.rs`, default 120×36): watchlist, real vector chart, order book, generated globe image, news, function keys and status bar. Keys: `↑/↓`/`J/K` select, `M`/`Tab` cycle image mode, `P` pause, `Q`/`Esc` quit; clicking a watchlist row selects it.
 - **Bilingual typesetting** (`examples/bilingual.rs`, default 112×32, minimum 90×26): mixed-width alignment, boundary-rule table, CJK/Latin word wrapping, term list + bilingual detail box, style samples, width examples and refresh meter. Keys: `↑/↓`/`J/K` select, `P` pause, `Q`/`Esc` quit; clicking a list row selects it.
-- **Interactive input** (`examples/input.rs`, default 96×22, minimum 72×18): editable search field with Chinese/English/emoji editing, cursor blink, selection and horizontal scrolling; live filtering of a bilingual command list; keyboard/mouse navigation, scrolling and scrollbar; clipboard paste (`Ctrl+V` / `WM_PASTE` or terminal bracketed paste) and `Enter` to run the selected command. Keys: type to filter, `↑/↓`/`PageUp`/`PageDown` select, `Enter` run, `Ctrl+U` clear, `Esc` clear or quit.
+- **Interactive input** (`examples/input.rs`, default 96×22, minimum 72×18): editable search field with Chinese/English/emoji editing, cursor blink, selection and horizontal scrolling; live filtering of a bilingual command list; keyboard/mouse navigation, scrolling and scrollbar; clipboard paste (`Ctrl+V` / `WM_PASTE` or terminal bracketed paste), copy/cut (`Ctrl+C`/`Ctrl+X`), pointer shape switching on hover, `F11` fullscreen and `Enter` to run the selected command. Keys: type to filter, `↑/↓`/`PageUp`/`PageDown` select, `Enter` run, `Ctrl+U` clear, `Esc` clear or quit.
 
 ## Backends
 
@@ -85,15 +86,17 @@ cargo run --example bilingual -- --dump --size=112x32
   - `WindowConfig` exposes `.font_family(..)`, `.cjk_font_family(..)` and `.cjk_sizing(CjkSizing::{Fill, Center, Natural})`; `Fill` (default) scales CJK glyphs so one em fills exactly two cells.
   - Font size is adjusted so the primary monospace advance is an integer number of pixels, keeping text on the cell grid.
 - **DPI awareness**: Per-Monitor V2 by default (`dpi_aware = true`); `font_height` is in logical pixels at 96 DPI and scales with display DPI; `WM_DPICHANGED` rebuilds formats and metrics.
-- **Whole-cell window**: non-maximized client area is always an integer multiple of `cell_w × cell_h`; resizing snaps to whole cells; maximized windows fill the screen with whole cells.
+- **Window options**: `.min_size(cols, rows)` (enforced via `WM_GETMINMAXINFO` and snapping), `.borderless(bool)` and `.fullscreen(bool)`.
+- **Whole-cell window**: non-maximized client area is always an integer multiple of `cell_w × cell_h`; resizing snaps to whole cells; maximized and fullscreen windows fill the screen with whole cells.
 - **Incremental rendering**: `App::draw` is deferred to `WM_PAINT`; a retained target is diffed against the previous `Buffer` and only padded dirty rectangles are repainted; unchanged frames are skipped.
-- **Input**: Unicode text via `WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR`, function/navigation keys via virtual keys, mouse buttons/move/drag, wheel (`ScrollUp`/`ScrollDown`), clipboard paste (`WM_PASTE` / `Ctrl+V` → `Event::Paste(String)`).
+- **Input**: Unicode text via `WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR`, function/navigation keys via virtual keys, mouse buttons/move/drag, wheel (`ScrollUp`/`ScrollDown`), clipboard paste (`WM_PASTE` / `Ctrl+V` → `Event::Paste(String)`) and copy (`Context::set_clipboard` → `CF_UNICODETEXT`), runtime pointer shapes (`Context::set_cursor`) and fullscreen toggle (`Context::set_fullscreen`). `Ctrl+C` is delivered as a normal `KeyEvent`.
 - Set `CANVAT_PROFILE=1` to print average frame timings every 40 frames to stderr.
 
 ### Terminal backend (`term` feature)
 
 - Built on `crossterm`: alternate screen, 24-bit truecolor ANSI output, mouse capture (`RuntimeConfig::mouse`), bracketed paste (`Event::Paste`), resize events and synchronized updates.
 - Diffs each frame against the previous cell snapshot and emits only changed cells (skipping wide-character continuation cells); unchanged frames write nothing.
+- `Context::set_clipboard` emits a best-effort OSC 52 clipboard write; `Ctrl+C` is delivered as a normal `KeyEvent`.
 - Boundary rules and pixel vector layers are ignored because terminals cannot draw between cells.
 
 ## Feature flags

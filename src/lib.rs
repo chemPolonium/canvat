@@ -25,7 +25,9 @@
 //!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing.
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
-//!   selection, cursor movement, viewport scrolling and blink timing.
+//!   selection, copy/cut, cursor movement, soft wrapping, viewport scrolling,
+//!   blink timing and a render helper ([`TextInputOptions`],
+//!   [`CursorShape`], [`InputMetrics`]).
 //! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and
@@ -104,14 +106,15 @@ pub mod term;
 pub mod window;
 
 pub use app::{
-    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, RuntimeConfig,
+    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
+    RuntimeConfig,
 };
 pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
 pub use error::{Error, Result};
 pub use image::{Image, ImageFit, ImageMode, ImageOptions};
-pub use input::TextInputState;
+pub use input::{CursorShape, InputMetrics, TextInputOptions, TextInputState};
 pub use lines::{Line, LineWeight};
 pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
 pub use style::{Mods, Style};
