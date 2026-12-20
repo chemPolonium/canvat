@@ -52,6 +52,11 @@
 //! window stays enabled and follows the anchor cell reported by
 //! [`crate::View::set_ime_position`] through `ImmSetCompositionWindow` and
 //! `ImmSetCandidateWindow`.
+//!
+//! Opening a window also detaches a console window owned solely by this
+//! process (for example a console-subsystem executable started from Explorer),
+//! so no command-line window steals focus; a console shared with a parent
+//! terminal is left intact.
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
@@ -175,6 +180,10 @@ unsafe extern "system" {
     fn GlobalLock(handle: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn GlobalUnlock(handle: *mut core::ffi::c_void) -> i32;
     fn GlobalSize(handle: *mut core::ffi::c_void) -> usize;
+    // Console window management for console-subsystem binaries.
+    fn GetConsoleWindow() -> HWND;
+    fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+    fn FreeConsole() -> i32;
 }
 
 #[repr(C)]
@@ -396,6 +405,12 @@ pub fn run_window<A: App>(app: A, title: &str, cols: u16, rows: u16) -> crate::R
 
 /// Open a native Direct2D window running `app`.
 pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()> {
+    // If this is a console-subsystem binary launched with its own console
+    // window (for example double-clicked or started by a GUI parent), close
+    // that private console so it neither flashes over nor steals focus from
+    // the GUI window. A console shared with a shell/terminal is left intact.
+    detach_private_console();
+
     // Per-monitor DPI awareness is enabled by default so that the window is
     // rendered at crisp native pixels and fonts/metrics scale with the display
     // DPI (96 DPI is the baseline for `font_height`).
@@ -2972,6 +2987,24 @@ unsafe fn ime_composition_string(himc: *mut core::ffi::c_void, index: u32) -> St
     }
     let len = (copied as usize / 2).min(units);
     String::from_utf16_lossy(&buf[..len])
+}
+
+/// Close a console window owned solely by this process.
+///
+/// A console shared with a parent shell (for example `cargo run` in a
+/// terminal) is left alone. Detaching from a private console closes its
+/// window; `FreeConsole` also succeeds when the process has no console.
+fn detach_private_console() {
+    unsafe {
+        if GetConsoleWindow().is_null() {
+            return;
+        }
+        let mut pids = [0u32; 2];
+        let count = GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32);
+        if count == 1 {
+            let _ = FreeConsole();
+        }
+    }
 }
 
 /// Position the IME composition and candidate windows at `cell`.

@@ -65,7 +65,10 @@
 //!
 //! The native window backend is configured with [`WindowConfig`], including
 //! font family, CJK fallback family and how CJK glyphs fill their two-cell
-//! span (`Fill` / `Center` / `Natural`).
+//! span (`Fill` / `Center` / `Natural`). GUI-subsystem binaries that also
+//! support terminal/CLI modes can call [`attach_parent_console`] at startup;
+//! [`run_window`] also closes a console window owned solely by the process so
+//! it does not pop up over the GUI.
 //!
 //! ## Quick start
 //!
@@ -109,7 +112,7 @@ pub mod window;
 
 pub use app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
-    RuntimeConfig,
+    RuntimeConfig, attach_parent_console,
 };
 pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};

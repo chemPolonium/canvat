@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, feature = "window"), windows_subsystem = "windows")]
+
 //! 中英文混排演示 / Bilingual Typesetting Demo for the `canvat` framework.
 //!
 //! Showcases mixed CJK + Latin text on a character-cell grid:
@@ -742,6 +744,7 @@ fn parse_size(s: &str) -> Option<(u16, u16)> {
 }
 
 fn main() {
+    canvat::attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = Mode::Auto;
     let mut size = (112u16, 32u16);

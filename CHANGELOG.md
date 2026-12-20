@@ -6,6 +6,15 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- `attach_parent_console()`: helper for Windows GUI-subsystem binaries that
+  also support CLI modes; attaches only when standard output/error handles are
+  missing, so terminal output works while redirected handles are preserved.
+- Demo examples (`input`, `bilingual`, `bloomberg`) are linked with
+  `windows_subsystem = "windows"` when the `window` feature is enabled on
+  Windows, so launching the native window never opens a console window.
+- `run_window` detaches and closes a console window owned solely by the
+  process (for example a console-subsystem app started from Explorer), while
+  leaving a console shared with a parent shell untouched.
 - `Event::Composition(Option<String>)`: IME preedit updates delivered by the
   native window backend (`Some` while composing, `None` when cleared/ended).
 - `TextInputState::{set_composition, clear_composition, composition}` and

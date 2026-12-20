@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, feature = "window"), windows_subsystem = "windows")]
+
 //! CANVAT PRO — a Bloomberg-terminal-style demo application built with the
 //! `canvat` framework. This is an **example**, not part of the library itself.
 //!
@@ -1668,6 +1670,7 @@ fn parse_size(s: &str) -> Option<(u16, u16)> {
 }
 
 fn main() {
+    canvat::attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = Mode::Auto;
     let mut size = (120u16, 36u16);

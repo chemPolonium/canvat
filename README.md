@@ -124,6 +124,8 @@ cargo run --example input -- --window --size=96x22
 - `--size=W×H`：指定窗口/转储的网格尺寸；
 - `--help` / `-h`：帮助。
 
+启用 `window` feature 时，示例在 Windows 上链接为 GUI 子系统程序：双击或从资源管理器启动原生窗口不会弹出控制台窗口；从终端运行 `--help`、`--dump` 或 `--terminal` 时，`canvat::attach_parent_console()` 会附着到父终端并保留原有输出重定向。自定义控制台子系统程序调用 `run_window` 时，后端也会在控制台窗口仅属于本进程时自动分离并关闭它。
+
 ## 核心概念
 
 ### 网格、区域与裁剪

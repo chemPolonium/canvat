@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, feature = "window"), windows_subsystem = "windows")]
+
 //! 交互式输入演示 / Interactive Text Input Demo for the `canvat` framework.
 //!
 //! Showcases `TextInputState` and `ListState`:
@@ -605,6 +607,7 @@ fn parse_size(s: &str) -> Option<(u16, u16)> {
 }
 
 fn main() {
+    canvat::attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = Mode::Auto;
     let mut size = (96u16, 22u16);

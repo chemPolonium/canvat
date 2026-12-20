@@ -5,6 +5,37 @@ use std::time::Duration;
 
 use crate::buffer::View;
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn AttachConsole(process_id: u32) -> i32;
+    fn GetStdHandle(std_handle: u32) -> *mut core::ffi::c_void;
+}
+
+/// Attach this process to the parent terminal's console on Windows (no-op on
+/// other platforms).
+///
+/// Call this at the start of `main` in GUI-subsystem applications
+/// (`#![cfg_attr(windows, windows_subsystem = "windows")]`) that also support
+/// command-line or terminal modes. When launched from a terminal with no
+/// usable standard handles, the process attaches to the parent console so
+/// `--help`, `--dump` and terminal output reach that terminal; when launched
+/// by double-clicking (no parent console), it fails harmlessly and **no
+/// console window is created**. Existing redirected/inherited handles are
+/// left untouched so output redirection keeps working.
+pub fn attach_parent_console() {
+    #[cfg(windows)]
+    unsafe {
+        const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+        const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+        const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+        let valid = |h: *mut core::ffi::c_void| !h.is_null() && h as isize != -1;
+        if !valid(GetStdHandle(STD_OUTPUT_HANDLE)) || !valid(GetStdHandle(STD_ERROR_HANDLE)) {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 /// A logical key (backend-independent).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Key {
