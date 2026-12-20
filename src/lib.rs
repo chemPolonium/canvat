@@ -27,7 +27,8 @@
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
 //!   selection, copy/cut, cursor movement, soft wrapping, viewport scrolling,
 //!   blink timing and a render helper ([`TextInputOptions`],
-//!   [`CursorShape`], [`InputMetrics`]).
+//!   [`CursorShape`], [`InputMetrics`]); the render helper reports the caret
+//!   via [`View::set_ime_position`] so IME candidate windows follow it.
 //! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and

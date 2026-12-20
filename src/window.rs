@@ -42,6 +42,12 @@
 //! (`cols × cell_w` by `rows × cell_h`), whether the resize came from dragging
 //! a border, Windows Snap, or `SetWindowPos`. Maximized windows fill the
 //! screen and render as many whole cells as fit.
+//!
+//! IME composition and candidate windows follow the text caret: each frame can
+//! report the caret cell with [`crate::View::set_ime_position`] (done
+//! automatically by [`crate::TextInputState::render`]) and the window backend
+//! anchors the IME windows there through `ImmSetCompositionWindow` and
+//! `ImmSetCandidateWindow`.
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
@@ -167,11 +173,38 @@ unsafe extern "system" {
     fn GlobalSize(handle: *mut core::ffi::c_void) -> usize;
 }
 
+#[repr(C)]
+struct CompositionForm {
+    style: u32,
+    current_pos: POINT,
+    area: RECT,
+}
+
+#[repr(C)]
+struct CandidateForm {
+    index: u32,
+    style: u32,
+    current_pos: POINT,
+    area: RECT,
+}
+
+#[link(name = "imm32")]
+unsafe extern "system" {
+    fn ImmGetContext(hwnd: HWND) -> *mut core::ffi::c_void;
+    fn ImmReleaseContext(hwnd: HWND, himc: *mut core::ffi::c_void) -> i32;
+    fn ImmSetCompositionWindow(himc: *mut core::ffi::c_void, form: *const CompositionForm) -> i32;
+    fn ImmSetCandidateWindow(himc: *mut core::ffi::c_void, form: *const CandidateForm) -> i32;
+}
+
 const TIMER_ID: usize = 1;
 const WM_PASTE: u32 = 0x0302;
 const WM_CHAR: u32 = 0x0102;
 const WM_IME_CHAR: u32 = 0x0286;
+const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
+const WM_IME_COMPOSITION: u32 = 0x010F;
 const WM_UNICHAR: u32 = 0x0109;
+const CFS_POINT: u32 = 0x0002;
+const CFS_EXCLUDE: u32 = 0x0080;
 const CF_UNICODETEXT: u32 = 13;
 const GWL_STYLE: i32 = -16;
 const SWP_FRAMECHANGED: u32 = 0x0020;
@@ -441,6 +474,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         fullscreen: false,
         windowed_style: 0,
         windowed_rect: RECT::default(),
+        ime_pos: None,
     });
 
     let wc = WndClassExW {
@@ -2359,9 +2393,26 @@ struct WindowState<A: App> {
     fullscreen: bool,
     windowed_style: isize,
     windowed_rect: RECT,
+    /// Last IME anchor cell reported by the frame.
+    ime_pos: Option<(u16, u16)>,
 }
 
 impl<A: App> WindowState<A> {
+    /// Mirror the frame's IME anchor cell into the IME context so the
+    /// composition and candidate windows follow the caret.
+    fn sync_ime_position(&mut self, hwnd: HWND, force: bool) {
+        let pos = self.buf.ime_position();
+        if !force && pos == self.ime_pos {
+            return;
+        }
+        if let Some(cell) = pos {
+            unsafe {
+                place_ime_windows(hwnd, self.gfx.fonts.cell_w, self.gfx.fonts.cell_h, cell);
+            }
+        }
+        self.ime_pos = pos;
+    }
+
     fn redraw(&mut self) {
         self.buf.clear();
         {
@@ -2556,6 +2607,9 @@ impl<A: App> WindowState<A> {
             self.redraw();
             self.dirty = false;
         }
+        if !hwnd.is_null() {
+            self.sync_ime_position(hwnd, false);
+        }
         let ok = self.gfx.prepare_target(hwnd) && self.gfx.render(&self.buf, force_full);
         unsafe {
             ValidateRect(hwnd, ptr::null());
@@ -2728,6 +2782,19 @@ impl<A: App> WindowState<A> {
                 self.dispatch(Event::Key(ev));
                 0
             }
+            WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION => {
+                // Keep the IME composition/candidate windows anchored at the
+                // caret reported by the latest frame before default IME
+                // processing displays or updates them.
+                if !hwnd.is_null() {
+                    if self.dirty {
+                        self.redraw();
+                        self.dirty = false;
+                    }
+                    self.sync_ime_position(hwnd, true);
+                }
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
             WM_CHAR | WM_IME_CHAR => {
                 self.dispatch_text_code((wparam & 0xFFFF) as u32);
                 0
@@ -2814,6 +2881,50 @@ impl<A: App> WindowState<A> {
             }
             _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         }
+    }
+}
+
+/// Position the IME composition and candidate windows at `cell`.
+///
+/// `cell_w`/`cell_h` are physical pixels per character cell; IMM coordinates
+/// are client pixels. Candidate list 0 uses `CFS_EXCLUDE` with the caret cell
+/// as the exclusion rectangle so Chinese/Japanese IMEs open their candidate
+/// window next to the caret without covering it.
+unsafe fn place_ime_windows(hwnd: HWND, cell_w: i32, cell_h: i32, cell: (u16, u16)) {
+    if cell_w <= 0 || cell_h <= 0 {
+        return;
+    }
+    let himc = unsafe { ImmGetContext(hwnd) };
+    if himc.is_null() {
+        return;
+    }
+    let x = cell.0 as i32 * cell_w;
+    let y = cell.1 as i32 * cell_h;
+    let composition = CompositionForm {
+        style: CFS_POINT,
+        current_pos: POINT { x, y },
+        area: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+    };
+    let candidate = CandidateForm {
+        index: 0,
+        style: CFS_EXCLUDE,
+        current_pos: POINT { x, y },
+        area: RECT {
+            left: x,
+            top: y,
+            right: x + cell_w,
+            bottom: y + cell_h,
+        },
+    };
+    unsafe {
+        let _ = ImmSetCompositionWindow(himc, &composition);
+        let _ = ImmSetCandidateWindow(himc, &candidate);
+        let _ = ImmReleaseContext(hwnd, himc);
     }
 }
 

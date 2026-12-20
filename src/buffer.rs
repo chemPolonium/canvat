@@ -208,6 +208,9 @@ pub struct Buffer {
     h_rules: Vec<Option<Line>>,
     /// Real vector-graphics layers, in draw order.
     pub(crate) vectors: Vec<VectorLayer>,
+    /// Preferred IME anchor cell `(col, row)` reported by the frame through
+    /// [`View::set_ime_position`].
+    ime_position: Option<(u16, u16)>,
 }
 
 impl Buffer {
@@ -220,6 +223,7 @@ impl Buffer {
             v_rules: vec![None; (width as usize + 1) * height as usize],
             h_rules: vec![None; (height as usize + 1) * width as usize],
             vectors: Vec::new(),
+            ime_position: None,
         }
     }
 
@@ -311,12 +315,22 @@ impl Buffer {
     }
 
     /// Reset every cell to a blank cell with the default style and clear all
-    /// grid rules and vector layers.
+    /// grid rules, vector layers and the IME anchor.
     pub fn clear(&mut self) {
         self.cells.fill(Cell::BLANK);
         self.v_rules.fill(None);
         self.h_rules.fill(None);
         self.vectors.clear();
+        self.ime_position = None;
+    }
+
+    /// Preferred IME anchor cell `(col, row)` for the current frame, set via
+    /// [`View::set_ime_position`].
+    ///
+    /// The window backend anchors the IME composition and candidate windows
+    /// here; the terminal backend ignores it.
+    pub fn ime_position(&self) -> Option<(u16, u16)> {
+        self.ime_position
     }
 
     /// The real vector-graphics layers in draw order (see [`crate::vector`]).
@@ -505,6 +519,23 @@ impl<'a> View<'a> {
     /// The view's rectangle in absolute buffer coordinates.
     pub fn abs_rect(&self) -> Rect {
         self.area
+    }
+
+    /// Mark the IME anchor cell (for example the text caret) in this view's
+    /// local coordinates.
+    ///
+    /// The native window backend moves the IME composition and candidate
+    /// windows to this cell, so Chinese/Japanese/Korean candidate windows
+    /// follow the caret. Coordinates are clamped to this view and stored in
+    /// absolute buffer coordinates for the current frame. The terminal backend
+    /// ignores it.
+    pub fn set_ime_position(&mut self, x: u16, y: u16) {
+        if self.area.w == 0 || self.area.h == 0 {
+            return;
+        }
+        let x = x.min(self.area.w - 1);
+        let y = y.min(self.area.h - 1);
+        self.buf.ime_position = Some((self.area.x + x, self.area.y + y));
     }
 
     /// Create a sub-region. `rect` is in this view's local coordinates; the
@@ -821,6 +852,7 @@ impl Buffer {
         self.v_rules.fill(None);
         self.h_rules.fill(None);
         self.vectors.clear();
+        self.ime_position = None;
     }
 }
 
@@ -924,6 +956,32 @@ mod tests {
         assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(0, 0, 0));
         assert_eq!(buf.cell(2, 0).style.bg, Color::rgb(128, 128, 128));
         assert_eq!(buf.cell(4, 0).style.bg, Color::rgb(255, 255, 255));
+    }
+
+    #[test]
+    fn ime_position_is_frame_metadata_in_absolute_cells() {
+        let mut buf = Buffer::new(10, 4);
+        assert_eq!(buf.ime_position(), None);
+        {
+            let mut v = buf.view();
+            let mut sub = v.region(Rect::new(3, 1, 4, 2));
+            sub.set_ime_position(1, 1);
+        }
+        assert_eq!(buf.ime_position(), Some((4, 2)));
+        // Clamped to the view and later reset by clear/fill.
+        {
+            let mut v = buf.view();
+            v.set_ime_position(99, 99);
+        }
+        assert_eq!(buf.ime_position(), Some((9, 3)));
+        buf.clear();
+        assert_eq!(buf.ime_position(), None);
+        {
+            let mut v = buf.view();
+            v.set_ime_position(2, 2);
+        }
+        buf.fill(' ', Style::default());
+        assert_eq!(buf.ime_position(), None);
     }
 
     #[test]

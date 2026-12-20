@@ -3,6 +3,18 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- `View::set_ime_position(col, row)` and `Buffer::ime_position()`: frame
+  metadata reporting the caret cell for the IME anchor (reset by
+  `Buffer::clear`/`Buffer::fill`).
+- `TextInputState::render` reports the caret cell automatically.
+- Native window backend anchors IME composition/candidate windows to that cell
+  via `ImmSetCompositionWindow` + `ImmSetCandidateWindow` (including on
+  `WM_IME_STARTCOMPOSITION`/`WM_IME_COMPOSITION`), so Chinese/CJK candidate
+  windows follow the caret while editing, scrolling and soft-wrapping.
+
 ## v0.2.0-alpha.4
 
 ### Added

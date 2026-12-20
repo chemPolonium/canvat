@@ -970,6 +970,8 @@ impl TextInputState {
     /// Render the input into `rect` using `options`, updating the viewport and
     /// scroll offsets automatically.
     ///
+    /// Reports the caret cell through [`View::set_ime_position`] so the native
+    /// window backend keeps IME composition/candidate windows on the cursor.
     /// Returns cursor position (relative to `rect`) and scroll metrics.
     pub fn render(
         &mut self,
@@ -1028,6 +1030,9 @@ impl TextInputState {
         } else {
             col.saturating_sub(self.scroll_col)
         };
+        let cursor_row_u16 = cursor_row.min(u16::MAX as usize) as u16;
+        // Keep the IME candidate/composition window anchored at the caret.
+        field.set_ime_position(cursor_col, cursor_row_u16);
         if self.cursor_visible(ticks, options.blink_half_period)
             && cursor_row < field.height() as usize
             && cursor_col < field.width()
@@ -1040,7 +1045,7 @@ impl TextInputState {
             field.print(cursor_col, cursor_row as u16, glyph, options.cursor_style);
         }
         InputMetrics {
-            cursor_row: cursor_row.min(u16::MAX as usize) as u16,
+            cursor_row: cursor_row_u16,
             cursor_col,
             scroll_row: self.scroll_row,
             scroll_col: self.scroll_col,
@@ -1420,6 +1425,7 @@ mod tests {
         assert_eq!(buf.cell(1, 0).ch, 'h');
         assert_eq!(buf.cell(1, 0).style.fg, ph_style.fg);
         assert_eq!(buf.cell(1, 0).style.bg, bg.bg);
+        assert_eq!(buf.ime_position(), Some((0, 0)));
 
         input.insert("中a");
         input.select_range(0, 1);
@@ -1434,6 +1440,15 @@ mod tests {
         // Selection cursor sits at the selection end (col 2), drawn as a block.
         assert_eq!(buf.cell(2, 0).ch, ' ');
         assert_eq!(buf.cell(2, 0).style, cur_style);
+        assert_eq!(buf.ime_position(), Some((2, 0)));
+
+        // The IME anchor follows the render rectangle's absolute position.
+        let mut offset_buf = Buffer::new(12, 3);
+        {
+            let mut v = offset_buf.view();
+            input.render(&mut v, Rect::new(2, 1, 8, 1), 0, &opts);
+        }
+        assert_eq!(offset_buf.ime_position(), Some((4, 1)));
 
         // Mask draws one mask character per cell of the original glyph.
         let mask_opts = TextInputOptions::default()
@@ -1451,8 +1466,10 @@ mod tests {
         assert_eq!(buf.cell(1, 0).ch, '*');
         assert_eq!(buf.cell(2, 0).ch, '*');
         assert_eq!(buf.cell(3, 0).style, cur_style);
+        assert_eq!(buf.ime_position(), Some((3, 0)));
 
-        // Cursor hides in the second half of its blink period.
+        // Cursor hides in the second half of its blink period; the IME anchor
+        // stays at the caret regardless of blink visibility.
         let mut buf = Buffer::new(10, 2);
         {
             let mut v = buf.view();
