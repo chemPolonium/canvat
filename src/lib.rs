@@ -1,0 +1,107 @@
+//! # canvat
+//!
+//! **Alpha stage:** the public API is unstable and breaking changes are
+//! expected; backward compatibility is not preserved. See `AGENTS.md` in the
+//! repository root for the compatibility policy.
+//!
+//! A tiny, grid-first character GUI framework, strongly inspired by TUIs.
+//!
+//! Everything on screen is a grid of character [`Cell`]s; all positions and
+//! sizes are in cells, never pixels. A [`Buffer`] is the screen, a [`View`]
+//! is a clipped sub-region you draw into. The core has **zero dependencies**
+//! and provides:
+//!
+//! * **Regions** — [`View::region`] creates any `w × h` character sub-region;
+//!   drawing is automatically clipped to it.
+//! * **Backgrounds** — [`View::fill_bg`], [`View::fill_style`],
+//!   [`View::fill_char`], [`View::fill_with`] (arbitrary per-cell backgrounds),
+//!   and horizontal/vertical background gradients.
+//! * **Text** — [`View::print`], [`View::print_spans`], [`View::print_clipped`],
+//!   [`View::print_aligned`], with CJK wide-character support.
+//! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
+//!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
+//!   (between characters), never inside cells and never consuming a cell, and
+//!   have a color + [`LineWeight`]. The native window backend draws them as
+//!   thin pixel lines between characters; the terminal backend cannot draw
+//!   between character cells and ignores the rule layer.
+//! * **Real vector graphics regions** — [`View::vector`] /
+//!   [`View::vector_with_viewbox`] create a [`VectorCanvas`] anchored to an
+//!   exact integer rectangle of character cells. Inside it you draw real
+//!   vector graphics ([`Path`] lines, quadratic/cubic Bézier curves,
+//!   polygons, rectangles, rounded rectangles, circles, ellipses;
+//!   [`Fill`] / [`Stroke`] with alpha) that the Direct2D window backend turns
+//!   into native path geometries rendered with hardware anti-aliasing — not
+//!   with cell glyphs. Layers are drawn between cell backgrounds and cell
+//!   glyphs, so cell text can be printed on top.
+//! * **Braille dot canvas** — [`BrailleCanvas`]: 2×4 dots per cell, lines,
+//!   polylines, rectangles, circles, polygons (outline + fill). A cell-level
+//!   helper (also displayable in the terminal); prefer [`View::vector`] for
+//!   true pixel vector output.
+//! * **Images** — [`Image`] rendered into a region with [`View::image`] using
+//!   half-block, colored ASCII or braille thresholds; alpha blending + fit
+//!   modes (`Contain` / `Cover` / `Stretch`).
+//! * **Layout** — [`layout_h`] / [`layout_v`] with [`Constraint`]s.
+//! * **Runtime** — the [`App`] trait, backend-independent [`Event`]s, a
+//!   terminal backend ([`run_terminal`], feature `term`) and a native Win32
+//!   **Direct2D + DirectWrite** window backend ([`run_window`], feature
+//!   `window`). Both backends present incrementally: the window backend
+//!   coalesces `App::draw` into `WM_PAINT` and repaints only dirty rectangles
+//!   on a retained Direct2D target (skipping unchanged frames); the terminal
+//!   backend emits only cells that changed since the last frame.
+//! * **Errors** — fallible APIs (backend startup, image loading/validation)
+//!   return [`Result<T>`] with the unified [`Error`] type (`Io` or `Message`).
+//!
+//! ## Quick start
+//!
+//! ```
+//! use canvat::{Align, Buffer, Color, Line, Rect, Style};
+//!
+//! let mut buf = Buffer::new(30, 8);
+//! {
+//!     let mut v = buf.view();
+//!     v.fill_bg(v.rect(), Color::hex(0x0B0E14));
+//!     let table = Rect::new(1, 1, 28, 6);
+//!     // Boundary rules: outer border + two column separators + every row.
+//!     v.grid(table, &[0, 10, 20, 28], &[0, 1, 2, 3, 4, 5, 6], Line::thin(Color::hex(0x2E3A50)));
+//!     v.print(2, 2, "SPX", Style::new().fg(Color::hex(0xF5A623)).bold());
+//!     v.print_aligned(12, 2, 6, "6,832.18", Align::Right, Style::new().fg(Color::hex(0x3DD68C)));
+//! }
+//! assert_eq!(buf.cell(2, 2).ch, 'S');
+//! // The rule sits on a boundary, not in a cell.
+//! assert!(buf.horizontal_rule(2, 1).is_some());
+//! ```
+
+pub mod vector;
+
+pub mod app;
+pub mod braille;
+pub mod buffer;
+pub mod color;
+pub mod error;
+pub mod image;
+pub mod lines;
+pub mod rect;
+pub mod style;
+
+#[cfg(feature = "term")]
+pub mod term;
+#[cfg(all(feature = "window", windows))]
+pub mod window;
+
+pub use app::{
+    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, RuntimeConfig,
+};
+pub use braille::BrailleCanvas;
+pub use buffer::{Buffer, Cell, View, char_width, text_width};
+pub use color::Color;
+pub use error::{Error, Result};
+pub use image::{Image, ImageFit, ImageMode, ImageOptions};
+pub use lines::{Line, LineWeight};
+pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
+pub use style::{Mods, Style};
+pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
+
+#[cfg(feature = "term")]
+pub use term::{run_terminal, run_terminal_with};
+#[cfg(all(feature = "window", windows))]
+pub use window::{WindowConfig, run_window, run_window_with};

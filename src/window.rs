@@ -1,0 +1,2688 @@
+//! Native Win32 window backend powered by **Direct2D + DirectWrite**.
+//!
+//! The window is a pure character grid: it is sized in whole cells, input is
+//! reported in cell coordinates, and everything is drawn from the [`Buffer`]:
+//!
+//! * cell backgrounds and grid rules are Direct2D filled rectangles,
+//! * cell text is laid out and rendered by DirectWrite (Consolas /
+//!   Cascadia Mono / Cascadia Code / JetBrains Mono / Courier New), with CJK
+//!   fallback explicitly mapped to an ordinary sans-serif family (SimHei /
+//!   Microsoft YaHei / NSimSun / SimSun / MS Gothic) aligned to the primary
+//!   baseline,
+//! * block-element glyphs (half blocks, quadrants) and Braille dot glyphs are
+//!   Direct2D vector rectangles / dots (independent of font glyph coverage),
+//! * [`crate::vector`] layers are converted to real Direct2D path geometries
+//!   (lines, polygons, quadratic/cubic Béziers) and filled/stroked natively
+//!   with hardware anti-aliasing — no cells or software pixel buffers involved.
+//!
+//! Rendering is incremental: the window keeps a retained Direct2D target and
+//! diffs each new [`Buffer`] against the last presented frame. Unchanged
+//! frames skip drawing entirely; changed cells (including vector-layer clip
+//! rectangles) are coalesced into a few padded dirty rectangles and only
+//! those regions are repainted. Full redraws happen on first paint, resize,
+//! DPI change, rule changes, expose, device loss, or when most of the grid
+//! changed. Text is drawn with batched DirectWrite glyph runs grouped by font
+//! variant and color, falling back to cached text layouts for glyphs outside
+//! the primary face. `App::draw` is deferred to `WM_PAINT`, so bursts of
+//! updates coalesce into a single frame build.
+//!
+//! No GDI drawing APIs are used. Presentation is handled by an
+//! `ID2D1HwndRenderTarget` (hardware-accelerated where available, WARP
+//! software rasterizer as fallback).
+//!
+//! DPI awareness is enabled by default (per-monitor v2): [`WindowConfig::font_height`]
+//! is specified in logical pixels at 96 DPI and scaled to the display DPI
+//! (DirectWrite font size), and moving the window to a monitor with another
+//! DPI rebuilds text formats/metrics via `WM_DPICHANGED` while keeping
+//! whole-cell sizing. Use [`WindowConfig::dpi_aware`] to opt out.
+//!
+//! Resizing the window snaps its client area to whole character cells and
+//! sends [`Event::Resize`]: while the window is not maximized, the client
+//! area is always exactly an integer multiple of the character cell size
+//! (`cols × cell_w` by `rows × cell_h`), whether the resize came from dragging
+//! a border, Windows Snap, or `SetWindowPos`. Maximized windows fill the
+//! screen and render as many whole cells as fit.
+
+use std::cell::{Cell as StdCell, RefCell};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem::{ManuallyDrop, size_of};
+use std::ptr;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{FALSE, HWND as D2DHWND};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_BEZIER_SEGMENT,
+    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+    D2D1_FILL_MODE_ALTERNATE, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND,
+    D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS, D2D1_QUADRATIC_BEZIER_SEGMENT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1CreateFactory, ID2D1Brush,
+    ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    IDWriteFontFace, IDWriteTextFormat, IDWriteTextLayout,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::core::{HSTRING, PCWSTR};
+
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
+    SetProcessDpiAwarenessContext,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
+    VK_INSERT, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+    VK_TAB, VK_UP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
+    DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IDC_ARROW,
+    IsZoomed, LoadCursorW, MSG, PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA,
+    SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CHAR, WM_CLOSE, WM_CREATE,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT,
+    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+};
+
+use crate::app::{
+    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, tick_interval,
+};
+use crate::buffer::{Buffer, Cell, char_width};
+use crate::lines::Line;
+use crate::rect::Rect;
+use crate::style::{Mods, Style};
+use crate::vector::{Path, PathCmd, VectorLayer, VectorOp};
+
+// Minimal window-class registration without disabling GDI-only bindings.
+#[repr(C)]
+struct WndClassExW {
+    cb_size: u32,
+    style: u32,
+    lpfn_wnd_proc: Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: HINSTANCE,
+    h_icon: *mut core::ffi::c_void,
+    h_cursor: *mut core::ffi::c_void,
+    hbr_background: *mut core::ffi::c_void,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+    h_icon_sm: *mut core::ffi::c_void,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn RegisterClassExW(wc: *const WndClassExW) -> u16;
+    // `WM_PAINT` validation without pulling in any GDI drawing bindings.
+    fn InvalidateRect(hwnd: HWND, prect: *const RECT, berase: i32) -> i32;
+    fn ValidateRect(hwnd: HWND, prect: *const RECT) -> i32;
+    // Screen-to-client conversion for mouse wheel events (client buttons and
+    // movement already carry client coordinates).
+    fn ScreenToClient(hwnd: HWND, point: *mut POINT) -> i32;
+}
+
+const TIMER_ID: usize = 1;
+const DEFAULT_FG: (u8, u8, u8) = (226, 228, 232);
+const DEFAULT_BG: (u8, u8, u8) = (11, 13, 17);
+const DEFAULT_RULE: (u8, u8, u8) = (100, 112, 132);
+const DEFAULT_VECTOR_COLOR: (u8, u8, u8) = (230, 232, 236);
+const TEXT_CACHE_CAP: usize = 4096;
+const GEOM_CACHE_CAP: usize = 1024;
+
+const FONT_CANDIDATES: [&str; 5] = [
+    "Consolas",
+    "Cascadia Mono",
+    "Cascadia Code",
+    "JetBrains Mono",
+    "Courier New",
+];
+
+/// Preferred CJK fallback families (ordinary sans-serif / Heiti first).
+const CJK_FONT_CANDIDATES: [&str; 5] = [
+    "SimHei",
+    "Microsoft YaHei",
+    "NSimSun",
+    "SimSun",
+    "MS Gothic",
+];
+
+/// Options for the native Direct2D window backend.
+#[derive(Clone, Debug)]
+pub struct WindowConfig {
+    /// Window title.
+    pub title: String,
+    /// Initial number of character columns.
+    pub cols: u16,
+    /// Initial number of character rows.
+    pub rows: u16,
+    /// Font size in logical pixels at 96 DPI (the cell height is slightly
+    /// larger). When [`WindowConfig::dpi_aware`] is enabled (the default),
+    /// this is scaled by the display DPI; otherwise it is raw device pixels.
+    pub font_height: i32,
+    /// Tick interval for [`Event::Tick`]. Default: 100 ms; a zero duration is
+    /// treated as the default.
+    pub tick_rate: Duration,
+    /// Enable per-monitor DPI awareness (v2). Default: `true`.
+    ///
+    /// This is a process-wide setting that is applied when the window starts:
+    /// `font_height` is interpreted as logical pixels at 96 DPI and scaled by
+    /// the monitor's DPI, windows are created with crisp native pixels, and
+    /// moving the window to a monitor with a different DPI re-creates text
+    /// formats and cell metrics and snaps the window to whole cells again.
+    ///
+    /// Set to `false` to leave the process DPI awareness untouched and use
+    /// `font_height` as raw physical pixels.
+    pub dpi_aware: bool,
+}
+
+impl WindowConfig {
+    /// Create a configuration with default font height (16 logical px at
+    /// 96 DPI), DPI awareness enabled and a 100 ms tick.
+    pub fn new(title: impl Into<String>, cols: u16, rows: u16) -> Self {
+        Self {
+            title: title.into(),
+            cols,
+            rows,
+            font_height: 16,
+            tick_rate: Duration::from_millis(100),
+            dpi_aware: true,
+        }
+    }
+
+    /// Set the font height in logical pixels at 96 DPI.
+    pub fn font_height(mut self, font_height: i32) -> Self {
+        self.font_height = font_height;
+        self
+    }
+
+    /// Enable or disable per-monitor DPI awareness (default: enabled).
+    pub fn dpi_aware(mut self, dpi_aware: bool) -> Self {
+        self.dpi_aware = dpi_aware;
+        self
+    }
+
+    /// Set the tick interval.
+    pub fn tick_rate(mut self, tick_rate: Duration) -> Self {
+        self.tick_rate = tick_rate;
+        self
+    }
+}
+
+/// Open a native window running `app` with the default configuration.
+pub fn run_window<A: App>(app: A, title: &str, cols: u16, rows: u16) -> crate::Result<()> {
+    run_window_with(app, WindowConfig::new(title, cols.max(1), rows.max(1)))
+}
+
+/// Open a native Direct2D window running `app`.
+pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()> {
+    // Per-monitor DPI awareness is enabled by default so that the window is
+    // rendered at crisp native pixels and fonts/metrics scale with the display
+    // DPI (96 DPI is the baseline for `font_height`).
+    let mut dpi = 96u32;
+    if config.dpi_aware {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let sys = GetDpiForSystem();
+            if sys >= 48 {
+                dpi = sys;
+            }
+        }
+    }
+
+    let gfx = Gfx::new(config.font_height, dpi, config.dpi_aware)?;
+    let cell_w = gfx.fonts.cell_w;
+    let cell_h = gfx.fonts.cell_h;
+    let hinstance: HINSTANCE = unsafe { GetModuleHandleW(ptr::null()) };
+
+    let mut cols = config.cols.max(1);
+    let mut rows = config.rows.max(1);
+    // Keep the initial whole-cell window inside the primary work area so a
+    // DPI-scaled window never starts (partly) off-screen.
+    {
+        let mut wa = RECT::default();
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                &mut wa as *mut RECT as *mut core::ffi::c_void,
+                0,
+            )
+        };
+        if ok != 0 && wa.right > wa.left && wa.bottom > wa.top {
+            let mut adj = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            unsafe { AdjustWindowRectEx(&mut adj, WS_OVERLAPPEDWINDOW, 0, 0) };
+            let frame_w = (adj.right - adj.left).max(0);
+            let frame_h = (adj.bottom - adj.top).max(0);
+            let max_cols = ((wa.right - wa.left - frame_w).max(0) / cell_w).max(1);
+            let max_rows = ((wa.bottom - wa.top - frame_h).max(0) / cell_h).max(1);
+            cols = cols.min(max_cols.min(u16::MAX as i32) as u16);
+            rows = rows.min(max_rows.min(u16::MAX as i32) as u16);
+        }
+    }
+
+    let class_name = to_wide("CanvatWindowClass");
+    let title = to_wide(&config.title);
+    let tick_ms = tick_interval(config.tick_rate)
+        .as_millis()
+        .clamp(1, u32::MAX as u128) as u32;
+
+    let mut state = Box::new(WindowState::<A> {
+        app,
+        ctx: Context::new(cols, rows),
+        hwnd: ptr::null_mut(),
+        cols,
+        rows,
+        buf: Buffer::new(cols, rows),
+        client_px: (0, 0),
+        gfx,
+        timer_ms: tick_ms,
+        dirty: true,
+        snapping: false,
+        base_font_height: config.font_height,
+        dpi,
+        dpi_aware: config.dpi_aware,
+        pending_high_surrogate: 0,
+    });
+
+    let wc = WndClassExW {
+        cb_size: size_of::<WndClassExW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfn_wnd_proc: Some(wndproc::<A>),
+        cb_cls_extra: 0,
+        cb_wnd_extra: 0,
+        h_instance: hinstance,
+        h_icon: ptr::null_mut(),
+        h_cursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
+        hbr_background: ptr::null_mut(),
+        lpsz_menu_name: ptr::null(),
+        lpsz_class_name: class_name.as_ptr(),
+        h_icon_sm: ptr::null_mut(),
+    };
+    let atom = unsafe { RegisterClassExW(&wc) };
+    if atom == 0 {
+        return Err("RegisterClassExW failed".into());
+    }
+
+    let mut wr = RECT {
+        left: 0,
+        top: 0,
+        right: cols as i32 * cell_w,
+        bottom: rows as i32 * cell_h,
+    };
+    unsafe { AdjustWindowRectEx(&mut wr, WS_OVERLAPPEDWINDOW, 0, 0) };
+    let win_w = (wr.right - wr.left).max(64);
+    let win_h = (wr.bottom - wr.top).max(64);
+
+    ACTIVE.with(|c| c.set(&mut *state as *mut WindowState<A> as *mut ()));
+
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            win_w,
+            win_h,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            hinstance,
+            ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        ACTIVE.with(|c| c.set(ptr::null_mut()));
+        unsafe {
+            UnregisterClassW(class_name.as_ptr(), hinstance);
+        }
+        return Err("CreateWindowExW failed".into());
+    }
+    state.hwnd = hwnd;
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+        SetTimer(hwnd, TIMER_ID, state.timer_ms, None);
+    }
+    state.mark_dirty();
+
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    loop {
+        let ret = unsafe { GetMessageW(&mut msg, ptr::null_mut(), 0, 0) };
+        if ret <= 0 {
+            break;
+        }
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    ACTIVE.with(|c| c.set(ptr::null_mut()));
+    unsafe {
+        UnregisterClassW(class_name.as_ptr(), hinstance);
+    }
+    drop(state);
+    Ok(())
+}
+
+thread_local! {
+    static ACTIVE: StdCell<*mut ()> = const { StdCell::new(ptr::null_mut()) };
+}
+
+unsafe extern "system" fn wndproc<A: App>(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = ACTIVE.with(|c| c.get());
+    if ptr.is_null() {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    let state = unsafe { &mut *(ptr as *mut WindowState<A>) };
+    unsafe { state.handle(hwnd, msg, wparam, lparam) }
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Text metrics & DirectWrite formats
+// ---------------------------------------------------------------------------
+
+/// A font face for direct glyph-run drawing, with a lazy BMP glyph index cache.
+struct GlyphFont {
+    face: IDWriteFontFace,
+    em_size: f32,
+    /// Cached glyph index per BMP code point: `u16::MAX` = not looked up yet,
+    /// `0` = missing from this face.
+    glyphs: Vec<StdCell<u16>>,
+}
+
+impl GlyphFont {
+    fn new(face: IDWriteFontFace, em_size: f32) -> Self {
+        Self {
+            face,
+            em_size,
+            glyphs: (0..0x10000).map(|_| StdCell::new(u16::MAX)).collect(),
+        }
+    }
+
+    #[inline]
+    fn glyph(&self, ch: char) -> Option<u16> {
+        let cp = ch as u32;
+        if cp >= 0x10000 {
+            return None;
+        }
+        let slot = self.glyphs[cp as usize].get();
+        let index = if slot == u16::MAX {
+            let mut index = 0u16;
+            let ok = unsafe { self.face.GetGlyphIndices(&cp, 1, &mut index) }.is_ok();
+            let value = if ok && index != 0 { index } else { 0 };
+            self.glyphs[cp as usize].set(value);
+            value
+        } else {
+            slot
+        };
+        if index == 0 { None } else { Some(index) }
+    }
+}
+
+struct TextFormats {
+    family: String,
+    cell_w: i32,
+    cell_h: i32,
+    text_off: f32,
+    baseline: f32,
+    fallback_baseline: f32,
+    normal: IDWriteTextFormat,
+    bold: IDWriteTextFormat,
+    italic: IDWriteTextFormat,
+    bold_italic: IDWriteTextFormat,
+    cjk_normal: IDWriteTextFormat,
+    cjk_bold: IDWriteTextFormat,
+    cjk_italic: IDWriteTextFormat,
+    cjk_bold_italic: IDWriteTextFormat,
+    glyphs: [GlyphFont; 4],
+}
+
+impl TextFormats {
+    fn format_for(&self, eff: Eff) -> &IDWriteTextFormat {
+        match (eff.bold, eff.italic) {
+            (true, true) => &self.bold_italic,
+            (true, false) => &self.bold,
+            (false, true) => &self.italic,
+            (false, false) => &self.normal,
+        }
+    }
+
+    fn cjk_format_for(&self, eff: Eff) -> &IDWriteTextFormat {
+        match (eff.bold, eff.italic) {
+            (true, true) => &self.cjk_bold_italic,
+            (true, false) => &self.cjk_bold,
+            (false, true) => &self.cjk_italic,
+            (false, false) => &self.cjk_normal,
+        }
+    }
+
+    fn variant_for(eff: Eff) -> usize {
+        match (eff.bold, eff.italic) {
+            (false, false) => 0,
+            (true, false) => 1,
+            (false, true) => 2,
+            (true, true) => 3,
+        }
+    }
+}
+
+fn choose_family(dwrite: &IDWriteFactory, candidates: &[&str], default: &str) -> String {
+    let mut collection: Option<IDWriteFontCollection> = None;
+    let ok = unsafe { dwrite.GetSystemFontCollection(&mut collection, FALSE) }.is_ok();
+    if ok && let Some(coll) = &collection {
+        for name in candidates {
+            let h = HSTRING::from(*name);
+            let mut index = 0u32;
+            let mut exists = FALSE;
+            let found = unsafe { coll.FindFamilyName(PCWSTR(h.as_ptr()), &mut index, &mut exists) }
+                .is_ok()
+                && exists.0 != 0;
+            if found {
+                return (*name).to_string();
+            }
+        }
+    }
+    default.to_string()
+}
+
+fn choose_font_family(dwrite: &IDWriteFactory) -> String {
+    choose_family(dwrite, &FONT_CANDIDATES, "Consolas")
+}
+
+fn choose_cjk_family(dwrite: &IDWriteFactory) -> String {
+    choose_family(dwrite, &CJK_FONT_CANDIDATES, "Microsoft YaHei")
+}
+
+fn make_glyph_font(
+    dwrite: &IDWriteFactory,
+    family: &str,
+    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    style: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_STYLE,
+    em_size: f32,
+) -> Result<GlyphFont, String> {
+    let mut collection: Option<IDWriteFontCollection> = None;
+    unsafe { dwrite.GetSystemFontCollection(&mut collection, FALSE) }
+        .map_err(|e| format!("GetSystemFontCollection failed: {e:?}"))?;
+    let collection = collection.ok_or_else(|| "no system font collection".to_string())?;
+    let fam = HSTRING::from(family);
+    let mut index = 0u32;
+    let mut exists = FALSE;
+    unsafe { collection.FindFamilyName(PCWSTR(fam.as_ptr()), &mut index, &mut exists) }
+        .map_err(|e| format!("FindFamilyName failed: {e:?}"))?;
+    if exists.0 == 0 {
+        return Err(format!("font family {family} not found"));
+    }
+    let font_family = unsafe { collection.GetFontFamily(index) }
+        .map_err(|e| format!("GetFontFamily failed: {e:?}"))?;
+    let font =
+        unsafe { font_family.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, style) }
+            .map_err(|e| format!("GetFirstMatchingFont failed: {e:?}"))?;
+    let face =
+        unsafe { font.CreateFontFace() }.map_err(|e| format!("CreateFontFace failed: {e:?}"))?;
+    Ok(GlyphFont::new(face, em_size))
+}
+
+fn make_format(
+    dwrite: &IDWriteFactory,
+    family: &str,
+    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    style: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_STYLE,
+    size: f32,
+) -> Result<IDWriteTextFormat, String> {
+    let fam = HSTRING::from(family);
+    let locale = HSTRING::from("en-us");
+    let format = unsafe {
+        dwrite.CreateTextFormat(
+            PCWSTR(fam.as_ptr()),
+            None::<&IDWriteFontCollection>,
+            weight,
+            style,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            PCWSTR(locale.as_ptr()),
+        )
+    }
+    .map_err(|e| format!("CreateTextFormat failed: {e:?}"))?;
+    unsafe {
+        let _ = format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        let _ = format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    }
+    Ok(format)
+}
+
+fn measure_text(
+    dwrite: &IDWriteFactory,
+    format: &IDWriteTextFormat,
+    text: &str,
+) -> Result<DWRITE_TEXT_METRICS, String> {
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let layout = unsafe { dwrite.CreateTextLayout(&utf16, format, 4096.0, 4096.0) }
+        .map_err(|e| format!("CreateTextLayout failed: {e:?}"))?;
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    unsafe { layout.GetMetrics(&mut metrics) }.map_err(|e| format!("GetMetrics failed: {e:?}"))?;
+    Ok(metrics)
+}
+
+fn measure_baseline(
+    dwrite: &IDWriteFactory,
+    format: &IDWriteTextFormat,
+    text: &str,
+) -> Result<f32, String> {
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let layout = unsafe { dwrite.CreateTextLayout(&utf16, format, 4096.0, 4096.0) }
+        .map_err(|e| format!("CreateTextLayout failed: {e:?}"))?;
+    let mut count = 0u32;
+    unsafe {
+        let _ = layout.GetLineMetrics(None, &mut count);
+    }
+    let mut lines = vec![DWRITE_LINE_METRICS::default(); count.max(1) as usize];
+    unsafe {
+        let _ = layout.GetLineMetrics(Some(&mut lines), &mut count);
+    }
+    Ok(lines.first().map(|l| l.baseline).unwrap_or(0.0))
+}
+
+fn create_text_formats(
+    dwrite: &IDWriteFactory,
+    family: &str,
+    physical_px: f32,
+) -> Result<TextFormats, String> {
+    let requested = physical_px.max(6.0);
+    // Measure the natural monospace advance, then nudge the font size so the
+    // advance is exactly an integer number of pixels (one cell).
+    let probe = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,
+        requested,
+    )?;
+    let m0 = measure_text(dwrite, &probe, "MMMMMMMMMM")?;
+    let advance0 = (m0.widthIncludingTrailingWhitespace / 10.0).max(0.01);
+    let cell_w = advance0.round().max(1.0) as i32;
+    let font_size = requested * (cell_w as f32) / advance0;
+
+    let normal = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,
+        font_size,
+    )?;
+    let bold = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_STYLE_NORMAL,
+        font_size,
+    )?;
+    let italic = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_ITALIC,
+        font_size,
+    )?;
+    let bold_italic = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_STYLE_ITALIC,
+        font_size,
+    )?;
+
+    let m1 = measure_text(dwrite, &normal, "Mg")?;
+    let line_h = if m1.height > 0.0 {
+        m1.height
+    } else {
+        font_size * 1.25
+    };
+    let cell_h = (line_h.ceil() as i32).max(1) + 2;
+    let text_off = ((cell_h as f32 - line_h) * 0.5).max(0.0);
+
+    let baseline = measure_baseline(dwrite, &normal, "Mg")?;
+
+    // Explicit CJK fallback family (ordinary Heiti/sans-serif) so Chinese
+    // glyphs do not depend on the system's often odd default fallback choice.
+    let fallback_family = choose_cjk_family(dwrite);
+    let cjk_normal = make_format(
+        dwrite,
+        &fallback_family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,
+        font_size,
+    )?;
+    let cjk_bold = make_format(
+        dwrite,
+        &fallback_family,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_STYLE_NORMAL,
+        font_size,
+    )?;
+    let cjk_italic = make_format(
+        dwrite,
+        &fallback_family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_ITALIC,
+        font_size,
+    )?;
+    let cjk_bold_italic = make_format(
+        dwrite,
+        &fallback_family,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_STYLE_ITALIC,
+        font_size,
+    )?;
+    let fallback_baseline = measure_baseline(dwrite, &cjk_normal, "中")?;
+
+    let glyphs = [
+        make_glyph_font(
+            dwrite,
+            family,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            font_size,
+        )?,
+        make_glyph_font(
+            dwrite,
+            family,
+            DWRITE_FONT_WEIGHT_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            font_size,
+        )?,
+        make_glyph_font(
+            dwrite,
+            family,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_ITALIC,
+            font_size,
+        )?,
+        make_glyph_font(
+            dwrite,
+            family,
+            DWRITE_FONT_WEIGHT_BOLD,
+            DWRITE_FONT_STYLE_ITALIC,
+            font_size,
+        )?,
+    ];
+
+    Ok(TextFormats {
+        family: family.to_string(),
+        cell_w,
+        cell_h,
+        text_off,
+        baseline,
+        fallback_baseline,
+        normal,
+        bold,
+        italic,
+        bold_italic,
+        cjk_normal,
+        cjk_bold,
+        cjk_italic,
+        cjk_bold_italic,
+        glyphs,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Direct2D graphics resources
+// ---------------------------------------------------------------------------
+
+struct Target {
+    rt: ID2D1HwndRenderTarget,
+    brush: ID2D1SolidColorBrush,
+}
+
+struct GlyphBatch {
+    variant: usize,
+    fg: (u8, u8, u8),
+    glyphs: Vec<u16>,
+    offsets: Vec<DWRITE_GLYPH_OFFSET>,
+}
+
+impl GlyphBatch {
+    fn new() -> Self {
+        Self {
+            variant: 0,
+            fg: (0, 0, 0),
+            glyphs: Vec::new(),
+            offsets: Vec::new(),
+        }
+    }
+}
+
+/// Collects glyphs from all text runs of a frame into a few `ID2D1RenderTarget`
+/// glyph runs, grouped by font variant + color and positioned entirely through
+/// `DWRITE_GLYPH_OFFSET` (zero advances).
+#[derive(Default)]
+struct GlyphBatches {
+    map: HashMap<(u8, u8, u8, u8), usize>,
+    slots: Vec<GlyphBatch>,
+    used: usize,
+}
+
+impl GlyphBatches {
+    fn reset(&mut self) {
+        self.map.clear();
+        self.used = 0;
+    }
+
+    #[inline]
+    fn push(&mut self, variant: usize, fg: (u8, u8, u8), glyph: u16, x: f32, row_y: f32) {
+        let key = (variant as u8, fg.0, fg.1, fg.2);
+        let idx = if let Some(&idx) = self.map.get(&key) {
+            idx
+        } else {
+            let idx = self.used;
+            if idx == self.slots.len() {
+                self.slots.push(GlyphBatch::new());
+            } else {
+                let b = &mut self.slots[idx];
+                b.glyphs.clear();
+                b.offsets.clear();
+            }
+            let b = &mut self.slots[idx];
+            b.variant = variant;
+            b.fg = fg;
+            self.used += 1;
+            self.map.insert(key, idx);
+            idx
+        };
+        let batch = &mut self.slots[idx];
+        batch.glyphs.push(glyph);
+        batch.offsets.push(DWRITE_GLYPH_OFFSET {
+            advanceOffset: x,
+            // Positive ascender offset is upwards; shift down to the row.
+            ascenderOffset: -row_y,
+        });
+    }
+}
+
+/// Cached renderer profile switch (read from `CANVAT_PROFILE` once).
+#[inline]
+fn profiling() -> bool {
+    use std::sync::OnceLock;
+    static PROF: OnceLock<bool> = OnceLock::new();
+    *PROF.get_or_init(|| std::env::var_os("CANVAT_PROFILE").is_some())
+}
+
+/// Snapshot of the last frame presented to a render target, used to compute
+/// dirty regions for incremental redraws.
+#[derive(Default)]
+struct FrameHistory {
+    target_gen: u64,
+    metrics_gen: u64,
+    width: u16,
+    height: u16,
+    cells: Vec<Cell>,
+    h_rules: Vec<Option<Line>>,
+    v_rules: Vec<Option<Line>>,
+    vectors: Vec<VectorLayer>,
+}
+
+/// What the next frame needs to draw.
+enum FramePlan {
+    /// Everything (first frame, resize, DPI change, device lost, rule change,
+    /// or too much of the grid changed).
+    Full,
+    /// Nothing changed: the retained target already shows this frame.
+    Skip,
+    /// Disjoint cell rectangles that changed (already padded by one cell).
+    Regions(Vec<Rect>),
+}
+
+/// Accumulated main-thread frame timings, printed once per 40 frames when
+/// `CANVAT_PROFILE` is set.
+#[derive(Default)]
+struct ProfAcc {
+    frames: u64,
+    total_ns: u128,
+    plan_ns: u128,
+    draw_ns: u128,
+    update_ns: u128,
+    full: u64,
+    regions: u64,
+    skip: u64,
+    region_cells: u64,
+}
+
+struct Gfx {
+    d2d: ID2D1Factory,
+    dwrite: IDWriteFactory,
+    stroke_style: ID2D1StrokeStyle,
+    fonts: TextFormats,
+    target: Option<Target>,
+    target_size: (u32, u32),
+    /// Cached DirectWrite layouts keyed by text, per font variant
+    /// (normal / bold / italic / bold-italic). Used for width-1 characters
+    /// the primary face lacks (symbols, fallback text).
+    text_cache: RefCell<[HashMap<String, IDWriteTextLayout>; 4]>,
+    /// Cached DirectWrite layouts for CJK/wide characters rendered with the
+    /// explicit CJK fallback family.
+    cjk_text_cache: RefCell<[HashMap<String, IDWriteTextLayout>; 4]>,
+    /// Cached Direct2D path geometries keyed by (transformed path, close flag).
+    /// Static vector primitives are converted to geometry only once.
+    geom_cache: RefCell<HashMap<u64, ID2D1PathGeometry>>,
+    /// Reusable glyph-run batches for the current frame.
+    glyph_batches: RefCell<GlyphBatches>,
+    /// Zero advances used with fully offset-positioned glyph runs.
+    zero_advances: RefCell<Vec<f32>>,
+    /// Last color applied to the solid brush (packed rgba), avoiding redundant
+    /// `SetColor` calls between primitives of the same color.
+    brush_key: StdCell<u64>,
+    /// Incremented whenever a new render target is created.
+    target_gen: u64,
+    /// Incremented whenever font metrics/formats are rebuilt.
+    metrics_gen: u64,
+    /// Last presented frame for dirty-region calculation.
+    history: RefCell<FrameHistory>,
+    prof_acc: RefCell<ProfAcc>,
+}
+
+impl Gfx {
+    fn new(base_font_height: i32, dpi: u32, dpi_aware: bool) -> Result<Self, String> {
+        let d2d: ID2D1Factory =
+            unsafe { D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
+                .map_err(|e| format!("D2D1CreateFactory failed: {e:?}"))?;
+        let dwrite: IDWriteFactory =
+            unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) }
+                .map_err(|e| format!("DWriteCreateFactory failed: {e:?}"))?;
+        let stroke_style = unsafe {
+            d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )
+        }
+        .map_err(|e| format!("CreateStrokeStyle failed: {e:?}"))?;
+        let family = choose_font_family(&dwrite);
+        let physical = scaled_font_height(base_font_height, dpi, dpi_aware) as f32;
+        let fonts = create_text_formats(&dwrite, &family, physical)?;
+        Ok(Self {
+            d2d,
+            dwrite,
+            stroke_style,
+            fonts,
+            target: None,
+            target_size: (0, 0),
+            text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
+            cjk_text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
+            geom_cache: RefCell::new(HashMap::new()),
+            glyph_batches: RefCell::new(GlyphBatches::default()),
+            zero_advances: RefCell::new(Vec::new()),
+            brush_key: StdCell::new(u64::MAX),
+            target_gen: 0,
+            metrics_gen: 0,
+            history: RefCell::new(FrameHistory::default()),
+            prof_acc: RefCell::new(ProfAcc::default()),
+        })
+    }
+
+    #[inline]
+    fn set_brush_key(&self, brush: &ID2D1SolidColorBrush, rgb: (u8, u8, u8), alpha: f32) {
+        let alpha = alpha.clamp(0.0, 1.0);
+        let rgb_bits = ((rgb.0 as u64) << 16) | ((rgb.1 as u64) << 8) | rgb.2 as u64;
+        let key = (rgb_bits << 32) | alpha.to_bits() as u64;
+        if self.brush_key.get() != key {
+            unsafe { brush.SetColor(&d2d_color(rgb, alpha)) };
+            self.brush_key.set(key);
+        }
+    }
+
+    fn update_dpi(&mut self, base_font_height: i32, new_dpi: u32) -> Result<(), String> {
+        let physical = scaled_font_height(base_font_height, new_dpi, true) as f32;
+        let family = self.fonts.family.clone();
+        self.fonts = create_text_formats(&self.dwrite, &family, physical)?;
+        // Layouts were shaped with the old font size; drop both caches.
+        for map in self.text_cache.borrow_mut().iter_mut() {
+            map.clear();
+        }
+        for map in self.cjk_text_cache.borrow_mut().iter_mut() {
+            map.clear();
+        }
+        self.geom_cache.borrow_mut().clear();
+        self.metrics_gen = self.metrics_gen.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Make sure a Direct2D render target exists for `hwnd` and matches its
+    /// client area size.
+    fn prepare_target(&mut self, hwnd: HWND) -> bool {
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(hwnd, &mut rc) };
+        let width = (rc.right - rc.left).max(1) as u32;
+        let height = (rc.bottom - rc.top).max(1) as u32;
+        let size = D2D_SIZE_U { width, height };
+
+        if self.target_size != (width, height) {
+            self.target_size = (width, height);
+            let mut resize_failed = false;
+            if let Some(t) = &self.target {
+                resize_failed = unsafe { t.rt.Resize(&size) }.is_err();
+            }
+            if resize_failed {
+                self.target = None;
+            }
+        }
+
+        if self.target.is_none() {
+            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd: D2DHWND(hwnd),
+                pixelSize: size,
+                presentOptions: D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
+            };
+            let rt = match unsafe { self.d2d.CreateHwndRenderTarget(&rt_props, &hwnd_props) } {
+                Ok(rt) => rt,
+                Err(_) => return false,
+            };
+            let initial = D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            };
+            let brush = match unsafe { rt.CreateSolidColorBrush(&initial, None) } {
+                Ok(b) => b,
+                Err(_) => return false,
+            };
+            unsafe {
+                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+            }
+            self.brush_key.set(u64::MAX);
+            self.target_gen = self.target_gen.wrapping_add(1);
+            self.target = Some(Target { rt, brush });
+        }
+        true
+    }
+
+    /// Decide how to update the retained render target from the previous
+    /// presented frame to `buf`.
+    fn plan_frame(&self, buf: &Buffer, force_full: bool) -> FramePlan {
+        if force_full || self.target.is_none() {
+            return FramePlan::Full;
+        }
+        let hist = self.history.borrow();
+        if hist.target_gen != self.target_gen
+            || hist.metrics_gen != self.metrics_gen
+            || hist.width != buf.width()
+            || hist.height != buf.height()
+        {
+            return FramePlan::Full;
+        }
+        if hist.h_rules.as_slice() != buf.h_rules_slice()
+            || hist.v_rules.as_slice() != buf.v_rules_slice()
+        {
+            return FramePlan::Full;
+        }
+        let w = buf.width() as usize;
+        let h = buf.height() as usize;
+        if w == 0 || h == 0 {
+            return FramePlan::Full;
+        }
+        let cells = buf.cells();
+        if hist.cells.len() != cells.len() {
+            return FramePlan::Full;
+        }
+
+        let mut dirty = vec![false; w * h];
+        let mut any = false;
+        for y in 0..h {
+            let off = y * w;
+            let row = &cells[off..off + w];
+            let prev = &hist.cells[off..off + w];
+            if row != prev {
+                for x in 0..w {
+                    if row[x] != prev[x] {
+                        dirty[off + x] = true;
+                        any = true;
+                    }
+                }
+            }
+        }
+
+        // Changed vector layers dirty their whole clip rectangle in cells.
+        let cur_vecs = buf.vectors();
+        if hist.vectors.as_slice() != cur_vecs {
+            let max = hist.vectors.len().max(cur_vecs.len());
+            for i in 0..max {
+                let old = hist.vectors.get(i);
+                let new = cur_vecs.get(i);
+                if old == new {
+                    continue;
+                }
+                for layer in [old, new].into_iter().flatten() {
+                    let clip = layer.clip;
+                    if clip.is_empty() {
+                        continue;
+                    }
+                    let x0 = (clip.x as usize).min(w);
+                    let y0 = (clip.y as usize).min(h);
+                    let x1 = (clip.x as usize + clip.w as usize).min(w);
+                    let y1 = (clip.y as usize + clip.h as usize).min(h);
+                    for y in y0..y1 {
+                        dirty[y * w + x0..y * w + x1].fill(true);
+                    }
+                    any = true;
+                }
+            }
+        }
+        if !any {
+            return FramePlan::Skip;
+        }
+
+        // Dilate the changed-cell mask by one cell so glyph overhang, stroke
+        // edges and rules around a changed cell are refreshed over a clean
+        // background, and nearby changed runs coalesce.
+        let mut dilated = vec![false; w * h];
+        for y in 0..h {
+            let row = &dirty[y * w..(y + 1) * w];
+            let mut x = 0usize;
+            while x < w {
+                if row[x] {
+                    let x0 = x.saturating_sub(1);
+                    x += 1;
+                    while x < w && row[x] {
+                        x += 1;
+                    }
+                    let x1 = (x + 1).min(w);
+                    let y0 = y.saturating_sub(1);
+                    let y1 = (y + 1).min(h);
+                    for yy in y0..y1 {
+                        dilated[yy * w + x0..yy * w + x1].fill(true);
+                    }
+                } else {
+                    x += 1;
+                }
+            }
+        }
+
+        // Merge dirty cells into rectangles: horizontal runs per row,
+        // extended vertically while the same span persists.
+        let mut rects: Vec<Rect> = Vec::new();
+        let mut open: Vec<(usize, usize, usize)> = Vec::new(); // (x0, x1, y0)
+        for y in 0..h {
+            let row = &dilated[y * w..(y + 1) * w];
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            let mut x = 0;
+            while x < w {
+                if row[x] {
+                    let x0 = x;
+                    x += 1;
+                    while x < w && row[x] {
+                        x += 1;
+                    }
+                    runs.push((x0, x));
+                } else {
+                    x += 1;
+                }
+            }
+            let mut next_open: Vec<(usize, usize, usize)> = Vec::new();
+            for (rx0, rx1) in runs {
+                if let Some(pos) = open
+                    .iter()
+                    .position(|&(ox0, ox1, _)| ox0 == rx0 && ox1 == rx1)
+                {
+                    next_open.push(open.remove(pos));
+                } else {
+                    next_open.push((rx0, rx1, y));
+                }
+            }
+            for (ox0, ox1, y0) in open.drain(..) {
+                rects.push(Rect::new(
+                    ox0 as u16,
+                    y0 as u16,
+                    (ox1 - ox0) as u16,
+                    (y - y0) as u16,
+                ));
+            }
+            open = next_open;
+        }
+        for (ox0, ox1, y0) in open {
+            rects.push(Rect::new(
+                ox0 as u16,
+                y0 as u16,
+                (ox1 - ox0) as u16,
+                (h - y0) as u16,
+            ));
+        }
+
+        // Greedily coalesce fragmented rectangles into bounding boxes when
+        // the added gap area stays small relative to the covered area.
+        let mut merged_any = true;
+        while merged_any {
+            merged_any = false;
+            'outer: for i in 0..rects.len() {
+                for j in (i + 1)..rects.len() {
+                    let a = rects[i];
+                    let b = rects[j];
+                    let x0 = a.x.min(b.x);
+                    let y0 = a.y.min(b.y);
+                    let x1 = a.right().max(b.right());
+                    let y1 = a.bottom().max(b.bottom());
+                    let m = Rect::new(x0, y0, x1 - x0, y1 - y0);
+                    let m_area = m.w as u32 * m.h as u32;
+                    let sum = a.w as u32 * a.h as u32 + b.w as u32 * b.h as u32;
+                    let delta = m_area.saturating_sub(sum);
+                    let slack = (sum / 8).max(24);
+                    if delta <= slack {
+                        rects[i] = m;
+                        rects.swap_remove(j);
+                        merged_any = true;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+
+        let mut area = 0usize;
+        for &r in &rects {
+            area += r.w as usize * r.h as usize;
+        }
+        if rects.is_empty() {
+            return FramePlan::Skip;
+        }
+        // Fragmented or near-full updates are cheaper as a full redraw.
+        if rects.len() > 12 || area * 100 >= w * h * 70 {
+            return FramePlan::Full;
+        }
+        FramePlan::Regions(rects)
+    }
+
+    fn update_history(&self, buf: &Buffer) {
+        let mut hist = self.history.borrow_mut();
+        hist.target_gen = self.target_gen;
+        hist.metrics_gen = self.metrics_gen;
+        hist.width = buf.width();
+        hist.height = buf.height();
+        let cells = buf.cells();
+        if hist.cells.len() != cells.len() {
+            hist.cells.resize(cells.len(), Cell::BLANK);
+        }
+        hist.cells.copy_from_slice(cells);
+        hist.h_rules.clear();
+        hist.h_rules.extend_from_slice(buf.h_rules_slice());
+        hist.v_rules.clear();
+        hist.v_rules.extend_from_slice(buf.v_rules_slice());
+        hist.vectors.clear();
+        hist.vectors.extend(buf.vectors().iter().cloned());
+    }
+
+    fn render(&mut self, buf: &Buffer, force_full: bool) -> bool {
+        let prof = profiling();
+        let t0 = if prof { Some(Instant::now()) } else { None };
+        let plan = self.plan_frame(buf, force_full);
+        let t_plan = if prof { Some(Instant::now()) } else { None };
+        let result = match &plan {
+            FramePlan::Skip => Ok(()),
+            _ => self.render_inner(buf, &plan),
+        };
+        let t_draw = if prof { Some(Instant::now()) } else { None };
+        if result.is_ok() && !matches!(plan, FramePlan::Skip) {
+            self.update_history(buf);
+        }
+        let ok = result.is_ok();
+        if prof {
+            let t_end = Instant::now();
+            let mut acc = self.prof_acc.borrow_mut();
+            acc.frames += 1;
+            acc.total_ns += (t_end - t0.unwrap()).as_nanos();
+            acc.plan_ns += (t_plan.unwrap() - t0.unwrap()).as_nanos();
+            acc.draw_ns += (t_draw.unwrap() - t_plan.unwrap()).as_nanos();
+            acc.update_ns += (t_end - t_draw.unwrap()).as_nanos();
+            match &plan {
+                FramePlan::Full => acc.full += 1,
+                FramePlan::Skip => acc.skip += 1,
+                FramePlan::Regions(rs) => {
+                    acc.regions += 1;
+                    acc.region_cells += rs.iter().map(|r| r.w as u64 * r.h as u64).sum::<u64>();
+                }
+            }
+            if acc.frames >= 40 {
+                let n = acc.frames as f64;
+                eprintln!(
+                    "PROF frames={} avg total={:.3} plan={:.3} draw={:.3} update={:.3} ms | full={} regions={} skip={} avg_region_cells={} cells",
+                    acc.frames,
+                    acc.total_ns as f64 / n / 1e6,
+                    acc.plan_ns as f64 / n / 1e6,
+                    acc.draw_ns as f64 / n / 1e6,
+                    acc.update_ns as f64 / n / 1e6,
+                    acc.full,
+                    acc.regions,
+                    acc.skip,
+                    acc.region_cells.checked_div(acc.regions).unwrap_or(0)
+                );
+                *acc = ProfAcc::default();
+            }
+        }
+        if result.is_err() {
+            // Device lost / target invalid: drop it and recreate on next paint.
+            self.target = None;
+            false
+        } else {
+            ok
+        }
+    }
+
+    fn render_inner(&self, buf: &Buffer, plan: &FramePlan) -> windows::core::Result<()> {
+        let Some(Target { rt, brush }) = &self.target else {
+            return Ok(());
+        };
+        let fonts = &self.fonts;
+        let cw = fonts.cell_w as f32;
+        let ch = fonts.cell_h as f32;
+
+        unsafe {
+            rt.BeginDraw();
+            // Grid-aligned rectangles are pixel aligned: aliased fills are
+            // exact and cheaper. Vector layers switch to per-primitive
+            // anti-aliasing while they draw.
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+        }
+        let draw_result = match plan {
+            FramePlan::Skip => Ok(()),
+            FramePlan::Full => unsafe {
+                let clear = d2d_color(DEFAULT_BG, 1.0);
+                rt.Clear(Some(&clear));
+                self.draw_full(rt, brush, buf, cw, ch)
+            },
+            FramePlan::Regions(regions) => unsafe {
+                let mut res = Ok(());
+                for region in regions {
+                    let clip = D2D_RECT_F {
+                        left: region.x as f32 * cw,
+                        top: region.y as f32 * ch,
+                        right: region.right() as f32 * cw,
+                        bottom: region.bottom() as f32 * ch,
+                    };
+                    rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                    if res.is_ok() {
+                        res = self.draw_region(rt, brush, buf, *region, cw, ch);
+                    }
+                    rt.PopAxisAlignedClip();
+                    if res.is_err() {
+                        break;
+                    }
+                }
+                res
+            },
+        };
+        let end_result = unsafe { rt.EndDraw(None, None) };
+        draw_result?;
+        end_result
+    }
+
+    fn draw_full(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        self.draw_backgrounds(rt, brush, buf, None, cw, ch);
+        self.draw_vectors(rt, brush, buf, None, cw, ch)?;
+        self.draw_glyphs(rt, brush, buf, None, cw, ch)?;
+        self.draw_rules(rt, brush, buf, None, cw, ch);
+        Ok(())
+    }
+
+    fn draw_region(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Rect,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        self.draw_backgrounds(rt, brush, buf, Some(region), cw, ch);
+        self.draw_vectors(rt, brush, buf, Some(region), cw, ch)?;
+        self.draw_glyphs(rt, brush, buf, Some(region), cw, ch)?;
+        self.draw_rules(rt, brush, buf, Some(region), cw, ch);
+        Ok(())
+    }
+
+    fn draw_backgrounds(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Option<Rect>,
+        cw: f32,
+        ch: f32,
+    ) {
+        let bw = buf.width() as usize;
+        let bh = buf.height() as usize;
+        let cells = buf.cells();
+        let (y0, y1, x0, x1) = region_bounds(region, bw, bh);
+        let skip_default = region.is_none();
+        for y in y0..y1 {
+            let row = &cells[y * bw + x0..y * bw + x1];
+            let len = row.len();
+            let mut i = 0usize;
+            while i < len {
+                let bg = effective_bg(row[i].style);
+                let start = i;
+                i += 1;
+                while i < len && effective_bg(row[i].style) == bg {
+                    i += 1;
+                }
+                if skip_default && bg == DEFAULT_BG {
+                    continue;
+                }
+                self.set_brush_key(brush, bg, 1.0);
+                let rect = D2D_RECT_F {
+                    left: (x0 + start) as f32 * cw,
+                    top: y as f32 * ch,
+                    right: (x0 + i) as f32 * cw,
+                    bottom: (y + 1) as f32 * ch,
+                };
+                unsafe { rt.FillRectangle(&rect, brush) };
+            }
+        }
+    }
+
+    fn draw_vectors(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Option<Rect>,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        for layer in buf.vectors() {
+            let clip = match region {
+                Some(r) => layer.clip.intersect(r),
+                None => layer.clip,
+            };
+            if clip.is_empty() {
+                continue;
+            }
+            self.draw_vector_layer(rt, brush, layer, clip, cw, ch)?;
+        }
+        Ok(())
+    }
+
+    fn draw_glyphs(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Option<Rect>,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        let fonts = &self.fonts;
+        let bw = buf.width() as usize;
+        let bh = buf.height() as usize;
+        let cells = buf.cells();
+        let (y0, y1, x0, x1) = region_bounds(region, bw, bh);
+        // Expand the scan by one cell so glyphs just outside a dirty region
+        // that overhang into it are redrawn inside the active clip.
+        let sx0 = x0.saturating_sub(1);
+        let sx1 = (x1 + 1).min(bw);
+        let sy0 = y0.saturating_sub(1);
+        let sy1 = (y1 + 1).min(bh);
+
+        let mut batches = self.glyph_batches.borrow_mut();
+        batches.reset();
+        let mut run_text: String = String::with_capacity(sx1 - sx0);
+
+        for y in sy0..sy1 {
+            let py = y as f32 * ch;
+            let row = &cells[y * bw..(y + 1) * bw];
+            let mut x = sx0;
+            while x < sx1 {
+                let cell: Cell = row[x];
+                let ch_code = cell.ch;
+                if ch_code == '\0' || ch_code == ' ' {
+                    x += 1;
+                    continue;
+                }
+                let px = x as f32 * cw;
+                let eff = effective(cell.style);
+
+                if let Some(bits) = braille_bits(ch_code) {
+                    if bits != 0 {
+                        self.set_brush_key(brush, eff.fg, 1.0);
+                        let dot = (fonts.cell_w / 4).max(1) as f32;
+                        for (bit, col, row_idx) in BRAILLE_BITS {
+                            if bits & bit != 0 {
+                                let cx = px + cw * (2 * col + 1) as f32 / 4.0;
+                                let cy = py + ch * (2 * row_idx + 1) as f32 / 8.0;
+                                let rect = D2D_RECT_F {
+                                    left: cx - dot * 0.5,
+                                    top: cy - dot * 0.5,
+                                    right: cx + dot * 0.5,
+                                    bottom: cy + dot * 0.5,
+                                };
+                                unsafe { rt.FillRectangle(&rect, brush) };
+                            }
+                        }
+                    }
+                    x += 1;
+                    continue;
+                }
+
+                match ch_code {
+                    '▀' | '▄' | '█' | '▌' | '▐' => {
+                        self.set_brush_key(brush, eff.fg, 1.0);
+                        let top_h = (fonts.cell_h + 1) / 2;
+                        let half_w = (fonts.cell_w + 1) / 2;
+                        let (l, t, r, b) = match ch_code {
+                            '▀' => (px, py, px + cw, py + top_h as f32),
+                            '▄' => (px, py + top_h as f32, px + cw, py + fonts.cell_h as f32),
+                            '█' => (px, py, px + cw, py + fonts.cell_h as f32),
+                            '▌' => (px, py, px + half_w as f32, py + fonts.cell_h as f32),
+                            '▐' => (px + half_w as f32, py, px + cw, py + fonts.cell_h as f32),
+                            _ => unreachable!(),
+                        };
+                        let rect = D2D_RECT_F {
+                            left: l,
+                            top: t,
+                            right: r,
+                            bottom: b,
+                        };
+                        unsafe { rt.FillRectangle(&rect, brush) };
+                        x += 1;
+                        continue;
+                    }
+                    _ => {}
+                }
+
+                // Underlined glyphs, wide characters and non-BMP characters
+                // are drawn one cell at a time.
+                if eff.underline || ch_code.len_utf16() > 1 || char_width(ch_code) != 1 {
+                    let span = char_width(ch_code).max(1) as f32;
+                    let mut utf8 = [0u8; 4];
+                    let text = ch_code.encode_utf8(&mut utf8);
+                    if !self.push_text_glyphs(&mut batches, eff, text, x, py, cw) {
+                        self.draw_text_layout_cached(
+                            rt,
+                            brush,
+                            eff,
+                            text,
+                            px,
+                            py,
+                            is_cjk_char(ch_code),
+                        )?;
+                    }
+                    if eff.underline {
+                        self.set_brush_key(brush, eff.fg, 1.0);
+                        let rect = D2D_RECT_F {
+                            left: px,
+                            top: py + fonts.cell_h as f32 - 1.5,
+                            right: px + span * cw,
+                            bottom: py + fonts.cell_h as f32,
+                        };
+                        unsafe { rt.FillRectangle(&rect, brush) };
+                    }
+                    x += 1;
+                    continue;
+                }
+
+                // Batch contiguous same-style single-width text cells.
+                run_text.clear();
+                let start_x = x;
+                while x < sx1 {
+                    let c = row[x];
+                    let cch = c.ch;
+                    if cch == '\0' {
+                        x += 1;
+                        continue;
+                    }
+                    if cch == ' ' {
+                        run_text.push(' ');
+                        x += 1;
+                        continue;
+                    }
+                    if is_special_glyph(cch) || cch.len_utf16() > 1 || char_width(cch) != 1 {
+                        break;
+                    }
+                    let ceff = effective(c.style);
+                    if ceff.fg != eff.fg
+                        || ceff.bold != eff.bold
+                        || ceff.italic != eff.italic
+                        || ceff.underline
+                    {
+                        break;
+                    }
+                    run_text.push(cch);
+                    x += 1;
+                }
+                // Trailing spaces have no ink; drop them.
+                while run_text.ends_with(' ') {
+                    run_text.pop();
+                }
+                if !run_text.is_empty()
+                    && !self.push_text_glyphs(&mut batches, eff, &run_text, start_x, py, cw)
+                {
+                    self.draw_text_layout_cached(
+                        rt,
+                        brush,
+                        eff,
+                        &run_text,
+                        start_x as f32 * cw,
+                        py,
+                        false,
+                    )?;
+                }
+            }
+        }
+        self.flush_glyph_batches(rt, brush, &mut batches)?;
+        Ok(())
+    }
+
+    fn draw_rules(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Option<Rect>,
+        cw: f32,
+        ch: f32,
+    ) {
+        let w = buf.width() as usize;
+        let h = buf.height() as usize;
+        let pixel_w = w as i32 * self.fonts.cell_w;
+        let pixel_h = h as i32 * self.fonts.cell_h;
+        let (ry0, ry1, cx0, cx1) = region_bounds(region, w, h);
+
+        // Horizontal boundary rules: rows of `w` slots, scanned row by row.
+        let h_rules = buf.h_rules_slice();
+        if cx1 > cx0 {
+            for by in ry0..=ry1 {
+                let base = by * w;
+                let row = &h_rules[base + cx0..base + cx1];
+                let mut idx = 0usize;
+                while idx < row.len() {
+                    let Some(line) = row[idx] else {
+                        idx += 1;
+                        continue;
+                    };
+                    let start = idx;
+                    idx += 1;
+                    while idx < row.len() && row[idx] == Some(line) {
+                        idx += 1;
+                    }
+                    let t = line.weight.pixels();
+                    let color = line.color.resolve(DEFAULT_RULE);
+                    let y0 = by as i32 * self.fonts.cell_h;
+                    let y = (y0 - t / 2).clamp(0, (pixel_h - t).max(0));
+                    self.set_brush_key(brush, color, 1.0);
+                    let rect = D2D_RECT_F {
+                        left: (cx0 + start) as f32 * cw,
+                        top: y as f32,
+                        right: (cx0 + idx) as f32 * cw,
+                        bottom: (y + t) as f32,
+                    };
+                    unsafe { rt.FillRectangle(&rect, brush) };
+                }
+            }
+        }
+
+        // Vertical boundary rules: scan row-major and merge consecutive rows
+        // that carry the same rule on the same boundary.
+        let row_start = ry0;
+        let row_end = ry1;
+        if row_end > row_start {
+            let stride = w + 1;
+            let v_rules = buf.v_rules_slice();
+            let bx_count = cx1 - cx0 + 1;
+            let mut active: Vec<Option<(Line, usize)>> = vec![None; bx_count];
+            for row in row_start..row_end {
+                let base = row * stride + cx0;
+                let rules = &v_rules[base..base + bx_count];
+                for (i, (rule, slot)) in rules.iter().zip(active.iter_mut()).enumerate() {
+                    let cur = *rule;
+                    let prev = *slot;
+                    if let (Some((line, _)), Some(l)) = (prev, cur)
+                        && line == l
+                    {
+                        continue;
+                    }
+                    if let Some((line, start)) = prev {
+                        let bx = cx0 + i;
+                        let t = line.weight.pixels();
+                        let color = line.color.resolve(DEFAULT_RULE);
+                        let x0 = bx as i32 * self.fonts.cell_w;
+                        let x = (x0 - t / 2).clamp(0, (pixel_w - t).max(0));
+                        self.set_brush_key(brush, color, 1.0);
+                        let rect = D2D_RECT_F {
+                            left: x as f32,
+                            top: start as f32 * ch,
+                            right: (x + t) as f32,
+                            bottom: row as f32 * ch,
+                        };
+                        unsafe { rt.FillRectangle(&rect, brush) };
+                    }
+                    *slot = cur.map(|l| (l, row));
+                }
+            }
+            for (i, slot) in active.iter().enumerate() {
+                if let Some((line, start)) = *slot {
+                    let bx = cx0 + i;
+                    let t = line.weight.pixels();
+                    let color = line.color.resolve(DEFAULT_RULE);
+                    let x0 = bx as i32 * self.fonts.cell_w;
+                    let x = (x0 - t / 2).clamp(0, (pixel_w - t).max(0));
+                    self.set_brush_key(brush, color, 1.0);
+                    let rect = D2D_RECT_F {
+                        left: x as f32,
+                        top: start as f32 * ch,
+                        right: (x + t) as f32,
+                        bottom: row_end as f32 * ch,
+                    };
+                    unsafe { rt.FillRectangle(&rect, brush) };
+                }
+            }
+        }
+    }
+
+    fn build_geometry(
+        &self,
+        path: &Path,
+        ox: f32,
+        oy: f32,
+        sx: f32,
+        sy: f32,
+        close_figures: bool,
+    ) -> windows::core::Result<ID2D1PathGeometry> {
+        // Content-addressed geometry cache: identical transformed paths reuse
+        // the same Direct2D geometry across frames and layers.
+        let mut hasher = DefaultHasher::new();
+        ox.to_bits().hash(&mut hasher);
+        oy.to_bits().hash(&mut hasher);
+        sx.to_bits().hash(&mut hasher);
+        sy.to_bits().hash(&mut hasher);
+        close_figures.hash(&mut hasher);
+        path.cmds.len().hash(&mut hasher);
+        for cmd in &path.cmds {
+            match *cmd {
+                PathCmd::MoveTo(x, y) => {
+                    0u8.hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCmd::LineTo(x, y) => {
+                    1u8.hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCmd::QuadTo(cx, cy, x, y) => {
+                    2u8.hash(&mut hasher);
+                    cx.to_bits().hash(&mut hasher);
+                    cy.to_bits().hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    3u8.hash(&mut hasher);
+                    c1x.to_bits().hash(&mut hasher);
+                    c1y.to_bits().hash(&mut hasher);
+                    c2x.to_bits().hash(&mut hasher);
+                    c2y.to_bits().hash(&mut hasher);
+                    x.to_bits().hash(&mut hasher);
+                    y.to_bits().hash(&mut hasher);
+                }
+                PathCmd::Close => {
+                    4u8.hash(&mut hasher);
+                }
+            }
+        }
+        let key = hasher.finish();
+        if let Some(geometry) = self.geom_cache.borrow().get(&key) {
+            return Ok(geometry.clone());
+        }
+
+        let map = |x: f32, y: f32| D2D_POINT_2F {
+            x: ox + x * sx,
+            y: oy + y * sy,
+        };
+        let geometry = unsafe { self.d2d.CreatePathGeometry() }?;
+        let sink = unsafe { geometry.Open() }?;
+        unsafe { sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE) };
+        let default_end = if close_figures {
+            D2D1_FIGURE_END_CLOSED
+        } else {
+            D2D1_FIGURE_END_OPEN
+        };
+        let mut open = false;
+        let mut cur = D2D_POINT_2F { x: 0.0, y: 0.0 };
+        for cmd in &path.cmds {
+            match *cmd {
+                PathCmd::MoveTo(x, y) => {
+                    if open {
+                        unsafe { sink.EndFigure(default_end) };
+                    }
+                    let p = map(x, y);
+                    unsafe { sink.BeginFigure(p, D2D1_FIGURE_BEGIN_FILLED) };
+                    open = true;
+                    cur = p;
+                }
+                PathCmd::LineTo(x, y) => {
+                    if !open {
+                        unsafe { sink.BeginFigure(cur, D2D1_FIGURE_BEGIN_FILLED) };
+                        open = true;
+                    }
+                    cur = map(x, y);
+                    unsafe { sink.AddLine(cur) };
+                }
+                PathCmd::QuadTo(cx, cy, x, y) => {
+                    if !open {
+                        unsafe { sink.BeginFigure(cur, D2D1_FIGURE_BEGIN_FILLED) };
+                        open = true;
+                    }
+                    let seg = D2D1_QUADRATIC_BEZIER_SEGMENT {
+                        point1: map(cx, cy),
+                        point2: map(x, y),
+                    };
+                    unsafe { sink.AddQuadraticBezier(&seg) };
+                    cur = seg.point2;
+                }
+                PathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    if !open {
+                        unsafe { sink.BeginFigure(cur, D2D1_FIGURE_BEGIN_FILLED) };
+                        open = true;
+                    }
+                    let seg = D2D1_BEZIER_SEGMENT {
+                        point1: map(c1x, c1y),
+                        point2: map(c2x, c2y),
+                        point3: map(x, y),
+                    };
+                    unsafe { sink.AddBezier(&seg) };
+                    cur = seg.point3;
+                }
+                PathCmd::Close => {
+                    if open {
+                        unsafe { sink.EndFigure(D2D1_FIGURE_END_CLOSED) };
+                        open = false;
+                    }
+                }
+            }
+        }
+        if open {
+            unsafe { sink.EndFigure(default_end) };
+        }
+        unsafe { sink.Close() }?;
+        let mut cache = self.geom_cache.borrow_mut();
+        if cache.len() >= GEOM_CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(key, geometry.clone());
+        Ok(geometry)
+    }
+
+    /// Append glyphs for `text` to the frame's glyph batches. Returns `false`
+    /// if any character is missing from the primary face (the caller then
+    /// draws the text through a cached DirectWrite layout for font fallback).
+    fn push_text_glyphs(
+        &self,
+        batches: &mut GlyphBatches,
+        eff: Eff,
+        text: &str,
+        start_col: usize,
+        row_y: f32,
+        cw: f32,
+    ) -> bool {
+        let variant = TextFormats::variant_for(eff);
+        let gf = &self.fonts.glyphs[variant];
+        for ch in text.chars() {
+            if ch != ' ' && gf.glyph(ch).is_none() {
+                return false;
+            }
+        }
+        let mut x = start_col as f32 * cw;
+        for ch in text.chars() {
+            if ch != ' '
+                && let Some(g) = gf.glyph(ch)
+            {
+                batches.push(variant, eff.fg, g, x, row_y);
+            }
+            x += cw;
+        }
+        true
+    }
+
+    fn flush_glyph_batches(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        batches: &mut GlyphBatches,
+    ) -> windows::core::Result<()> {
+        let used = batches.used;
+        if used == 0 {
+            return Ok(());
+        }
+        let max_n = batches.slots[..used]
+            .iter()
+            .map(|b| b.glyphs.len())
+            .max()
+            .unwrap_or(0);
+        {
+            let mut zeros = self.zero_advances.borrow_mut();
+            if zeros.len() < max_n {
+                zeros.resize(max_n, 0.0);
+            }
+        }
+        let zeros = self.zero_advances.borrow();
+        let baseline_y = self.fonts.text_off + self.fonts.baseline;
+        for b in &batches.slots[..used] {
+            if b.glyphs.is_empty() {
+                continue;
+            }
+            let gf = &self.fonts.glyphs[b.variant];
+            self.set_brush_key(brush, b.fg, 1.0);
+            let mut run = DWRITE_GLYPH_RUN {
+                fontFace: ManuallyDrop::new(Some(gf.face.clone())),
+                fontEmSize: gf.em_size,
+                glyphCount: b.glyphs.len() as u32,
+                glyphIndices: b.glyphs.as_ptr(),
+                glyphAdvances: zeros.as_ptr(),
+                glyphOffsets: b.offsets.as_ptr(),
+                isSideways: FALSE,
+                bidiLevel: 0,
+            };
+            let origin = D2D_POINT_2F {
+                x: 0.0,
+                y: baseline_y,
+            };
+            unsafe {
+                rt.DrawGlyphRun(origin, &run, brush, DWRITE_MEASURING_MODE_NATURAL);
+                ManuallyDrop::drop(&mut run.fontFace);
+            }
+        }
+        batches.reset();
+        Ok(())
+    }
+
+    /// Fallback text drawing through cached DirectWrite text layouts (used
+    /// for characters missing from the primary font face and non-BMP text).
+    ///
+    /// When `use_cjk` is set, the explicit CJK fallback family (ordinary
+    /// sans-serif / Heiti) is used and its baseline is aligned with the
+    /// primary font baseline.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_layout_cached(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        eff: Eff,
+        text: &str,
+        px: f32,
+        py: f32,
+        use_cjk: bool,
+    ) -> windows::core::Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.set_brush_key(brush, eff.fg, 1.0);
+        let variant = TextFormats::variant_for(eff);
+        let origin_y = if use_cjk {
+            py + self.fonts.text_off + self.fonts.baseline - self.fonts.fallback_baseline
+        } else {
+            py + self.fonts.text_off
+        };
+        let origin = D2D_POINT_2F { x: px, y: origin_y };
+        if use_cjk {
+            let cache = self.cjk_text_cache.borrow();
+            if let Some(layout) = cache[variant].get(text) {
+                unsafe {
+                    rt.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+                return Ok(());
+            }
+        } else {
+            let cache = self.text_cache.borrow();
+            if let Some(layout) = cache[variant].get(text) {
+                unsafe {
+                    rt.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+                return Ok(());
+            }
+        }
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let format = if use_cjk {
+            self.fonts.cjk_format_for(eff)
+        } else {
+            self.fonts.format_for(eff)
+        };
+        let layout = unsafe {
+            self.dwrite
+                .CreateTextLayout(&utf16, format, 32768.0, 4096.0)
+        }?;
+        unsafe {
+            rt.DrawTextLayout(origin, &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+        let mut cache = if use_cjk {
+            self.cjk_text_cache.borrow_mut()
+        } else {
+            self.text_cache.borrow_mut()
+        };
+        let map = &mut cache[variant];
+        if map.len() >= TEXT_CACHE_CAP {
+            map.clear();
+        }
+        map.insert(text.to_string(), layout);
+        Ok(())
+    }
+
+    fn draw_vector_layer(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        layer: &VectorLayer,
+        clip: Rect,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        if layer.ops.is_empty() || layer.rect.is_empty() || clip.is_empty() {
+            return Ok(());
+        }
+        let clip_rect = D2D_RECT_F {
+            left: clip.x as f32 * cw,
+            top: clip.y as f32 * ch,
+            right: (clip.x as f32 + clip.w as f32) * cw,
+            bottom: (clip.y as f32 + clip.h as f32) * ch,
+        };
+        unsafe {
+            rt.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+
+        let ox = layer.rect.x as f32 * cw;
+        let oy = layer.rect.y as f32 * ch;
+        let sx = (layer.rect.w as f32 * cw) / layer.viewbox.0.max(f32::MIN_POSITIVE);
+        let sy = (layer.rect.h as f32 * ch) / layer.viewbox.1.max(f32::MIN_POSITIVE);
+
+        for op in &layer.ops {
+            match op {
+                VectorOp::Fill { path, fill } => {
+                    let alpha = fill.alpha.clamp(0.0, 1.0);
+                    if alpha <= 0.0 || path.is_empty() {
+                        continue;
+                    }
+                    let geometry = self.build_geometry(path, ox, oy, sx, sy, true)?;
+                    self.set_brush_key(brush, fill.color.resolve(DEFAULT_VECTOR_COLOR), alpha);
+                    unsafe {
+                        rt.FillGeometry(&geometry, brush, None::<&ID2D1Brush>);
+                    }
+                }
+                VectorOp::Stroke { path, stroke } => {
+                    let alpha = stroke.alpha.clamp(0.0, 1.0);
+                    if alpha <= 0.0
+                        || path.is_empty()
+                        || !stroke.width.is_finite()
+                        || stroke.width <= 0.0
+                    {
+                        continue;
+                    }
+                    let geometry = self.build_geometry(path, ox, oy, sx, sy, false)?;
+                    self.set_brush_key(brush, stroke.color.resolve(DEFAULT_VECTOR_COLOR), alpha);
+                    unsafe {
+                        rt.DrawGeometry(&geometry, brush, stroke.width, &self.stroke_style);
+                    }
+                }
+            }
+        }
+
+        unsafe {
+            rt.PopAxisAlignedClip();
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        Ok(())
+    }
+}
+
+/// Cell bounds `(y0, y1, x0, x1)` of an optional region (whole buffer when
+/// `None`), clamped to the buffer.
+fn region_bounds(region: Option<Rect>, bw: usize, bh: usize) -> (usize, usize, usize, usize) {
+    match region {
+        None => (0, bh, 0, bw),
+        Some(r) => {
+            let x0 = (r.x as usize).min(bw);
+            let x1 = (r.x as usize).saturating_add(r.w as usize).min(bw).max(x0);
+            let y0 = (r.y as usize).min(bh);
+            let y1 = (r.y as usize).saturating_add(r.h as usize).min(bh).max(y0);
+            (y0, y1, x0, x1)
+        }
+    }
+}
+
+fn d2d_color(rgb: (u8, u8, u8), alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: rgb.0 as f32 / 255.0,
+        g: rgb.1 as f32 / 255.0,
+        b: rgb.2 as f32 / 255.0,
+        a: alpha.clamp(0.0, 1.0),
+    }
+}
+
+/// Background color only (no foreground resolution, no dimming).
+#[inline]
+fn effective_bg(style: Style) -> (u8, u8, u8) {
+    if style.mods.contains(Mods::REVERSED) {
+        style.fg.resolve(DEFAULT_FG)
+    } else {
+        style.bg.resolve(DEFAULT_BG)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Window state & message handling
+// ---------------------------------------------------------------------------
+
+struct WindowState<A: App> {
+    app: A,
+    ctx: Context,
+    hwnd: HWND,
+    cols: u16,
+    rows: u16,
+    buf: Buffer,
+    client_px: (i32, i32),
+    gfx: Gfx,
+    timer_ms: u32,
+    /// Whether the application needs to be redrawn into `buf` before the next
+    /// present.
+    dirty: bool,
+    /// Guard against recursive resizing while enforcing the whole-cell size.
+    snapping: bool,
+    /// Requested font height at 96 DPI (logical pixels).
+    base_font_height: i32,
+    /// Current effective DPI (96 when DPI awareness is disabled).
+    dpi: u32,
+    /// Whether per-monitor DPI awareness was enabled by this window.
+    dpi_aware: bool,
+    /// Pending UTF-16 high surrogate from a previous `WM_CHAR`.
+    pending_high_surrogate: u16,
+}
+
+impl<A: App> WindowState<A> {
+    fn redraw(&mut self) {
+        self.buf.clear();
+        {
+            let mut view = self.buf.view();
+            self.app.draw(&mut view);
+        }
+    }
+
+    fn dispatch(&mut self, event: Event) {
+        if !self.ctx.running {
+            return;
+        }
+        self.app.update(&mut self.ctx, event);
+        if !self.ctx.running {
+            if !self.hwnd.is_null() {
+                unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) };
+            }
+            return;
+        }
+        // Defer `App::draw` to `WM_PAINT`: multiple updates arriving before
+        // the next paint are coalesced into a single frame build/render.
+        self.mark_dirty();
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
+        if !self.hwnd.is_null() {
+            unsafe { InvalidateRect(self.hwnd, ptr::null(), 0) };
+        }
+    }
+
+    unsafe fn on_resize(&mut self, hwnd: HWND, wparam: WPARAM) {
+        self.hwnd = hwnd;
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(hwnd, &mut rc) };
+        let cw = (rc.right - rc.left).max(0);
+        let ch = (rc.bottom - rc.top).max(0);
+        if cw == 0 || ch == 0 {
+            return; // minimized or zero-sized; keep the previous buffer
+        }
+        let cell_w = self.gfx.fonts.cell_w;
+        let cell_h = self.gfx.fonts.cell_h;
+
+        // A non-maximized window's client area must always be an exact
+        // multiple of the character cell size. WM_SIZING already snaps mouse
+        // drags; this also catches off-grid sizes from Windows Snap / Aero /
+        // programmatic SetWindowPos. Maximized (full-screen) windows are
+        // exempt and simply show as many whole cells as fit.
+        let maximized = wparam as u32 == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd) != 0 };
+        if !maximized {
+            let cols = nearest_cells(cw, cell_w);
+            let rows = nearest_cells(ch, cell_h);
+            let mut wr = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut wr) };
+            let cur_outer_w = wr.right - wr.left;
+            let cur_outer_h = wr.bottom - wr.top;
+            let inset_w = (cur_outer_w - cw).max(0);
+            let inset_h = (cur_outer_h - ch).max(0);
+            let want_w = cols * cell_w + inset_w;
+            let want_h = rows * cell_h + inset_h;
+            if (cur_outer_w != want_w || cur_outer_h != want_h) && !self.snapping {
+                self.snapping = true;
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        ptr::null_mut(),
+                        0,
+                        0,
+                        want_w,
+                        want_h,
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                self.snapping = false;
+                // The WM_SIZE sent by SetWindowPos updates the buffer with the
+                // snapped dimensions.
+                return;
+            }
+        }
+
+        let px_changed = self.client_px != (cw, ch);
+        self.client_px = (cw, ch);
+        let new_cols = (cw / cell_w).max(1).min(u16::MAX as i32) as u16;
+        let new_rows = (ch / cell_h).max(1).min(u16::MAX as i32) as u16;
+        if new_cols != self.cols || new_rows != self.rows {
+            self.cols = new_cols;
+            self.rows = new_rows;
+            self.ctx.width = new_cols;
+            self.ctx.height = new_rows;
+            self.buf.resize(new_cols, new_rows);
+            self.dispatch(Event::Resize(new_cols, new_rows));
+        } else if px_changed {
+            // The cell grid did not change, so the existing buffer is still
+            // valid; just present it at the new pixel size.
+            if !self.hwnd.is_null() {
+                unsafe { InvalidateRect(self.hwnd, ptr::null(), 0) };
+            }
+        }
+    }
+
+    unsafe fn on_paint(&mut self, hwnd: HWND) {
+        // A non-dirty paint is an OS expose/occlusion or pixel-size change:
+        // repaint the whole retained target. Only dirty frames are eligible
+        // for incremental (dirty-region) updates.
+        let force_full = !self.dirty;
+        if self.dirty {
+            self.redraw();
+            self.dirty = false;
+        }
+        let ok = self.gfx.prepare_target(hwnd) && self.gfx.render(&self.buf, force_full);
+        unsafe {
+            ValidateRect(hwnd, ptr::null());
+        }
+        if !ok {
+            // Device lost / target creation failed: request another paint so
+            // the window recovers even if no input or tick arrives.
+            unsafe { InvalidateRect(hwnd, ptr::null(), 0) };
+        }
+    }
+
+    unsafe fn handle(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_CREATE => {
+                self.hwnd = hwnd;
+                0
+            }
+            WM_SIZE => {
+                unsafe { self.on_resize(hwnd, wparam) };
+                0
+            }
+            WM_PAINT => {
+                unsafe { self.on_paint(hwnd) };
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_DPICHANGED => {
+                // Moving to a monitor with a different DPI: rebuild text
+                // formats and cell metrics for the new DPI, then adopt the
+                // OS-suggested window rectangle; WM_SIZE snaps it back to
+                // whole cells.
+                let msg_dpi = (wparam & 0xFFFF) as u32;
+                let new_dpi = if msg_dpi >= 48 {
+                    msg_dpi
+                } else {
+                    unsafe { GetDpiForWindow(hwnd) }
+                };
+                if self.dpi_aware
+                    && new_dpi >= 48
+                    && self.gfx.update_dpi(self.base_font_height, new_dpi).is_ok()
+                {
+                    self.dpi = new_dpi;
+                }
+                let suggested = unsafe { *(lparam as *const RECT) };
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        ptr::null_mut(),
+                        suggested.left,
+                        suggested.top,
+                        (suggested.right - suggested.left).max(1),
+                        (suggested.bottom - suggested.top).max(1),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                self.mark_dirty();
+                0
+            }
+            WM_SIZING => {
+                // Snap the proposed outer rectangle so the resulting client
+                // area is a whole number of character cells. The edge being
+                // dragged moves; the opposite edge stays anchored.
+                let edge = wparam as u32;
+                let (inset_w, inset_h) = frame_insets(hwnd);
+                let rc = unsafe { &mut *(lparam as *mut RECT) };
+                let client_w = (rc.right - rc.left) - inset_w;
+                let client_h = (rc.bottom - rc.top) - inset_h;
+                let cols = nearest_cells(client_w, self.gfx.fonts.cell_w);
+                let rows = nearest_cells(client_h, self.gfx.fonts.cell_h);
+                let outer_w = cols * self.gfx.fonts.cell_w + inset_w;
+                let outer_h = rows * self.gfx.fonts.cell_h + inset_h;
+                let left_edge = matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT);
+                let top_edge = matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT);
+                if left_edge {
+                    rc.left = rc.right - outer_w;
+                } else {
+                    rc.right = rc.left + outer_w;
+                }
+                if top_edge {
+                    rc.top = rc.bottom - outer_h;
+                } else {
+                    rc.bottom = rc.top + outer_h;
+                }
+                1 // TRUE: the rectangle was modified
+            }
+            WM_TIMER => {
+                if wparam == TIMER_ID {
+                    self.ctx.ticks = self.ctx.ticks.wrapping_add(1);
+                    self.dispatch(Event::Tick);
+                }
+                0
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                let vk = wparam as u16;
+                let (ctrl, alt, shift) = modifier_state();
+                let key = map_key(vk, shift);
+                let ev = KeyEvent {
+                    key,
+                    ctrl,
+                    alt,
+                    shift,
+                };
+                // Plain printable text (including Alt/AltGr combinations) is
+                // delivered by WM_CHAR so the active keyboard layout and
+                // Unicode/IME input work. Only Ctrl-only shortcuts and
+                // non-character keys are emitted from the virtual key here.
+                if matches!(ev.key, Key::Char(_)) && !(ctrl && !alt) {
+                    return 0;
+                }
+                let cancel = ev.is_ctrl('c');
+                self.dispatch(Event::Key(ev));
+                if cancel && self.ctx.running {
+                    self.ctx.quit();
+                    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+                }
+                0
+            }
+            WM_CHAR => {
+                let raw = (wparam & 0xFFFF) as u32;
+                let mut ch: Option<char> = None;
+                if (0xD800..=0xDBFF).contains(&raw) {
+                    self.pending_high_surrogate = raw as u16;
+                    return 0;
+                } else if (0xDC00..=0xDFFF).contains(&raw) {
+                    let hi = self.pending_high_surrogate;
+                    self.pending_high_surrogate = 0;
+                    if (0xD800..=0xDBFF).contains(&(hi as u32)) {
+                        let cp = 0x10000 + (((hi as u32 - 0xD800) << 10) | (raw - 0xDC00));
+                        ch = char::from_u32(cp);
+                    }
+                } else {
+                    self.pending_high_surrogate = 0;
+                    if raw >= 0x20 && raw != 0x7F {
+                        ch = char::from_u32(raw);
+                    }
+                }
+                if let Some(ch) = ch {
+                    let (ctrl, alt, shift) = modifier_state();
+                    self.dispatch(Event::Key(KeyEvent {
+                        key: Key::Char(ch),
+                        ctrl,
+                        alt,
+                        shift,
+                    }));
+                }
+                0
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN
+            | WM_MBUTTONUP | WM_MOUSEMOVE => {
+                let (px, py) = lparam_point(lparam);
+                let cell_w = self.gfx.fonts.cell_w;
+                let cell_h = self.gfx.fonts.cell_h;
+                let x = (px / cell_w).clamp(0, self.cols as i32 - 1) as u16;
+                let y = (py / cell_h).clamp(0, self.rows as i32 - 1) as u16;
+                let (ctrl, alt, shift) = modifier_state();
+                let kind = match msg {
+                    WM_LBUTTONDOWN => MouseKind::Down(MouseButton::Left),
+                    WM_LBUTTONUP => MouseKind::Up(MouseButton::Left),
+                    WM_RBUTTONDOWN => MouseKind::Down(MouseButton::Right),
+                    WM_RBUTTONUP => MouseKind::Up(MouseButton::Right),
+                    WM_MBUTTONDOWN => MouseKind::Down(MouseButton::Middle),
+                    WM_MBUTTONUP => MouseKind::Up(MouseButton::Middle),
+                    _ => {
+                        if wparam & 0x0001 != 0 {
+                            MouseKind::Drag(MouseButton::Left)
+                        } else if wparam & 0x0002 != 0 {
+                            MouseKind::Drag(MouseButton::Right)
+                        } else if wparam & 0x0010 != 0 {
+                            MouseKind::Drag(MouseButton::Middle)
+                        } else {
+                            MouseKind::Move
+                        }
+                    }
+                };
+                self.dispatch(Event::Mouse(MouseEvent {
+                    x,
+                    y,
+                    kind,
+                    ctrl,
+                    alt,
+                    shift,
+                }));
+                0
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam >> 16) & 0xFFFF) as u16 as i16;
+                if delta != 0 {
+                    let (sx, sy) = lparam_point(lparam);
+                    let mut point = POINT { x: sx, y: sy };
+                    unsafe { ScreenToClient(hwnd, &mut point) };
+                    let cell_w = self.gfx.fonts.cell_w;
+                    let cell_h = self.gfx.fonts.cell_h;
+                    let x = (point.x / cell_w).clamp(0, self.cols as i32 - 1) as u16;
+                    let y = (point.y / cell_h).clamp(0, self.rows as i32 - 1) as u16;
+                    let (ctrl, alt, shift) = modifier_state();
+                    let kind = if delta > 0 {
+                        MouseKind::ScrollUp
+                    } else {
+                        MouseKind::ScrollDown
+                    };
+                    self.dispatch(Event::Mouse(MouseEvent {
+                        x,
+                        y,
+                        kind,
+                        ctrl,
+                        alt,
+                        shift,
+                    }));
+                }
+                0
+            }
+            WM_CLOSE => {
+                unsafe { DestroyWindow(hwnd) };
+                0
+            }
+            WM_DESTROY => {
+                unsafe { PostQuitMessage(0) };
+                0
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+}
+
+fn lparam_point(lparam: LPARAM) -> (i32, i32) {
+    let x = (lparam & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+    (x, y)
+}
+
+/// Scale a logical font height (at 96 DPI) to physical pixels for `dpi`.
+fn scaled_font_height(base: i32, dpi: u32, dpi_aware: bool) -> i32 {
+    let base = base.abs().max(8);
+    if dpi_aware {
+        ((base as f64 * dpi.max(48) as f64) / 96.0).round().max(8.0) as i32
+    } else {
+        base
+    }
+}
+
+/// Round a client pixel dimension to the nearest positive number of cells.
+fn nearest_cells(px: i32, cell_px: i32) -> i32 {
+    let cell = cell_px.max(1);
+    if px <= 0 {
+        1
+    } else {
+        ((px.saturating_add(cell / 2)) / cell).max(1)
+    }
+}
+
+/// Non-client frame size `(width, height)` of a window in pixels.
+fn frame_insets(hwnd: HWND) -> (i32, i32) {
+    unsafe {
+        let mut wr = RECT::default();
+        let mut cr = RECT::default();
+        GetWindowRect(hwnd, &mut wr);
+        GetClientRect(hwnd, &mut cr);
+        (
+            ((wr.right - wr.left) - (cr.right - cr.left)).max(0),
+            ((wr.bottom - wr.top) - (cr.bottom - cr.top)).max(0),
+        )
+    }
+}
+
+fn modifier_state() -> (bool, bool, bool) {
+    unsafe {
+        // SAFETY: GetKeyState has no preconditions.
+        let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+        let alt = GetKeyState(VK_MENU as i32) < 0;
+        let shift = GetKeyState(VK_SHIFT as i32) < 0;
+        (ctrl, alt, shift)
+    }
+}
+
+fn map_key(vk: u16, shift: bool) -> Key {
+    match vk {
+        x if x == VK_LEFT => Key::Left,
+        x if x == VK_RIGHT => Key::Right,
+        x if x == VK_UP => Key::Up,
+        x if x == VK_DOWN => Key::Down,
+        x if x == VK_HOME => Key::Home,
+        x if x == VK_END => Key::End,
+        x if x == VK_PRIOR => Key::PageUp,
+        x if x == VK_NEXT => Key::PageDown,
+        x if x == VK_RETURN => Key::Enter,
+        x if x == VK_ESCAPE => Key::Esc,
+        x if x == VK_TAB => {
+            if shift {
+                Key::BackTab
+            } else {
+                Key::Tab
+            }
+        }
+        x if x == VK_BACK => Key::Backspace,
+        x if x == VK_DELETE => Key::Delete,
+        x if x == VK_INSERT => Key::Insert,
+        x if x == VK_SPACE => Key::Char(' '),
+        x if (VK_F1..VK_F1 + 12).contains(&x) => Key::F((x - VK_F1 + 1) as u8),
+        0x30..=0x39 => Key::Char((b'0' + (vk - 0x30) as u8) as char),
+        0x41..=0x5A => {
+            let lower = (vk - 0x41) as u8 + b'a';
+            let ch = lower as char;
+            Key::Char(if shift { ch.to_ascii_uppercase() } else { ch })
+        }
+        0x60..=0x69 => Key::Char((b'0' + (vk - 0x60) as u8) as char),
+        _ => Key::Unknown,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Eff {
+    fg: (u8, u8, u8),
+    bg: (u8, u8, u8),
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+fn effective(style: Style) -> Eff {
+    let mut fg = style.fg.resolve(DEFAULT_FG);
+    let mut bg = style.bg.resolve(DEFAULT_BG);
+    let m = style.mods;
+    if m.contains(Mods::REVERSED) {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if m.contains(Mods::DIM) {
+        fg = (
+            (fg.0 as f32 * 0.55) as u8,
+            (fg.1 as f32 * 0.55) as u8,
+            (fg.2 as f32 * 0.55) as u8,
+        );
+    }
+    Eff {
+        fg,
+        bg,
+        bold: m.contains(Mods::BOLD),
+        italic: m.contains(Mods::ITALIC),
+        underline: m.contains(Mods::UNDERLINE),
+    }
+}
+
+const BRAILLE_BITS: [(u8, i32, i32); 8] = [
+    (0x01, 0, 0),
+    (0x02, 0, 1),
+    (0x04, 0, 2),
+    (0x40, 0, 3),
+    (0x08, 1, 0),
+    (0x10, 1, 1),
+    (0x20, 1, 2),
+    (0x80, 1, 3),
+];
+
+fn braille_bits(ch: char) -> Option<u8> {
+    let code = ch as u32;
+    if (0x2800..=0x28FF).contains(&code) {
+        Some((code - 0x2800) as u8)
+    } else {
+        None
+    }
+}
+
+fn is_special_glyph(ch: char) -> bool {
+    braille_bits(ch).is_some() || matches!(ch, '▀' | '▄' | '█' | '▌' | '▐')
+}
+
+/// CJK ideographs, kana, Hangul, CJK punctuation and fullwidth forms: these
+/// use the explicit CJK fallback family instead of the system's default
+/// fallback font.
+fn is_cjk_char(ch: char) -> bool {
+    let c = ch as u32;
+    matches!(
+        c,
+        0x2E80..=0x303F
+            | 0x3040..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F
+            | 0x30000..=0x3FFFF
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_cjk_char, nearest_cells, scaled_font_height};
+
+    #[test]
+    fn cjk_classification_covers_han_and_fullwidth_forms() {
+        assert!(is_cjk_char('中'));
+        assert!(is_cjk_char('文'));
+        assert!(is_cjk_char('，'));
+        assert!(is_cjk_char('。'));
+        assert!(is_cjk_char('Ａ'));
+        assert!(is_cjk_char('あ'));
+        assert!(is_cjk_char('한'));
+        assert!(!is_cjk_char('A'));
+        assert!(!is_cjk_char('1'));
+        assert!(!is_cjk_char('●'));
+        assert!(!is_cjk_char('😀'));
+    }
+
+    #[test]
+    fn font_height_scales_with_dpi_when_aware() {
+        assert_eq!(scaled_font_height(16, 96, true), 16);
+        assert_eq!(scaled_font_height(16, 120, true), 20);
+        assert_eq!(scaled_font_height(16, 144, true), 24);
+        assert_eq!(scaled_font_height(16, 192, true), 32);
+        assert_eq!(scaled_font_height(16, 192, false), 16);
+        assert_eq!(scaled_font_height(0, 96, true), 8);
+    }
+
+    #[test]
+    fn nearest_cells_rounds_to_whole_cells() {
+        assert_eq!(nearest_cells(1080, 9), 120);
+        assert_eq!(nearest_cells(1085, 9), 121); // 120.56 cells -> 121
+        assert_eq!(nearest_cells(1084, 9), 120); // 120.44 cells -> 120
+        assert_eq!(nearest_cells(828, 23), 36);
+        assert_eq!(nearest_cells(840, 23), 37); // 36.52 cells -> 37
+        // Degenerate inputs never produce zero cells or divide by zero.
+        assert_eq!(nearest_cells(0, 9), 1);
+        assert_eq!(nearest_cells(-50, 9), 1);
+        assert_eq!(nearest_cells(10, 0), 10);
+    }
+}

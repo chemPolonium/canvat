@@ -1,0 +1,323 @@
+# canvat
+
+> **Alpha**：公开 API 尚不稳定，可能随时发生破坏性变更，不保留历史兼容层。详见仓库根目录 [`AGENTS.md`](AGENTS.md)。
+
+`canvat` 是一个**以字符网格为唯一坐标系**的轻量 GUI 框架，设计上受 TUI 启发：所有位置和尺寸都是字符格（cell），没有像素坐标，也没有复杂的控件树。核心库零第三方依赖；原生窗口后端使用 Direct2D + DirectWrite，终端后端使用 ANSI 转义序列。
+
+框架目标是用少量原语组合出高密度终端风格界面（例如金融终端）：字符区域、背景、文字、中英混排、边界网格线、真正的矢量图和图片都落在同一张 `W × H` 字符网格上。
+
+## 特性概览
+
+- **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
+- **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
+- **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
+- **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
+- **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
+- **图片与盲文点阵**：`Image` 支持半块字符、ASCII、盲文三种字符网格渲染模式；`BrailleCanvas` 提供 2×4 点/格的字符层绘图。
+- **布局**：`Rect`、`Align`、`Constraint`、`layout_h` / `layout_v`。
+- **应用模型与两个后端**：`App` / `Context` / `Event`；原生 Win32 窗口后端（Direct2D + DirectWrite，整格吸附、DPI 感知、增量重绘）与 ANSI 终端后端（crossterm，增量输出）。
+- **统一错误类型**：可失败 API 返回 `canvat::Result<T>` / `canvat::Error`。
+
+## 快速开始
+
+```rust
+use canvat::{App, Color, Context, Event, Key, Line, Rect, Style, View, WindowConfig};
+
+struct MyApp;
+
+impl App for MyApp {
+    fn update(&mut self, ctx: &mut Context, event: Event) {
+        if let Event::Key(k) = event
+            && (k.is_char('q') || matches!(k.key, Key::Esc))
+        {
+            ctx.quit();
+        }
+    }
+
+    fn draw(&mut self, view: &mut View<'_>) {
+        let w = view.width();
+        let h = view.height();
+        view.fill_gradient_v(view.rect(), Color::hex(0x05070B), Color::hex(0x0A111F));
+        view.print(2, 1, "HELLO GRID", Style::new().fg(Color::hex(0xFF9F1C)).bold());
+        view.print(2, 2, "你好，字符网格！", Style::new().fg(Color::hex(0xD7DEE9)));
+
+        let table = Rect::new(1, 4, w.saturating_sub(2), h.saturating_sub(6));
+        view.grid(
+            table,
+            &[0, (w / 3).max(10), (w * 2 / 3).max(20), table.w],
+            &[0, 1, 2, 3],
+            Line::thin(Color::hex(0x2A3E5E)),
+        );
+    }
+}
+
+fn main() -> canvat::Result<()> {
+    let cfg = WindowConfig::new("My App", 80, 24);
+    canvat::run_window_with(MyApp, cfg)
+    // 或者终端后端：canvat::run_terminal(MyApp)
+}
+```
+
+## 示例程序
+
+仓库包含两个只使用 `canvat` 公开 API 的示例：
+
+### CANVAT PRO — 彭博终端风格（`examples/bloomberg.rs`）
+
+![CANVAT PRO demo](assets/screenshot.png)
+
+包含自选行情表、实时矢量走势图、订单簿、程序生成的热力地球图片、新闻列表、命令栏、功能键栏和状态栏。
+
+```powershell
+cargo run --example bloomberg
+cargo run --example bloomberg -- --terminal
+cargo run --example bloomberg -- --dump
+cargo run --example bloomberg -- --size=100x30
+```
+
+控制：`↑`/`↓` 或 `J`/`K` 切换标的，`M`/`Tab` 切换图片模式，`P` 暂停行情模拟，`Q`/`Esc` 退出；鼠标左键点击自选表行可选中标的。默认尺寸 120×36 格，最低建议 100×30 格。
+
+### 中英文混排 — Bilingual Typesetting（`examples/bilingual.rs`）
+
+![Bilingual typesetting demo](assets/bilingual.png)
+
+专注展示 CJK 与 Latin 文本在字符网格上的混排：左/中/右对齐、带边界规则线的中英混排表格、按显示宽度自动换行（中文按字、英文按词）、术语列表与双语说明框、样式样例（常规/加粗/斜体/下划线/反色）、字符宽度对比和刷新进度条。
+
+```powershell
+cargo run --example bilingual
+cargo run --example bilingual -- --terminal
+cargo run --example bilingual -- --dump --size=112x32
+cargo run --example bilingual -- --window --size=112x32
+```
+
+控制：`↑`/`↓` 或 `J`/`K` 选择术语，鼠标点击列表条目，`P` 暂停/继续刷新，`Q`/`Esc` 退出。默认尺寸 112×32 格，最低 90×26 格。
+
+两个示例都支持：
+
+- `--window` / `-w`：原生窗口后端（默认，可用时）；
+- `--terminal` / `-t`：ANSI 终端后端；
+- `--dump`：将一帧渲染为纯文本后退出（只包含字符层）；
+- `--size=W×H`：指定窗口/转储的网格尺寸；
+- `--help` / `-h`：帮助。
+
+## 核心概念
+
+### 网格、区域与裁剪
+
+`Rect::new(x, y, w, h)` 的四项单位都是字符格。`Buffer::view()` 获取整屏视图，`View::region(rect)` 获取子视图：
+
+```rust
+let mut buf = Buffer::new(120, 36);
+let mut root = buf.view();
+let mut left = root.region(Rect::new(0, 1, 45, 32));
+let mut right = root.region(Rect::new(45, 1, 75, 32));
+```
+
+子区域使用自己的局部坐标（左上角为 `(0, 0)`），所有绘制自动裁剪到区域边界内。
+
+### 单元格、样式与背景
+
+```rust
+let accent = Style::new().fg(Color::hex(0xFF9F1C)).bg(Color::hex(0x0B1220)).bold();
+view.fill_bg(Rect::new(0, 0, 20, 1), Color::hex(0x14213A)); // 仅改背景
+view.fill_style(Rect::new(0, 0, 20, 1), Style::new().bg(Color::hex(0x14213A))); // 整格样式
+view.fill_char(Rect::new(0, 2, 20, 1), ' ', Style::new().bg(Color::hex(0x0E1729)));
+view.print(1, 0, "标题 Title", accent);
+```
+
+叠加绘制（`print` 等）使用覆盖样式语义：`Color::Reset` 的含义是继承目标单元格已有颜色，因此先 `fill_bg` 再 `print` 不会破坏背景。
+
+### 字符格边界规则线
+
+规则线位于字符网格自身的边界上，坐标范围是：
+
+- 垂直边界 `x ∈ 0..=width`：`x` 分隔第 `x-1` 列与第 `x` 列；
+- 水平边界 `y ∈ 0..=height`：`y` 分隔第 `y-1` 行与第 `y` 行。
+
+```rust
+let table = Rect::new(1, 4, 40, 10);
+view.outline(table, Line::thin(Color::hex(0x2A3E5E)));                 // 矩形外框
+view.hline(1, 5, 40, Line::thin(Color::hex(0x17243A)));                // 水平分隔线
+view.vline(12, 4, 10, Line::medium(Color::hex(0x364863)));             // 垂直分隔线
+view.grid(
+    table,
+    &[0, 10, 24, 40],              // 相对 table.x 的垂直边界偏移
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], // 相对 table.y 的水平边界偏移
+    Line::thin(Color::hex(0x2A3E5E)),
+);
+```
+
+规则层与字符层分离，绘制在字符格之间，因此不会覆盖或占用任何字符；同一段边界后画的规则覆盖先画的规则。终端后端不支持像素级边界线，会忽略规则层。
+
+### 真正的矢量区域
+
+`View::vector(rect)` 创建一个覆盖 `rect` 个字符格的矢量图层，默认逻辑坐标（viewbox）与字符格一一对应；也可以使用 `View::vector_with_viewbox(rect, vw, vh)` 指定任意逻辑坐标系。
+
+```rust
+let plot = Rect::new(46, 2, 64, 15);
+let mut chart = view.vector(plot); // 逻辑坐标：x ∈ 0..64, y ∈ 0..15
+chart.fill_rect(0.0, 0.0, 64.0, 15.0, Fill::new(Color::hex(0x0B0F17)));
+chart.polygon(&area_points, Fill::new(Color::hex(0xFF9F1C)).alpha(0.10));
+chart.polyline(&price_points, Stroke::new(Color::hex(0xFF9F1C), 1.6));
+chart.dashed_line(0.0, 5.0, 64.0, 5.0, 1.0, 0.8, Stroke::new(Color::hex(0x5A6B84), 1.0));
+chart.fill_circle(last_x, last_y, 0.35, Fill::new(Color::hex(0x3DD68C)));
+```
+
+- 图元：`line`、`polyline`、`dashed_line`、`polygon` / `stroke_polygon`、`fill_rect` / `stroke_rect`、`fill_rounded_rect` / `stroke_rounded_rect`、`fill_circle` / `stroke_circle`、`fill_ellipse` / `stroke_ellipse`；
+- 通用路径：`Path::new().move_to(..).line_to(..).quad_to(..).cubic_to(..).close()`，配合 `fill_path` / `stroke_path`；
+- 画刷：`Fill::new(color).alpha(..)`、`Stroke::new(color, width_px).alpha(..)`；
+- `Stroke::width` 以设备像素为单位（支持小数），不随 viewbox 缩放；
+- 绘制顺序：单元格背景 → 矢量图层 → 字符字形（含盲文/半块字符）→ 边界规则线。因此可以在矢量图上直接 `print` 文字标签。
+
+在原生窗口后端，每个矢量图元会转换为 Direct2D `ID2D1PathGeometry`（保留二次/三次贝塞尔），使用 `FillGeometry` / `DrawGeometry` 抗锯齿渲染。终端后端无法显示像素级矢量图，会忽略矢量图层。
+
+### 图片与盲文画布
+
+图片渲染到字符网格中，而不是以像素贴到窗口上：
+
+```rust
+let img = Image::from_fn(64, 48, |x, y| [r, g, b, 255]);
+view.image(
+    Rect::new(4, 4, 24, 14),
+    &img,
+    ImageOptions::default()
+        .mode(ImageMode::HalfBlock) // HalfBlock / Ascii / BrailleMono
+        .fit(ImageFit::Contain)     // Contain / Cover / Stretch
+        .bg(Color::hex(0x050810)),
+);
+```
+
+启用可选 `image` feature 后可用 `Image::open(path)` / `Image::decode(bytes)` 读取 PNG / JPEG / GIF。
+
+`BrailleCanvas` 是另一种“在单元格内用盲文点阵近似矢量”的工具（2×4 点/格，终端后端也可显示）：
+
+```rust
+let mut canvas = BrailleCanvas::new(20, 6);
+canvas.polyline(&points);
+canvas.render(&mut view, Rect::new(2, 2, 20, 6), Style::new().fg(Color::hex(0x56CCF2)));
+```
+
+### 布局与辅助类型
+
+```rust
+let cols = canvat::layout_h(
+    view.rect(),
+    &[
+        Constraint::Length(24),
+        Constraint::Fill(1),
+        Constraint::Fill(2),
+    ],
+    1, // 列间距（字符格）
+);
+```
+
+`Rect` 提供 `right`、`bottom`、`is_empty`、`area`、`contains`、`intersect`、`inset`、`inset_margins`、`offset` 等网格几何操作。
+
+## 后端与渲染
+
+### 原生窗口后端（`window` feature，Windows）
+
+- **Direct2D + DirectWrite**：使用 `ID2D1HwndRenderTarget`（硬件加速，不可用时回退 WARP），不调用 GDI 绘制 API。
+  - 单元格背景、边界规则、半块/方块字符、盲文点：Direct2D 填充矩形/圆点；
+  - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun`，缺少主字体字形的字符使用缓存的 `IDWriteTextLayout`；
+  - 矢量图层：转换为 `ID2D1PathGeometry`，原生抗锯齿填充/描边。
+- **字体**：默认主字体族顺序 `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`，并把字号微调为整像素字符宽度，使字符格严格对齐。
+  - CJK 字符显式使用 fallback 字体族 `SimHei`（普通黑体）→ `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`，并将 CJK 基线与主字体基线对齐。
+- **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 16）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
+- **整格窗口**：非最大化时客户区始终是 `cols × cell_w` 与 `rows × cell_h` 的整数倍，拖拽或程序改尺寸都会吸附到最近整格；最大化/全屏时铺满屏幕并用默认背景填充边缘。初始窗口会按主显示器工作区裁剪到能完整容纳的整格数。
+- **增量渲染**：`App::draw` 延迟到 `WM_PAINT`，多个事件合并为一帧；渲染目标保留上一帧内容，与上一帧 `Buffer` 差分后将变化区域合并为少量脏矩形局部重绘；无变化帧跳过绘制。首帧、尺寸/DPI 变化、规则变化、遮挡暴露、设备丢失或大部分网格变化时回退全量重绘。
+- **输入**：键盘（`WM_CHAR` 文本输入支持当前键盘布局与 UTF-16 代理对，虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）。
+- 设置环境变量 `CANVAT_PROFILE=1` 可每 40 帧向 stderr 输出平均耗时统计（plan / draw / update、full / regions / skip 次数）。
+
+### 终端后端（`term` feature）
+
+基于 `crossterm`，使用备用屏幕与 24-bit 真彩色 ANSI 转义序列：
+
+- 每帧与上一帧单元格比较，只输出变化的单元格（合并相邻改动、跳过宽字符第二半格），整帧无变化时不写终端；
+- 支持 resize、鼠标捕获（由 `RuntimeConfig::mouse` 控制）、bracketed paste（`Event::Paste(String)`）与同步输出序列；
+- 终端无法在字符格之间画像素线，也不支持像素级矢量图层，因此忽略规则层与矢量层；字符内容、颜色与布局仍正常显示。
+
+### 错误类型
+
+可失败 API（后端启动、图片加载/校验等）统一返回 `canvat::Result<T>`：
+
+```rust
+pub enum Error {
+    Io(std::io::Error),
+    Message(String),
+}
+```
+
+`Error` 实现了 `Display` 与 `std::error::Error`。
+
+## Feature 开关与依赖
+
+核心库零第三方依赖；后端与图片解码均为可选 feature：
+
+| feature | 内容 | 默认 |
+| --- | --- | --- |
+| `term` | ANSI 终端后端（`crossterm`） | 开启 |
+| `window` | Win32 原生窗口后端（`windows-sys` + `windows`：Direct2D / DirectWrite） | 开启 |
+| `image` | PNG / JPEG / GIF 文件解码（`image` crate，关闭默认特性） | 关闭 |
+
+```toml
+# 只使用核心（自定义后端或在测试中生成 Buffer）
+canvat = { path = "...", default-features = false }
+
+# 仅终端
+canvat = { path = "...", default-features = false, features = ["term"] }
+
+# 仅原生窗口
+canvat = { path = "...", default-features = false, features = ["window"] }
+```
+
+## 目录结构
+
+```
+src/
+  lib.rs       公共导出与 crate 文档
+  color.rs     颜色（Reset / Indexed / Rgb）与 xterm-256 调色板
+  style.rs     Style 与 Mods
+  rect.rs      Rect、Align、Constraint、layout_h / layout_v
+  buffer.rs    Buffer、Cell、View 绘制 API、宽字符处理
+  error.rs     Error / Result
+  lines.rs     边界规则线 API
+  vector.rs    矢量区域 API（VectorCanvas / Path / Fill / Stroke）
+  braille.rs   BrailleCanvas 盲文点阵画布
+  image.rs     Image 与字符网格图片渲染
+  app.rs       App trait、Context、Event、RuntimeConfig
+  term.rs      终端后端
+  window.rs    Direct2D + DirectWrite 原生窗口后端
+examples/
+  bloomberg.rs CANVAT PRO 彭博终端风格演示
+  bilingual.rs 中英文混排演示
+assets/
+  screenshot.png
+  bilingual.png
+```
+
+## 已知限制与注意事项
+
+- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层。
+- 默认 viewbox 以字符格为单位；由于字符格通常不是正方形，默认坐标空间中的“圆”会被纵向拉伸。需要屏幕比例正确的圆形/曲线时，用 `vector_with_viewbox` 传入与像素宽高比匹配的 viewbox，或使用 `fill_ellipse`。
+- 矢量描边宽度 `Stroke::width` 为设备像素单位，不随 viewbox 缩放。
+- `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。
+- `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则和矢量图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则与矢量层）。
+- `Buffer::resize` 保留重叠区域的字符与规则；矢量图层保持绝对单元格坐标，由后端在渲染时裁剪。
+- 窗口后端仅在 Windows 上可用，需要系统存在 Consolas 及至少一个 CJK fallback 字体（缺失时按候选顺序回退）。
+- 核心不内置控件集（按钮、列表、表格等），保持极简原语；示例中的表格、订单簿与图表均由 `View` 原语组合而成。
+- `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
+
+## 测试与开发
+
+```powershell
+cargo test --all-features --all-targets
+cargo clippy --all-targets --all-features
+cargo doc --no-deps --all-features
+```
+
+测试覆盖：宽字符占格与覆盖清理、区域裁剪、文字对齐、背景与渐变、边界规则的定位/覆盖/裁剪/resize、盲文画布几何与越界裁剪、图片三种模式/alpha/适配/裁剪、可选 PNG 解码、终端增量输出与宽字符延续格、窗口整格吸附/DPI 缩放/CJK 分类、布局求解等。原生窗口后端的渲染、输入与增量重绘通过实际运行示例并截帧/发送窗口消息验证。
+
+## License
+
+MIT（见 [`LICENSE`](LICENSE)）。

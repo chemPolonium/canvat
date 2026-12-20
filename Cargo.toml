@@ -1,0 +1,40 @@
+[package]
+name = "canvat"
+version = "0.2.0-alpha.1"
+edition = "2024"
+description = "Alpha-stage tiny grid-first character GUI framework with Direct2D, vector regions and terminal backends"
+license = "MIT"
+
+[features]
+default = ["term", "window"]
+# ANSI terminal backend (crossterm)
+term = ["dep:crossterm"]
+# Native Win32 window backend (Direct2D + DirectWrite)
+window = ["dep:windows-sys", "dep:windows"]
+# Image file decoding (PNG / JPEG / GIF) via the `image` crate.
+# The core image renderer works without it (procedural / raw RGBA images).
+image = ["dep:image"]
+
+[dependencies]
+crossterm = { version = "0.29", optional = true }
+image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "gif"] }
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows = { version = "0.58", optional = true, features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true
