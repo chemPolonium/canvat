@@ -12,6 +12,7 @@ use std::ops::Range;
 use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};
 use crate::rect::{Align, Rect};
+use crate::scrollbar::ScrollbarStyle;
 use crate::style::Style;
 use crate::widgets::ScrollState;
 
@@ -197,9 +198,10 @@ pub struct TableStyle {
     pub selected_row_style: Style,
     /// Style for the selected cell.
     pub selected_cell_style: Style,
-    /// Scrollbar track style.
+    /// Scrollbar track style (foreground color for the vector track;
+    /// background clears the scrollbar lane).
     pub scrollbar_track_style: Style,
-    /// Scrollbar thumb style.
+    /// Scrollbar thumb style (foreground color for the vector thumb).
     pub scrollbar_thumb_style: Style,
 }
 
@@ -216,15 +218,19 @@ impl Default for TableStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 enum Drag {
     ColumnResize {
         col: usize,
         start_x: u16,
         start_width: u16,
     },
-    VScroll,
-    HScroll,
+    VScroll {
+        grab: f32,
+    },
+    HScroll {
+        grab: f32,
+    },
 }
 
 /// Virtualized table state: columns, rows, selection, sorting, scrolling and
@@ -649,6 +655,11 @@ impl TableState {
     /// Compute resolved table geometry for `area`, clamping scroll positions
     /// and updating the vertical viewport. Call before drawing or handling
     /// keyboard navigation.
+    ///
+    /// Selection changes keep the selected row/cell visible, but repeated
+    /// layout calls do not pin scrolling to the selection: wheel, scrollbar
+    /// and drag scrolling may move beyond the selected row while preserving
+    /// the selection.
     pub fn layout(&mut self, area: Rect) -> TableLayout {
         if area.is_empty() {
             let layout = TableLayout {
@@ -696,9 +707,6 @@ impl TableState {
         let rows_vp = body_h / self.row_height.max(1);
         self.scroll.set_viewport(rows_vp);
         self.scroll.set_len(self.rows_len);
-        if let Some(row) = self.selected_row {
-            self.scroll.ensure_visible(row);
-        }
         self.clamp_h_col();
         self.last_layout
     }
@@ -706,6 +714,15 @@ impl TableState {
     /// Last layout computed by [`TableState::layout`].
     pub const fn last_layout(&self) -> &TableLayout {
         &self.last_layout
+    }
+
+    /// True while a header column resize or scrollbar drag is in progress.
+    /// While this is set the caller must keep forwarding `MouseKind::Drag` /
+    /// `Up` events to [`TableState::handle_mouse`] even when the pointer
+    /// leaves the table area so the drag continues under the window's mouse
+    /// capture.
+    pub const fn is_dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
     fn column_span(&self, layout: &TableLayout, col: usize) -> Option<(u16, u16)> {
@@ -850,41 +867,119 @@ impl TableState {
         self.h_scroll_max() > 0
     }
 
-    fn apply_vscroll_drag(&mut self, layout: &TableLayout, y: u16) -> bool {
-        if layout.vbar.is_empty() {
+    fn begin_vscroll_drag(&mut self, layout: &TableLayout, fy: f32) -> bool {
+        if layout.vbar.is_empty() || layout.vbar.h == 0 || self.rows_len == 0 {
             return false;
         }
         let max_off = self.scroll.max_offset();
-        if max_off == 0 || layout.vbar.h <= 1 {
+        if max_off == 0 {
             return false;
         }
-        let rel = y.saturating_sub(layout.vbar.y).min(layout.vbar.h - 1);
-        let target = ((rel as f64 / (layout.vbar.h - 1) as f64) * max_off as f64).round() as usize;
+        let lane = layout.vbar.h as f32;
+        let pointer = ((fy - layout.vbar.y as f32) / lane).clamp(0.0, 1.0);
+        let thumb_frac = (self.scroll.viewport() as f32 / self.rows_len as f32).clamp(0.0, 1.0);
+        let travel = (1.0 - thumb_frac).max(0.0);
+        let current_start = if travel > 0.0 {
+            (self.scroll.offset() as f32 / max_off as f32).clamp(0.0, 1.0) * travel
+        } else {
+            0.0
+        };
+        let grab = if pointer >= current_start && pointer <= current_start + thumb_frac {
+            (pointer - current_start).clamp(0.0, thumb_frac)
+        } else {
+            thumb_frac * 0.5
+        };
+        self.drag = Some(Drag::VScroll { grab });
+        self.apply_vscroll_drag(layout, fy, grab)
+    }
+
+    fn apply_vscroll_drag(&mut self, layout: &TableLayout, fy: f32, grab: f32) -> bool {
+        if layout.vbar.is_empty() || layout.vbar.h == 0 {
+            return false;
+        }
+        let max_off = self.scroll.max_offset();
+        if max_off == 0 || self.rows_len == 0 {
+            return false;
+        }
+        let lane = layout.vbar.h as f32;
+        let pointer = ((fy - layout.vbar.y as f32) / lane).clamp(0.0, 1.0);
+        let thumb_frac = (self.scroll.viewport() as f32 / self.rows_len as f32).clamp(0.0, 1.0);
+        let travel = (1.0 - thumb_frac).max(0.0);
+        let target = if travel > 0.0 {
+            let start = (pointer - grab).clamp(0.0, travel);
+            ((start / travel) * max_off as f32).round().clamp(0.0, max_off as f32) as usize
+        } else {
+            0
+        };
         self.scroll.scroll_to(target)
     }
 
-    fn apply_hscroll_drag(&mut self, layout: &TableLayout, x: u16) -> bool {
-        if layout.hbar.is_empty() {
+    fn begin_hscroll_drag(&mut self, layout: &TableLayout, fx: f32) -> bool {
+        if layout.hbar.is_empty() || layout.hbar.w == 0 {
             return false;
         }
-        let (prefixes, _, scrollable) = self.h_metrics();
+        let (prefixes, view_w, scrollable) = self.h_metrics();
         if scrollable == 0 {
             return false;
         }
+        let total = *prefixes.last().unwrap_or(&0);
         let max_k = self.max_h_col();
-        if max_k == 0 || layout.hbar.w <= 1 {
+        if max_k == 0 || total == 0 {
             return false;
         }
-        let rel = x.saturating_sub(layout.hbar.x).min(layout.hbar.w - 1);
-        let target = ((rel as f64 / (layout.hbar.w - 1) as f64) * max_k as f64).round() as usize;
+        let lane = layout.hbar.w as f32;
+        let pointer = ((fx - layout.hbar.x as f32) / lane).clamp(0.0, 1.0);
+        let thumb_frac = (view_w as f32 / total as f32).clamp(0.0, 1.0);
+        let travel = (1.0 - thumb_frac).max(0.0);
+        let current_start = if travel > 0.0 {
+            (self.h_col.min(max_k) as f32 / max_k as f32) * travel
+        } else {
+            0.0
+        };
+        let grab = if pointer >= current_start && pointer <= current_start + thumb_frac {
+            (pointer - current_start).clamp(0.0, thumb_frac)
+        } else {
+            thumb_frac * 0.5
+        };
+        self.drag = Some(Drag::HScroll { grab });
+        self.apply_hscroll_drag(layout, fx, grab)
+    }
+
+    fn apply_hscroll_drag(&mut self, layout: &TableLayout, fx: f32, grab: f32) -> bool {
+        if layout.hbar.is_empty() || layout.hbar.w == 0 {
+            return false;
+        }
+        let (prefixes, view_w, scrollable) = self.h_metrics();
+        if scrollable == 0 {
+            return false;
+        }
+        let total = *prefixes.last().unwrap_or(&0);
+        let max_k = self.max_h_col();
+        if max_k == 0 || total == 0 {
+            return false;
+        }
+        let lane = layout.hbar.w as f32;
+        let pointer = ((fx - layout.hbar.x as f32) / lane).clamp(0.0, 1.0);
+        let thumb_frac = (view_w as f32 / total as f32).clamp(0.0, 1.0);
+        let travel = (1.0 - thumb_frac).max(0.0);
+        let target = if travel > 0.0 {
+            let start = (pointer - grab).clamp(0.0, travel);
+            ((start / travel) * max_k as f32).round().clamp(0.0, max_k as f32) as usize
+        } else {
+            0
+        };
         let target = target.min(max_k);
         let changed = target != self.h_col;
         self.h_col = target;
-        let _ = prefixes;
         changed
     }
 
     /// Handle a mouse event against `area` (layout is computed internally).
+    ///
+    /// Active header-resize and scrollbar drags continue regardless of where
+    /// the pointer is; keep forwarding `Drag`/`Up` events even outside `area`
+    /// (see [`TableState::is_dragging`]) so the window's mouse capture keeps
+    /// the drag alive.
     pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<TableEvent> {
         let layout = self.layout(area);
 
@@ -913,14 +1008,14 @@ impl TableState {
                     }
                     _ => {}
                 },
-                Drag::VScroll | Drag::HScroll => {}
+                Drag::VScroll { .. } | Drag::HScroll { .. } => {}
             }
         }
-        if matches!(self.drag, Some(Drag::VScroll)) {
+        if let Some(Drag::VScroll { grab }) = self.drag {
             match event.kind {
                 MouseKind::Drag(MouseButton::Left) => {
                     return self
-                        .apply_vscroll_drag(&layout, event.y)
+                        .apply_vscroll_drag(&layout, event.fy(), grab)
                         .then_some(TableEvent::Scrolled);
                 }
                 MouseKind::Up(MouseButton::Left) => {
@@ -930,11 +1025,11 @@ impl TableState {
                 _ => {}
             }
         }
-        if matches!(self.drag, Some(Drag::HScroll)) {
+        if let Some(Drag::HScroll { grab }) = self.drag {
             match event.kind {
                 MouseKind::Drag(MouseButton::Left) => {
                     return self
-                        .apply_hscroll_drag(&layout, event.x)
+                        .apply_hscroll_drag(&layout, event.fx(), grab)
                         .then_some(TableEvent::Scrolled);
                 }
                 MouseKind::Up(MouseButton::Left) => {
@@ -971,19 +1066,15 @@ impl TableState {
         let hit = self.hit(&layout, event.x, event.y)?;
         match hit {
             TableHit::VScrollbar => match event.kind {
-                MouseKind::Down(MouseButton::Left) => {
-                    self.drag = Some(Drag::VScroll);
-                    self.apply_vscroll_drag(&layout, event.y)
-                        .then_some(TableEvent::Scrolled)
-                }
+                MouseKind::Down(MouseButton::Left) => self
+                    .begin_vscroll_drag(&layout, event.fy())
+                    .then_some(TableEvent::Scrolled),
                 _ => None,
             },
             TableHit::HScrollbar => match event.kind {
-                MouseKind::Down(MouseButton::Left) => {
-                    self.drag = Some(Drag::HScroll);
-                    self.apply_hscroll_drag(&layout, event.x)
-                        .then_some(TableEvent::Scrolled)
-                }
+                MouseKind::Down(MouseButton::Left) => self
+                    .begin_hscroll_drag(&layout, event.fx())
+                    .then_some(TableEvent::Scrolled),
                 _ => None,
             },
             TableHit::HeaderResize { col } => {
@@ -1175,10 +1266,59 @@ impl TableState {
         }
     }
 
-    /// Render vertical and horizontal scrollbar lanes when content overflows.
+    /// Render vertical and horizontal pixel-vector scrollbar lanes when
+    /// content overflows.
+    ///
+    /// The lanes are cleared to `scrollbar_track_style.bg` and traditional
+    /// rectangular track/thumb bars (thumb length proportional to
+    /// viewport/content) are drawn through [`View::vector`] (native window
+    /// backend); terminal/`--dump` applications can call
+    /// [`TableState::render_scrollbars_chars`] for glyph scrollbars instead.
     pub fn render_scrollbars(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
         if !layout.vbar.is_empty() && self.scroll.can_scroll() {
             self.scroll.draw_scrollbar(
+                view,
+                layout.vbar,
+                style.scrollbar_track_style,
+                style.scrollbar_thumb_style,
+            );
+        }
+        if layout.hbar.is_empty() || !self.can_h_scroll() {
+            return;
+        }
+        let (prefixes, view_w, _) = self.h_metrics();
+        let total = *prefixes.last().unwrap_or(&0);
+        let bar_w = layout.hbar.w as f64;
+        if bar_w <= 0.0 || total == 0 {
+            return;
+        }
+        let thumb_w = ((view_w as f64 * bar_w) / total as f64)
+            .min(bar_w)
+            .max(f64::EPSILON);
+        let max_k = self.max_h_col().max(1);
+        let travel = (bar_w - thumb_w).max(0.0);
+        let k = self.h_col.min(max_k) as f64;
+        let start = k * travel / max_k as f64;
+        view.fill_char(
+            layout.hbar,
+            ' ',
+            Style::new().bg(style.scrollbar_track_style.bg),
+        );
+        ScrollbarStyle::from_styles(style.scrollbar_track_style, style.scrollbar_thumb_style)
+            .draw_horizontal(view, layout.hbar, start as f32, thumb_w as f32);
+    }
+
+    /// Character fallback for [`TableState::render_scrollbars`]: vertical
+    /// track/thumb use `│`/`█` and horizontal use `─`/`█`. Useful for terminal
+    /// and `--dump` output where vector layers are not rendered.
+    pub fn render_scrollbars_chars(
+        &self,
+        view: &mut View<'_>,
+        layout: &TableLayout,
+        style: &TableStyle,
+    ) {
+        if !layout.vbar.is_empty() && self.scroll.can_scroll() {
+            self.scroll.draw_scrollbar_chars(
                 view,
                 layout.vbar,
                 style.scrollbar_track_style,
@@ -1263,6 +1403,8 @@ mod tests {
         MouseEvent {
             x,
             y,
+            x_frac: 0,
+            y_frac: 0,
             kind: MouseKind::Down(if right {
                 MouseButton::Right
             } else {
@@ -1430,6 +1572,8 @@ mod tests {
         let drag = MouseEvent {
             x: resize_x + 3,
             y: h0.y,
+            x_frac: 0,
+            y_frac: 0,
             kind: MouseKind::Drag(MouseButton::Left),
             clicks: 0,
             ctrl: false,
@@ -1445,6 +1589,49 @@ mod tests {
         assert_eq!(table.columns()[0].width, 5000);
         assert!(table.set_column_width(0, 1));
         assert_eq!(table.columns()[0].width, table.columns()[0].min_width);
+    }
+
+    #[test]
+    fn selected_row_does_not_pin_scrolling() {
+        let columns: Vec<TableColumn> = (0..4)
+            .map(|i| TableColumn::new(format!("Col{i}"), 8))
+            .collect();
+        let mut table = TableState::new(columns);
+        table.set_row_count(100);
+        let area = Rect::new(0, 0, 24, 8);
+        table.layout(area);
+        assert!(table.select_row(2));
+        table.layout(area);
+        assert_eq!(table.row_offset(), 0);
+
+        // Wheel scrolling may move the selected row out of view.
+        let wheel = MouseEvent {
+            x: 2,
+            y: 3,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::ScrollDown,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        for _ in 0..20 {
+            table.handle_mouse(area, wheel);
+        }
+        let offset = table.row_offset();
+        assert!(offset > 2);
+        assert_eq!(table.selected_row(), Some(2));
+
+        // Recomputing layout (as draw() does) must not snap back to the
+        // selected row; the selection is still preserved if scrolled back.
+        table.layout(area);
+        assert_eq!(table.row_offset(), offset);
+        assert_eq!(table.selected_row(), Some(2));
+        table.scroll_rows_to(0);
+        table.layout(area);
+        assert_eq!(table.row_offset(), 0);
+        assert_eq!(table.selected_row(), Some(2));
     }
 
     #[test]
@@ -1464,6 +1651,8 @@ mod tests {
         let wheel = MouseEvent {
             x: 2,
             y: 3,
+            x_frac: 0,
+            y_frac: 0,
             kind: MouseKind::ScrollDown,
             clicks: 0,
             ctrl: false,
@@ -1506,6 +1695,15 @@ mod tests {
         let header_row: String = (0..8).map(|x| buf.cell(x, 0).ch).collect();
         assert!(header_row.contains("Col"));
         assert!(buf.cell(0, 0).style.mods.contains(Mods::REVERSED));
+        // Default scrollbars are pixel-vector layers (one per overflowing axis).
+        assert!(!buf.vectors().is_empty());
+        assert_eq!(buf.cell(layout.vbar.x, layout.vbar.y).ch, ' ');
+        assert_eq!(buf.cell(layout.hbar.x, layout.hbar.y).ch, ' ');
+        {
+            let mut v = buf.view();
+            let style = TableStyle::default();
+            table.render_scrollbars_chars(&mut v, &layout, &style);
+        }
         let vb = buf.cell(layout.vbar.x, layout.vbar.y).ch;
         assert!(vb == '│' || vb == '█');
         let hb = buf.cell(layout.hbar.x, layout.hbar.y).ch;

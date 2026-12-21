@@ -22,13 +22,28 @@
 //!   [`TextSpan`], [`WrapOptions`] (line limits and ellipsis) and
 //!   [`wrap_text`] / [`wrap_line_count`] measurement helpers.
 //! * **List/scroll state** — [`ScrollState`] and [`ListState`] for selection,
-//!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing.
+//!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing, plus
+//!   [`ScrollAreaState`] for horizontal/vertical 2D scrolling (`Shift+wheel`,
+//!   scrollbar dragging and rendering on both axes). Built-in scrollbar
+//!   rendering uses traditional rectangular pixel-vector scrollbars
+//!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
+//!   viewport/content on the native window backend; `*_chars` fallback
+//!   helpers draw character scrollbars for terminal/`--dump` output.
 //! * **Controls** — [`ControlStyle`] (normal / hover / active / focused /
 //!   disabled) plus [`ButtonState`], [`CheckboxState`], [`SwitchState`],
 //!   [`RadioGroupState`], [`SliderState`], [`ProgressState`] /
 //!   [`ProgressOptions`] and [`TabsState`]: stateful controls with mouse
 //!   hover/click/drag and keyboard handling, hit testing and grid rendering
 //!   helpers (no retained widget tree).
+//! * **Splits & tooltips** — [`SplitState`] resizable two-pane dividers with
+//!   drag, double-click reset, keyboard resizing and collapse/expand;
+//!   [`TooltipState`] hover-delayed, wrapped tooltips placed on the overlay
+//!   layer stack.
+//! * **Form fields & dialogs** — [`TextFieldState`] /
+//!   [`NumericFieldState`] label/help/error/disabled/focus wrappers over
+//!   `TextInputState` (numeric filtering, bounds, steps and live validation);
+//!   [`ConfirmDialog`] lightweight modal confirm/message helper with focus
+//!   cycling, danger buttons and size/layout/render helpers.
 //! * **Overlays, menus & selectors** — [`LayerStack`] / [`OverlaySpec`] /
 //!   [`OverlayPolicy`] for modal/popup/tooltip z-order, topmost routing,
 //!   outside-click/Esc dismissal, anchor flip/clamp, darkening masks and
@@ -119,16 +134,21 @@ pub mod braille;
 pub mod buffer;
 pub mod color;
 pub mod controls;
+pub mod dialog;
 pub mod error;
+pub mod field;
 pub mod image;
 pub mod input;
 pub mod lines;
 pub mod menu;
 pub mod overlay;
 pub mod rect;
+pub mod scrollbar;
+pub mod split;
 pub mod style;
 pub mod table;
 pub mod text;
+pub mod tooltip;
 pub mod widgets;
 
 #[cfg(all(feature = "window", windows))]
@@ -146,7 +166,11 @@ pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
 pub use controls::{MultiSelectState, PopupStyle, SelectPopupLayout, SelectState};
+pub use dialog::{ConfirmDialog, DialogLayout, DialogOutcome, DialogStyle};
 pub use error::{Error, Result};
+pub use field::{
+    FieldLayout, FieldStyle, NumericError, NumericFieldState, TextFieldState,
+};
 pub use image::{Image, ImageFit, ImageMode, ImageOptions};
 pub use input::{CursorShape, InputMetrics, TextInputOptions, TextInputState};
 pub use lines::{Line, LineWeight};
@@ -159,6 +183,10 @@ pub use overlay::{
     OverlaySpec, PopupPlacement, place_overlay,
 };
 pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
+pub use scrollbar::ScrollbarStyle;
+pub use split::{
+    SplitAnchor, SplitEvent, SplitLayout, SplitOrientation, SplitState, SplitStyle,
+};
 pub use style::{Mods, Style};
 pub use table::{
     SortState, TableColumn, TableEvent, TableHit, TableLayout, TableState, TableStyle,
@@ -167,10 +195,11 @@ pub use text::{
     TextSpan, WhitespaceMode, WrapOptions, wrap_line_count, wrap_line_count_with,
     wrap_spans_line_count, wrap_text, wrap_text_with,
 };
+pub use tooltip::{TooltipState, TooltipStyle};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{
     ButtonState, CheckboxState, ControlStyle, ListState, ProgressOptions, ProgressState,
-    RadioGroupState, ScrollState, SliderState, SwitchState, TabsState,
+    RadioGroupState, ScrollAreaState, ScrollState, SliderState, SwitchState, TabsState,
 };
 
 #[cfg(all(feature = "window", windows))]

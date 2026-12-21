@@ -1100,6 +1100,8 @@ mod tests {
         MouseEvent {
             x,
             y,
+            x_frac: 0,
+            y_frac: 0,
             kind,
             clicks: match kind {
                 MouseKind::Down(_) => 1,

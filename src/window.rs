@@ -3098,8 +3098,8 @@ impl<A: App> WindowState<A> {
                 let (px, py) = lparam_point(lparam);
                 let cell_w = self.gfx.fonts.cell_w;
                 let cell_h = self.gfx.fonts.cell_h;
-                let x = (px / cell_w).clamp(0, self.cols as i32 - 1) as u16;
-                let y = (py / cell_h).clamp(0, self.rows as i32 - 1) as u16;
+                let (x, x_frac) = cell_coord_from_pixels(px, cell_w, self.cols);
+                let (y, y_frac) = cell_coord_from_pixels(py, cell_h, self.rows);
                 let (ctrl, alt, shift) = modifier_state();
                 let kind = match msg {
                     WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => MouseKind::Down(MouseButton::Left),
@@ -3137,6 +3137,8 @@ impl<A: App> WindowState<A> {
                 self.dispatch(Event::Mouse(MouseEvent {
                     x,
                     y,
+                    x_frac,
+                    y_frac,
                     kind,
                     clicks,
                     ctrl,
@@ -3153,8 +3155,8 @@ impl<A: App> WindowState<A> {
                     unsafe { ScreenToClient(hwnd, &mut point) };
                     let cell_w = self.gfx.fonts.cell_w;
                     let cell_h = self.gfx.fonts.cell_h;
-                    let x = (point.x / cell_w).clamp(0, self.cols as i32 - 1) as u16;
-                    let y = (point.y / cell_h).clamp(0, self.rows as i32 - 1) as u16;
+                    let (x, x_frac) = cell_coord_from_pixels(point.x, cell_w, self.cols);
+                    let (y, y_frac) = cell_coord_from_pixels(point.y, cell_h, self.rows);
                     let (ctrl, alt, shift) = modifier_state();
                     let kind = if delta > 0 {
                         MouseKind::ScrollUp
@@ -3164,6 +3166,8 @@ impl<A: App> WindowState<A> {
                     self.dispatch(Event::Mouse(MouseEvent {
                         x,
                         y,
+                        x_frac,
+                        y_frac,
                         kind,
                         clicks: 0,
                         ctrl,
@@ -3292,6 +3296,26 @@ fn lparam_point(lparam: LPARAM) -> (i32, i32) {
     let x = (lparam & 0xFFFF) as u16 as i16 as i32;
     let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
     (x, y)
+}
+
+/// Convert a client pixel coordinate into a clamped grid cell plus a `1/256`
+/// sub-cell fraction for smooth dragging. Positions outside the grid clamp to
+/// the nearest edge cell.
+fn cell_coord_from_pixels(px: i32, cell_size: i32, count: u16) -> (u16, u8) {
+    if count == 0 {
+        return (0, 0);
+    }
+    let size = cell_size.max(1);
+    let cell = px.div_euclid(size);
+    let rem = px.rem_euclid(size);
+    if cell < 0 {
+        (0, 0)
+    } else if cell >= count as i32 {
+        (count - 1, 255)
+    } else {
+        let frac = ((rem as i64 * 256) / size as i64).clamp(0, 255) as u8;
+        (cell as u16, frac)
+    }
 }
 
 /// Write Unicode text to the system clipboard.

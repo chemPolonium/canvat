@@ -144,13 +144,26 @@ pub enum MouseKind {
     ScrollDown,
 }
 
-/// A mouse event in cell coordinates.
+/// A mouse event in cell coordinates with optional sub-cell precision.
+///
+/// `x` / `y` are integer cell coordinates; the native window backend also
+/// fills `x_frac` / `y_frac` from the pixel position within the cell
+/// (`1/256` cell units). Use [`MouseEvent::fx`] / [`MouseEvent::fy`] for smooth
+/// dragging (scrollbars, splitters) while existing cell-level hit testing can
+/// keep using `x` / `y`. The terminal backend reports integer cell coordinates
+/// with both fractions set to `0`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct MouseEvent {
     /// Cell column.
     pub x: u16,
     /// Cell row.
     pub y: u16,
+    /// Fractional horizontal offset within the cell in `1/256` cells
+    /// (`0..=255`).
+    pub x_frac: u8,
+    /// Fractional vertical offset within the cell in `1/256` cells
+    /// (`0..=255`).
+    pub y_frac: u8,
     /// What happened.
     pub kind: MouseKind,
     /// Number of clicks for a press event (`1` single, `2` double); `0` for
@@ -162,6 +175,18 @@ pub struct MouseEvent {
     pub alt: bool,
     /// Shift pressed.
     pub shift: bool,
+}
+
+impl MouseEvent {
+    /// Precise horizontal cell-space coordinate (`x + x_frac / 256`).
+    pub fn fx(&self) -> f32 {
+        self.x as f32 + self.x_frac as f32 / 256.0
+    }
+
+    /// Precise vertical cell-space coordinate (`y + y_frac / 256`).
+    pub fn fy(&self) -> f32 {
+        self.y as f32 + self.y_frac as f32 / 256.0
+    }
 }
 
 /// Something that happened, delivered to [`App::update`].

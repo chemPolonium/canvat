@@ -11,6 +11,7 @@ use std::ops::Range;
 use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};
 use crate::rect::{Align, Rect};
+use crate::scrollbar::ScrollbarStyle;
 use crate::style::Style;
 
 /// Vertical scroll state for a list or document of `len` items.
@@ -136,10 +137,75 @@ impl ScrollState {
         Some((start as u16, thumb_h as u16))
     }
 
-    /// Draw a vertical scrollbar into `rect` (normally one cell wide, with
-    /// `rect.h` rows). The track uses `│` in `track` style and the thumb uses
-    /// `█` in `thumb` style.
+    fn scrollbar_geometry_frac(&self, rect: Rect) -> (f32, f32) {
+        let track = rect.h as f64;
+        let vp = if self.viewport > 0 {
+            self.viewport as f64
+        } else {
+            track
+        };
+        let total = self.len as f64;
+        if total <= vp || track <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let thumb = ((track * vp) / total).min(track).max(f64::EPSILON);
+        let travel = (track - thumb).max(0.0);
+        let max_off = (total - vp).max(0.0);
+        let start = if max_off > 0.0 {
+            ((self.offset as f64).min(max_off) * travel / max_off).clamp(0.0, travel)
+        } else {
+            0.0
+        };
+        (start as f32, thumb as f32)
+    }
+
+    /// Smooth (fractional-cell) scrollbar thumb geometry `(start_row, height)`
+    /// relative to [`ScrollState::viewport`] rows. The thumb length is exactly
+    /// `viewport / len` of the track length.
+    pub fn scrollbar_thumb_frac(&self) -> Option<(f32, f32)> {
+        if self.viewport == 0 || self.len <= self.viewport as usize {
+            return None;
+        }
+        let track = self.viewport as f64;
+        let total = self.len as f64;
+        let vp = self.viewport as f64;
+        let thumb = ((track * vp) / total).min(track).max(f64::EPSILON);
+        let travel = (track - thumb).max(0.0);
+        let max_off = (total - vp).max(0.0);
+        let start = if max_off > 0.0 {
+            ((self.offset as f64).min(max_off) * travel / max_off).clamp(0.0, travel)
+        } else {
+            0.0
+        };
+        Some((start as f32, thumb as f32))
+    }
+
+    /// Draw a traditional rectangular pixel-vector vertical scrollbar into
+    /// `rect` (normally one cell wide, with `rect.h` rows). The lane cells are
+    /// cleared to `track.bg`; the track fills the lane rectangle and the thumb
+    /// is a rectangle whose height is proportional to `viewport / len`. The
+    /// native window backend renders them anti-aliased; terminal/`--dump`
+    /// backends ignore vector layers — call
+    /// [`ScrollState::draw_scrollbar_chars`] for character scrollbars there.
     pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
+        if rect.is_empty() || rect.w == 0 {
+            return;
+        }
+        view.fill_char(rect, ' ', Style::new().bg(track.bg));
+        let (start, size) = self.scrollbar_geometry_frac(rect);
+        ScrollbarStyle::from_styles(track, thumb).draw_vertical(view, rect, start, size);
+    }
+
+    /// Character fallback for [`ScrollState::draw_scrollbar`]: the track uses
+    /// `│` in `track` style and the thumb uses `█` in `thumb` style. Useful
+    /// for terminal and `--dump` output where vector layers are not rendered.
+    pub fn draw_scrollbar_chars(
+        &self,
+        view: &mut View<'_>,
+        rect: Rect,
+        track: Style,
+        thumb: Style,
+    ) {
         if rect.is_empty() || rect.w == 0 {
             return;
         }
@@ -164,6 +230,656 @@ impl ScrollState {
             let mut buf = [0u8; 4];
             let text = ch.encode_utf8(&mut buf);
             view.print(rect.x, rect.y + row as u16, text, style);
+        }
+    }
+}
+
+/// Two-dimensional scroll state for wide forms, documents and custom
+/// viewports measured in character cells.
+///
+/// Unlike [`ScrollState`] (which indexes a list of rows), `ScrollAreaState`
+/// tracks horizontal and vertical pixel-free cell offsets against content and
+/// viewport sizes, supports `Shift+wheel` horizontal scrolling, scrollbar
+/// thumb geometry/rendering for both axes, and mouse dragging of either
+/// scrollbar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScrollAreaState {
+    offset_x: u32,
+    offset_y: u32,
+    content_w: u32,
+    content_h: u32,
+    viewport_w: u16,
+    viewport_h: u16,
+    drag: Option<ScrollAreaDrag>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollAreaAxis {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ScrollAreaDrag {
+    axis: ScrollAreaAxis,
+    /// Pointer offset from the thumb start, as a fraction of the lane length.
+    grab: f32,
+}
+
+fn scroll_thumb(total: u32, viewport: u16, offset: u32, track_len: usize) -> Option<(usize, usize)> {
+    let total = total as usize;
+    let vp = viewport as usize;
+    if vp == 0 || track_len == 0 || total <= vp {
+        return None;
+    }
+    let thumb = ((track_len as u128 * vp as u128) / total as u128).max(1) as usize;
+    let thumb = thumb.min(track_len);
+    let travel = track_len - thumb;
+    let max_off = total - vp;
+    let start = ((offset as usize).min(max_off) * travel).checked_div(max_off).unwrap_or(0);
+    Some((start, thumb))
+}
+
+/// Fractional-cell counterpart of [`scroll_thumb`] used by vector scrollbar
+/// rendering so the thumb glides smoothly instead of snapping to whole cells.
+fn scroll_thumb_frac(
+    total: u32,
+    viewport: u16,
+    offset: u32,
+    track_len: usize,
+) -> Option<(f32, f32)> {
+    let total = total as f64;
+    let vp = viewport as f64;
+    let track = track_len as f64;
+    if vp <= 0.0 || track <= 0.0 || total <= vp {
+        return None;
+    }
+    let thumb = ((track * vp) / total).min(track).max(f64::EPSILON);
+    let travel = (track - thumb).max(0.0);
+    let max_off = (total - vp).max(0.0);
+    let start = if max_off > 0.0 {
+        ((offset as f64).min(max_off) * travel / max_off).clamp(0.0, travel)
+    } else {
+        0.0
+    };
+    Some((start as f32, thumb as f32))
+}
+
+impl ScrollAreaState {
+    /// Create an empty scroll area state.
+    pub const fn new() -> Self {
+        Self {
+            offset_x: 0,
+            offset_y: 0,
+            content_w: 0,
+            content_h: 0,
+            viewport_w: 0,
+            viewport_h: 0,
+            drag: None,
+        }
+    }
+
+    /// Create a scroll state for content of `content_w × content_h` cells.
+    pub const fn with_content(content_w: u32, content_h: u32) -> Self {
+        Self {
+            offset_x: 0,
+            offset_y: 0,
+            content_w,
+            content_h,
+            viewport_w: 0,
+            viewport_h: 0,
+            drag: None,
+        }
+    }
+
+    /// Content size in cells.
+    pub const fn content_size(&self) -> (u32, u32) {
+        (self.content_w, self.content_h)
+    }
+
+    /// Viewport size in cells.
+    pub const fn viewport_size(&self) -> (u16, u16) {
+        (self.viewport_w, self.viewport_h)
+    }
+
+    /// Current scroll offset `(x, y)` in cells.
+    pub const fn offset(&self) -> (u32, u32) {
+        (self.offset_x, self.offset_y)
+    }
+
+    /// Current horizontal scroll offset in cells.
+    pub const fn offset_x(&self) -> u32 {
+        self.offset_x
+    }
+
+    /// Current vertical scroll offset in cells.
+    pub const fn offset_y(&self) -> u32 {
+        self.offset_y
+    }
+
+    /// Largest valid horizontal offset.
+    pub const fn max_offset_x(&self) -> u32 {
+        self.content_w.saturating_sub(self.viewport_w as u32)
+    }
+
+    /// Largest valid vertical offset.
+    pub const fn max_offset_y(&self) -> u32 {
+        self.content_h.saturating_sub(self.viewport_h as u32)
+    }
+
+    /// Update content dimensions, clamping offsets if needed.
+    pub fn set_content(&mut self, content_w: u32, content_h: u32) {
+        self.content_w = content_w;
+        self.content_h = content_h;
+        self.clamp_offsets();
+    }
+
+    /// Update viewport dimensions, clamping offsets if needed.
+    pub fn set_viewport(&mut self, viewport_w: u16, viewport_h: u16) {
+        self.viewport_w = viewport_w;
+        self.viewport_h = viewport_h;
+        self.clamp_offsets();
+    }
+
+    fn clamp_offsets(&mut self) {
+        self.offset_x = self.offset_x.min(self.max_offset_x());
+        self.offset_y = self.offset_y.min(self.max_offset_y());
+    }
+
+    /// Scroll to `(x, y)`, clamped. Returns `true` if either offset changed.
+    pub fn scroll_to(&mut self, x: u32, y: u32) -> bool {
+        let next_x = x.min(self.max_offset_x());
+        let next_y = y.min(self.max_offset_y());
+        let changed = next_x != self.offset_x || next_y != self.offset_y;
+        self.offset_x = next_x;
+        self.offset_y = next_y;
+        changed
+    }
+
+    /// Scroll horizontally to `x`, clamped. Returns `true` if changed.
+    pub fn scroll_x_to(&mut self, x: u32) -> bool {
+        self.scroll_to(x, self.offset_y)
+    }
+
+    /// Scroll vertically to `y`, clamped. Returns `true` if changed.
+    pub fn scroll_y_to(&mut self, y: u32) -> bool {
+        self.scroll_to(self.offset_x, y)
+    }
+
+    /// Scroll by `(dx, dy)` cells. Returns `true` if either offset changed.
+    pub fn scroll_by(&mut self, dx: i32, dy: i32) -> bool {
+        let next_x = (self.offset_x as i64 + dx as i64).clamp(0, self.max_offset_x() as i64) as u32;
+        let next_y = (self.offset_y as i64 + dy as i64).clamp(0, self.max_offset_y() as i64) as u32;
+        let changed = next_x != self.offset_x || next_y != self.offset_y;
+        self.offset_x = next_x;
+        self.offset_y = next_y;
+        changed
+    }
+
+    /// Scroll horizontally by `dx` cells. Returns `true` if changed.
+    pub fn scroll_x_by(&mut self, dx: i32) -> bool {
+        self.scroll_by(dx, 0)
+    }
+
+    /// Scroll vertically by `dy` cells. Returns `true` if changed.
+    pub fn scroll_y_by(&mut self, dy: i32) -> bool {
+        self.scroll_by(0, dy)
+    }
+
+    /// True if content exceeds the viewport horizontally.
+    pub const fn can_scroll_x(&self) -> bool {
+        self.content_w > self.viewport_w as u32
+    }
+
+    /// True if content exceeds the viewport vertically.
+    pub const fn can_scroll_y(&self) -> bool {
+        self.content_h > self.viewport_h as u32
+    }
+
+    /// True if content exceeds the viewport in either axis.
+    pub const fn can_scroll(&self) -> bool {
+        self.can_scroll_x() || self.can_scroll_y()
+    }
+
+    /// True while a scrollbar drag is in progress. While this is set the
+    /// caller must keep forwarding `MouseKind::Drag` / `Up` events to
+    /// [`ScrollAreaState::handle_mouse`] even when the pointer leaves `area`
+    /// so the drag continues under the window's mouse capture.
+    pub const fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Visible content X range `offset_x..offset_x + viewport_w`.
+    pub fn visible_x_range(&self) -> Range<u32> {
+        let start = self.offset_x.min(self.content_w);
+        start..start.saturating_add(self.viewport_w as u32).min(self.content_w)
+    }
+
+    /// Visible content Y range `offset_y..offset_y + viewport_h`.
+    pub fn visible_y_range(&self) -> Range<u32> {
+        let start = self.offset_y.min(self.content_h);
+        start..start.saturating_add(self.viewport_h as u32).min(self.content_h)
+    }
+
+    /// Adjust offsets so the content rectangle `(x, y, w, h)` becomes visible.
+    /// Returns `true` if either offset changed.
+    pub fn ensure_visible(&mut self, x: u32, y: u32, w: u32, h: u32) -> bool {
+        if self.viewport_w == 0 && self.viewport_h == 0 {
+            return false;
+        }
+        let mut next_x = self.offset_x;
+        let mut next_y = self.offset_y;
+        if self.viewport_w > 0 {
+            let vw = self.viewport_w as u32;
+            if w >= vw || x < next_x {
+                next_x = x;
+            } else if x.saturating_add(w) > next_x.saturating_add(vw) {
+                next_x = x.saturating_add(w).saturating_sub(vw);
+            }
+            next_x = next_x.min(self.max_offset_x());
+        }
+        if self.viewport_h > 0 {
+            let vh = self.viewport_h as u32;
+            if h >= vh || y < next_y {
+                next_y = y;
+            } else if y.saturating_add(h) > next_y.saturating_add(vh) {
+                next_y = y.saturating_add(h).saturating_sub(vh);
+            }
+            next_y = next_y.min(self.max_offset_y());
+        }
+        let changed = next_x != self.offset_x || next_y != self.offset_y;
+        self.offset_x = next_x;
+        self.offset_y = next_y;
+        changed
+    }
+
+    /// Map a screen cell inside `area` to content coordinates.
+    pub fn to_content(&self, area: Rect, x: u16, y: u16) -> (u32, u32) {
+        let cx = self
+            .offset_x
+            .saturating_add(x.saturating_sub(area.x) as u32);
+        let cy = self
+            .offset_y
+            .saturating_add(y.saturating_sub(area.y) as u32);
+        (cx, cy)
+    }
+
+    /// Vertical scrollbar thumb `(start_row, height)` relative to the viewport
+    /// height, or `None` when scrolling is not needed.
+    pub fn v_scrollbar_thumb(&self) -> Option<(u16, u16)> {
+        let (start, size) = scroll_thumb(
+            self.content_h,
+            self.viewport_h,
+            self.offset_y,
+            self.viewport_h as usize,
+        )?;
+        Some((start as u16, size as u16))
+    }
+
+    /// Smooth (fractional-cell) vertical scrollbar thumb
+    /// `(start_row, height)` relative to the viewport height.
+    pub fn v_scrollbar_thumb_frac(&self) -> Option<(f32, f32)> {
+        scroll_thumb_frac(
+            self.content_h,
+            self.viewport_h,
+            self.offset_y,
+            self.viewport_h as usize,
+        )
+    }
+
+    /// Horizontal scrollbar thumb `(start_col, width)` relative to the viewport
+    /// width, or `None` when scrolling is not needed.
+    pub fn h_scrollbar_thumb(&self) -> Option<(u16, u16)> {
+        let (start, size) = scroll_thumb(
+            self.content_w,
+            self.viewport_w,
+            self.offset_x,
+            self.viewport_w as usize,
+        )?;
+        Some((start as u16, size as u16))
+    }
+
+    /// Smooth (fractional-cell) horizontal scrollbar thumb
+    /// `(start_col, width)` relative to the viewport width.
+    pub fn h_scrollbar_thumb_frac(&self) -> Option<(f32, f32)> {
+        scroll_thumb_frac(
+            self.content_w,
+            self.viewport_w,
+            self.offset_x,
+            self.viewport_w as usize,
+        )
+    }
+
+    /// Rectangle of the vertical scrollbar lane inside `area` (one cell on
+    /// the right edge; one cell shorter when a horizontal bar is also shown).
+    pub fn v_scrollbar_rect(&self, area: Rect) -> Rect {
+        if area.is_empty() {
+            return Rect::new(area.x, area.y, 0, 0);
+        }
+        let reserve_bottom = u16::from(self.can_scroll_x() && area.h > 1);
+        Rect::new(
+            area.right() - 1,
+            area.y,
+            1,
+            area.h.saturating_sub(reserve_bottom),
+        )
+    }
+
+    /// Rectangle of the horizontal scrollbar lane inside `area` (one cell on
+    /// the bottom edge; one cell narrower when a vertical bar is also shown).
+    pub fn h_scrollbar_rect(&self, area: Rect) -> Rect {
+        if area.is_empty() {
+            return Rect::new(area.x, area.y, 0, 0);
+        }
+        let reserve_right = u16::from(self.can_scroll_y() && area.w > 1);
+        Rect::new(
+            area.x,
+            area.bottom() - 1,
+            area.w.saturating_sub(reserve_right),
+            1,
+        )
+    }
+
+    /// Draw the traditional rectangular vertical pixel-vector scrollbar into
+    /// `rect` (normally one column wide). The lane cells are cleared to
+    /// `track.bg`; the track fills the lane and the thumb length is
+    /// proportional to `viewport / content`. The native window backend draws
+    /// it through [`View::vector`]; terminal/`--dump` backends can use
+    /// [`ScrollAreaState::draw_v_scrollbar_chars`] instead.
+    pub fn draw_v_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
+        if rect.is_empty() || rect.w == 0 {
+            return;
+        }
+        view.fill_char(rect, ' ', Style::new().bg(track.bg));
+        let geom = scroll_thumb_frac(
+            self.content_h,
+            self.viewport_h,
+            self.offset_y,
+            rect.h as usize,
+        );
+        let (start, size) = geom.unwrap_or((0.0, 0.0));
+        ScrollbarStyle::from_styles(track, thumb).draw_vertical(view, rect, start, size);
+    }
+
+    /// Draw the traditional rectangular horizontal pixel-vector scrollbar into
+    /// `rect` (normally one row high). The lane cells are cleared to
+    /// `track.bg`; the track fills the lane and the thumb width is
+    /// proportional to `viewport / content`. The native window backend draws
+    /// it through [`View::vector`]; terminal/`--dump` backends can use
+    /// [`ScrollAreaState::draw_h_scrollbar_chars`] instead.
+    pub fn draw_h_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
+        if rect.is_empty() || rect.h == 0 {
+            return;
+        }
+        view.fill_char(rect, ' ', Style::new().bg(track.bg));
+        let geom = scroll_thumb_frac(
+            self.content_w,
+            self.viewport_w,
+            self.offset_x,
+            rect.w as usize,
+        );
+        let (start, size) = geom.unwrap_or((0.0, 0.0));
+        ScrollbarStyle::from_styles(track, thumb).draw_horizontal(view, rect, start, size);
+    }
+
+    /// Character fallback for [`ScrollAreaState::draw_v_scrollbar`]: track
+    /// cells use `│`, thumb cells use `█`.
+    pub fn draw_v_scrollbar_chars(
+        &self,
+        view: &mut View<'_>,
+        rect: Rect,
+        track: Style,
+        thumb: Style,
+    ) {
+        if rect.is_empty() || rect.w == 0 {
+            return;
+        }
+        let len = rect.h as usize;
+        let geom = scroll_thumb(self.content_h, self.viewport_h, self.offset_y, len);
+        for row in 0..len {
+            let (ch, style) = match geom {
+                Some((start, size)) if row >= start && row < start + size => ('█', thumb),
+                _ => ('│', track),
+            };
+            let mut buf = [0u8; 4];
+            let text = ch.encode_utf8(&mut buf);
+            view.print(rect.x, rect.y + row as u16, text, style);
+        }
+    }
+
+    /// Character fallback for [`ScrollAreaState::draw_h_scrollbar`]: track
+    /// cells use `─`, thumb cells use `█`.
+    pub fn draw_h_scrollbar_chars(
+        &self,
+        view: &mut View<'_>,
+        rect: Rect,
+        track: Style,
+        thumb: Style,
+    ) {
+        if rect.is_empty() || rect.h == 0 {
+            return;
+        }
+        let len = rect.w as usize;
+        let geom = scroll_thumb(self.content_w, self.viewport_w, self.offset_x, len);
+        for col in 0..len {
+            let (ch, style) = match geom {
+                Some((start, size)) if col >= start && col < start + size => ('█', thumb),
+                _ => ('─', track),
+            };
+            let mut buf = [0u8; 4];
+            let text = ch.encode_utf8(&mut buf);
+            view.print(rect.x + col as u16, rect.y, text, style);
+        }
+    }
+
+    /// Draw both pixel-vector scrollbars for `area` when needed.
+    pub fn render_scrollbars(&self, view: &mut View<'_>, area: Rect, track: Style, thumb: Style) {
+        if self.can_scroll_y() {
+            self.draw_v_scrollbar(view, self.v_scrollbar_rect(area), track, thumb);
+        }
+        if self.can_scroll_x() {
+            self.draw_h_scrollbar(view, self.h_scrollbar_rect(area), track, thumb);
+        }
+    }
+
+    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`) for terminal
+    /// or `--dump` fallback.
+    pub fn render_scrollbars_chars(
+        &self,
+        view: &mut View<'_>,
+        area: Rect,
+        track: Style,
+        thumb: Style,
+    ) {
+        if self.can_scroll_y() {
+            self.draw_v_scrollbar_chars(view, self.v_scrollbar_rect(area), track, thumb);
+        }
+        if self.can_scroll_x() {
+            self.draw_h_scrollbar_chars(view, self.h_scrollbar_rect(area), track, thumb);
+        }
+    }
+
+    /// Scroll from a wheel event: `ScrollUp`/`ScrollDown` scroll vertically by
+    /// `step` cells, or horizontally when `Shift` is held. Returns `true` if
+    /// either offset changed.
+    pub fn handle_wheel(&mut self, event: MouseEvent, step: u16) -> bool {
+        let step = step.max(1) as i32;
+        match event.kind {
+            MouseKind::ScrollUp if event.shift => self.scroll_x_by(-step),
+            MouseKind::ScrollDown if event.shift => self.scroll_x_by(step),
+            MouseKind::ScrollUp => self.scroll_y_by(-step),
+            MouseKind::ScrollDown => self.scroll_y_by(step),
+            _ => false,
+        }
+    }
+
+    fn axis_drag_metrics(
+        &self,
+        axis: ScrollAreaAxis,
+        area: Rect,
+    ) -> (Rect, u32, f32, u32) {
+        match axis {
+            ScrollAreaAxis::Vertical => {
+                let rect = self.v_scrollbar_rect(area);
+                let max = self.max_offset_y();
+                let total = self.content_h.max(1) as f32;
+                let thumb_frac = (self.viewport_h as f32 / total).clamp(0.0, 1.0);
+                (rect, max, thumb_frac, self.offset_y)
+            }
+            ScrollAreaAxis::Horizontal => {
+                let rect = self.h_scrollbar_rect(area);
+                let max = self.max_offset_x();
+                let total = self.content_w.max(1) as f32;
+                let thumb_frac = (self.viewport_w as f32 / total).clamp(0.0, 1.0);
+                (rect, max, thumb_frac, self.offset_x)
+            }
+        }
+    }
+
+    fn begin_drag(
+        &mut self,
+        area: Rect,
+        axis: ScrollAreaAxis,
+        fx: f32,
+        fy: f32,
+    ) -> bool {
+        let (rect, max, thumb_frac, offset) = self.axis_drag_metrics(axis, area);
+        let lane = match axis {
+            ScrollAreaAxis::Vertical => rect.h,
+            ScrollAreaAxis::Horizontal => rect.w,
+        } as f32;
+        if lane <= 0.0 || max == 0 {
+            return false;
+        }
+        let pointer = match axis {
+            ScrollAreaAxis::Vertical => (fy - rect.y as f32) / lane,
+            ScrollAreaAxis::Horizontal => (fx - rect.x as f32) / lane,
+        }
+        .clamp(0.0, 1.0);
+        let travel = (1.0 - thumb_frac).max(0.0);
+        let current_start = if travel > 0.0 && max > 0 {
+            (offset as f32 / max as f32).clamp(0.0, 1.0) * travel
+        } else {
+            0.0
+        };
+        let grab = if pointer >= current_start && pointer <= current_start + thumb_frac {
+            (pointer - current_start).clamp(0.0, thumb_frac)
+        } else {
+            thumb_frac * 0.5
+        };
+        self.drag = Some(ScrollAreaDrag { axis, grab });
+        self.drag_to(area, axis, grab, fx, fy)
+    }
+
+    fn drag_to(
+        &mut self,
+        area: Rect,
+        axis: ScrollAreaAxis,
+        grab: f32,
+        fx: f32,
+        fy: f32,
+    ) -> bool {
+        let (rect, max, thumb_frac, _) = self.axis_drag_metrics(axis, area);
+        let lane = match axis {
+            ScrollAreaAxis::Vertical => rect.h,
+            ScrollAreaAxis::Horizontal => rect.w,
+        } as f32;
+        if lane <= 0.0 {
+            return false;
+        }
+        let pointer = match axis {
+            ScrollAreaAxis::Vertical => (fy - rect.y as f32) / lane,
+            ScrollAreaAxis::Horizontal => (fx - rect.x as f32) / lane,
+        }
+        .clamp(0.0, 1.0);
+        let travel = (1.0 - thumb_frac).max(0.0);
+        let start = (pointer - grab).clamp(0.0, travel);
+        let target = if travel > 0.0 && max > 0 {
+            ((start / travel) * max as f32).round().clamp(0.0, max as f32) as u32
+        } else {
+            0
+        };
+        match axis {
+            ScrollAreaAxis::Vertical => {
+                let changed = target != self.offset_y;
+                self.offset_y = target;
+                changed
+            }
+            ScrollAreaAxis::Horizontal => {
+                let changed = target != self.offset_x;
+                self.offset_x = target;
+                changed
+            }
+        }
+    }
+
+    /// Handle mouse wheel and scrollbar click/drag interactions inside `area`.
+    ///
+    /// Scrollbar dragging uses the sub-cell pointer precision of
+    /// [`MouseEvent::fx`] / [`MouseEvent::fy`] (populated from pixels by the
+    /// native window backend), preserves the grab offset when dragging the
+    /// thumb, and centres the thumb on the pointer when clicking the track.
+    /// Once a drag starts, keep calling this method for `Drag`/`Up` events even
+    /// when the pointer is outside `area` (see [`ScrollAreaState::is_dragging`])
+    /// so the drag continues while the window holds mouse capture. `area` is
+    /// the full viewport rectangle including the scrollbar lanes returned by
+    /// [`v_scrollbar_rect`](Self::v_scrollbar_rect) and
+    /// [`h_scrollbar_rect`](Self::h_scrollbar_rect). Returns `true` when an
+    /// offset changed.
+    pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> bool {
+        if let Some(drag) = self.drag {
+            match event.kind {
+                MouseKind::Drag(MouseButton::Left) => {
+                    return self.drag_to(area, drag.axis, drag.grab, event.fx(), event.fy());
+                }
+                MouseKind::Up(MouseButton::Left) => {
+                    self.drag = None;
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if area.contains(event.x, event.y) {
+            if matches!(event.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                return self.handle_wheel(event, 1);
+            }
+            if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
+                if self.can_scroll_y() && self.v_scrollbar_rect(area).contains(event.x, event.y) {
+                    return self.begin_drag(
+                        area,
+                        ScrollAreaAxis::Vertical,
+                        event.fx(),
+                        event.fy(),
+                    );
+                }
+                if self.can_scroll_x() && self.h_scrollbar_rect(area).contains(event.x, event.y) {
+                    return self.begin_drag(
+                        area,
+                        ScrollAreaAxis::Horizontal,
+                        event.fx(),
+                        event.fy(),
+                    );
+                }
+            }
+        }
+        false
+    }
+
+    /// Handle arrow/Page/Home/End navigation keys. Up/Down scroll vertically,
+    /// Left/Right horizontally, PageUp/PageDown by a viewport height and
+    /// Home/End jump to the start/end vertically. Returns `true` if changed.
+    pub fn handle_key(&mut self, key: Key) -> bool {
+        let page = self.viewport_h.max(1) as i32;
+        match key {
+            Key::Up => self.scroll_y_by(-1),
+            Key::Down => self.scroll_y_by(1),
+            Key::Left => self.scroll_x_by(-1),
+            Key::Right => self.scroll_x_by(1),
+            Key::PageUp => self.scroll_y_by(-page),
+            Key::PageDown => self.scroll_y_by(page),
+            Key::Home => self.scroll_to(self.offset_x, 0),
+            Key::End => self.scroll_to(self.offset_x, self.max_offset_y()),
+            _ => false,
         }
     }
 }
@@ -329,9 +1045,22 @@ impl ListState {
         self.scroll.scrollbar_thumb()
     }
 
-    /// Draw the list's vertical scrollbar into `rect`.
+    /// Draw the list's vertical pixel-vector scrollbar into `rect`.
     pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         self.scroll.draw_scrollbar(view, rect, track, thumb);
+    }
+
+    /// Draw the list's vertical scrollbar using character glyphs (`│`/`█`)
+    /// for terminal or `--dump` fallback.
+    pub fn draw_scrollbar_chars(
+        &self,
+        view: &mut View<'_>,
+        rect: Rect,
+        track: Style,
+        thumb: Style,
+    ) {
+        self.scroll
+            .draw_scrollbar_chars(view, rect, track, thumb);
     }
 
     /// Access the underlying scroll state.
@@ -1658,6 +2387,8 @@ mod tests {
         MouseEvent {
             x,
             y,
+            x_frac: 0,
+            y_frac: 0,
             kind,
             clicks: match kind {
                 MouseKind::Down(_) => 1,
@@ -1688,6 +2419,13 @@ mod tests {
         assert_eq!(s.scrollbar_thumb(), Some((0, 1)));
         s.scroll_to(4);
         assert_eq!(s.scrollbar_thumb(), Some((2, 1)));
+        // Fractional geometry glides sub-cell as the offset changes by one row.
+        let (start4, size) = s.scrollbar_thumb_frac().unwrap();
+        assert!((start4 - 1.6).abs() < 1e-5);
+        assert!((size - 1.6).abs() < 1e-5);
+        s.scroll_to(5);
+        let (start5, _) = s.scrollbar_thumb_frac().unwrap();
+        assert!(start5 > start4 && start5 - start4 < 1.0);
         s.set_len(3);
         assert_eq!(s.offset(), 0);
         assert_eq!(s.scrollbar_thumb(), None);
@@ -1736,6 +2474,21 @@ mod tests {
         {
             let mut v = buf.view();
             list.draw_scrollbar(
+                &mut v,
+                Rect::new(0, 0, 1, 4),
+                Style::new(),
+                Style::new().bold(),
+            );
+        }
+        // Default drawing is a pixel-vector layer; the lane cells stay blank.
+        assert_eq!(buf.vectors().len(), 1);
+        assert_eq!(buf.vectors()[0].rect(), Rect::new(0, 0, 1, 4));
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+
+        let mut buf = Buffer::new(4, 4);
+        {
+            let mut v = buf.view();
+            list.draw_scrollbar_chars(
                 &mut v,
                 Rect::new(0, 0, 1, 4),
                 Style::new(),
@@ -2006,5 +2759,130 @@ mod tests {
         t.set_tabs(Vec::<String>::new());
         assert!(t.is_empty());
         assert!(!t.handle_key(Key::Right, true));
+    }
+
+    #[test]
+    fn scroll_area_state_clamps_ranges_ensure_and_keys() {
+        let mut s = ScrollAreaState::with_content(80, 20);
+        s.set_viewport(20, 5);
+        assert_eq!(s.max_offset_x(), 60);
+        assert_eq!(s.max_offset_y(), 15);
+        assert!(s.can_scroll_x() && s.can_scroll_y() && s.can_scroll());
+        assert_eq!(s.visible_x_range(), 0..20);
+        assert_eq!(s.visible_y_range(), 0..5);
+
+        assert!(s.scroll_to(100, 100));
+        assert_eq!(s.offset(), (60, 15));
+        assert_eq!(s.visible_x_range(), 60..80);
+        assert_eq!(s.visible_y_range(), 15..20);
+        assert!(!s.scroll_to(60, 15));
+
+        assert!(s.scroll_to(0, 0));
+        assert!(s.ensure_visible(30, 8, 4, 2));
+        assert_eq!(s.offset(), (14, 5));
+        assert!(s.ensure_visible(10, 2, 4, 2));
+        assert_eq!(s.offset(), (10, 2));
+        assert_eq!(s.to_content(Rect::new(5, 1, 20, 5), 7, 3), (12, 4));
+
+        assert!(s.scroll_x_to(60));
+        assert!(s.scroll_y_to(15));
+        assert!(s.scroll_by(-10, -5));
+        assert_eq!(s.offset(), (50, 10));
+        assert!(s.handle_key(Key::Left));
+        assert!(s.handle_key(Key::Down));
+        assert_eq!(s.offset(), (49, 11));
+        assert!(s.handle_key(Key::Home));
+        assert_eq!(s.offset_y(), 0);
+
+        s.set_content(10, 3);
+        assert_eq!(s.offset(), (0, 0));
+        assert!(!s.can_scroll());
+        assert_eq!(s.v_scrollbar_thumb(), None);
+        assert_eq!(s.h_scrollbar_thumb(), None);
+    }
+
+    #[test]
+    fn scroll_area_wheel_shift_scrollbars_and_drag() {
+        let mut s = ScrollAreaState::with_content(80, 20);
+        s.set_viewport(20, 5);
+        let area = Rect::new(0, 0, 20, 5);
+        assert_eq!(s.v_scrollbar_rect(area), Rect::new(19, 0, 1, 4));
+        assert_eq!(s.h_scrollbar_rect(area), Rect::new(0, 4, 19, 1));
+
+        let mut wheel = mouse(5, 2, MouseKind::ScrollDown);
+        assert!(s.handle_mouse(area, wheel));
+        assert_eq!(s.offset(), (0, 1));
+        wheel.shift = true;
+        assert!(s.handle_wheel(wheel, 3));
+        assert_eq!(s.offset(), (3, 1));
+        assert!(!s.handle_mouse(Rect::new(30, 30, 5, 5), wheel));
+
+        assert!(s.scroll_to(30, 10));
+        assert_eq!(s.v_scrollbar_thumb(), Some((2, 1)));
+        assert_eq!(s.h_scrollbar_thumb(), Some((7, 5)));
+        let (v_start, v_size) = s.v_scrollbar_thumb_frac().unwrap();
+        assert!((v_start - 2.5).abs() < 1e-5);
+        assert!((v_size - 1.25).abs() < 1e-5);
+        // One row of vertical scroll moves the vector thumb sub-cell.
+        s.scroll_y_to(11);
+        let (v_start_next, _) = s.v_scrollbar_thumb_frac().unwrap();
+        assert!(v_start_next > v_start && v_start_next - v_start < 1.0);
+        let (h_start, h_size) = s.h_scrollbar_thumb_frac().unwrap();
+        assert!((h_start - 7.5).abs() < 1e-5);
+        assert!((h_size - 5.0).abs() < 1e-5);
+        s.scroll_to(30, 10);
+        let track = Style::new();
+        let thumb = Style::new();
+        let mut buf = Buffer::new(20, 5);
+        {
+            let mut view = buf.view();
+            s.render_scrollbars(&mut view, area, track, thumb);
+        }
+        // Both scrollbars are pixel-vector layers; lane cells are cleared.
+        assert_eq!(buf.vectors().len(), 2);
+        assert_eq!(buf.cell(19, 0).ch, ' ');
+        assert_eq!(buf.cell(0, 4).ch, ' ');
+        {
+            let mut view = buf.view();
+            s.render_scrollbars_chars(&mut view, area, track, thumb);
+        }
+        assert!(matches!(buf.cell(19, 1).ch, '│' | '█'));
+        assert!(matches!(buf.cell(5, 4).ch, '─' | '█'));
+
+        // Drag the vertical scrollbar: grabbing the thumb preserves the grab
+        // offset and moving to the top clamps the scroll to 0.
+        assert!(!s.handle_mouse(
+            area,
+            mouse(19, 3, MouseKind::Down(MouseButton::Left))
+        ));
+        assert_eq!(s.offset_y(), 10);
+        assert!(s.handle_mouse(
+            area,
+            mouse(19, 0, MouseKind::Drag(MouseButton::Left))
+        ));
+        assert_eq!(s.offset_y(), 0);
+        assert!(!s.handle_mouse(area, mouse(0, 0, MouseKind::Up(MouseButton::Left))));
+
+        // Sub-cell pointer precision drives fractional thumb drag smoothly:
+        // two drags 1/8 cell apart advance the offset by one row, not a cell
+        // jump.
+        s.scroll_to(30, 10);
+        let mut down = mouse(19, 1, MouseKind::Down(MouseButton::Left));
+        down.y_frac = 128;
+        assert!(s.handle_mouse(area, down));
+        assert_eq!(s.offset_y(), 5);
+        let mut drag = mouse(100, 1, MouseKind::Drag(MouseButton::Left));
+        drag.y_frac = 160;
+        assert!(s.handle_mouse(area, drag));
+        assert_eq!(s.offset_y(), 6);
+        assert!(!s.handle_mouse(area, mouse(19, 1, MouseKind::Up(MouseButton::Left))));
+
+        // Horizontal scrollbar click/drag to the end.
+        assert!(s.handle_mouse(
+            area,
+            mouse(18, 4, MouseKind::Down(MouseButton::Left))
+        ));
+        assert_eq!(s.offset_x(), 60);
+        assert!(!s.handle_mouse(area, mouse(0, 0, MouseKind::Up(MouseButton::Left))));
     }
 }

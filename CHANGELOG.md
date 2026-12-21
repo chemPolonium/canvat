@@ -3,6 +3,79 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.3.0
+
+### Added
+- **Pixel-vector scrollbars** (`scrollbar.rs`): `ScrollbarStyle` draws
+  traditional rectangular track/thumb bars through `View::vector` instead of
+  character glyphs (the track fills the whole lane rectangle and the thumb is
+  a rectangle whose length is exactly proportional to viewport/content).
+  `ScrollState::draw_scrollbar`, `ListState::draw_scrollbar`,
+  `ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}`
+  and `TableState::render_scrollbars` now clear the lane and draw vector
+  scrollbars by default; `ScrollbarStyle::draw_vertical` /
+  `draw_horizontal`, `from_styles` and custom fills are public. Thumb geometry
+  uses fractional cell coordinates
+  (`ScrollState::scrollbar_thumb_frac`,
+  `ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`) so the
+  vector thumb glides smoothly at pixel resolution instead of snapping to
+  whole character cells as content scrolls. Character fallbacks remain as
+  `draw_scrollbar_chars`,
+  `draw_v_scrollbar_chars`, `draw_h_scrollbar_chars`,
+  `render_scrollbars_chars` for terminal/`--dump`.
+- **Sub-cell mouse precision & smooth scrollbar drag**: `MouseEvent` gains
+  `x_frac` / `y_frac` (`1/256` cell, populated from the window backend's
+  pixel position) plus `fx()` / `fy()`; the terminal backend reports integer
+  cells with zero fractions. `ScrollAreaState` scrollbar dragging and
+  `TableState` vertical/horizontal scrollbar dragging now use sub-cell
+  pointer positions (preserving the thumb grab offset when dragging the thumb
+  and centering the thumb on track clicks), so dragging moves smoothly at
+  pixel resolution instead of jumping by whole character cells.
+  `ScrollAreaState::is_dragging` / `TableState::is_dragging` expose active
+  drags so callers keep forwarding `Drag`/`Up` events outside the widget
+  area; the `p1` and `roxy_like` demos now keep scrollbar/column-resize drags
+  alive when the pointer leaves the widget.
+- **P1 interaction helpers**:
+  - `ScrollAreaState` (`widgets.rs`): 2D cell-based scroll state for wide forms
+    and documents — horizontal/vertical offsets, `scroll_to` / `scroll_by` /
+    `ensure_visible`, visible ranges, scrollbar thumb geometry/rendering for
+    both axes, mouse scrollbar drag and wheel scrolling with `Shift+wheel`
+    mapped to the horizontal axis.
+  - `SplitState` / `SplitOrientation` / `SplitAnchor` / `SplitLayout` /
+    `SplitEvent` / `SplitStyle` (`split.rs`): resizable two-pane splits with a
+    one-cell divider; start/end-anchored tracked pane size, min/max and
+    `min_other` constraints, divider drag (continues outside the area until
+    release), double-click reset, keyboard resizing, collapse/expand,
+    persisted preferred size and divider rendering.
+  - `TooltipState` / `TooltipStyle` (`tooltip.rs`): target-identified hover
+    delay, multiline wrapping with max width/lines/ellipsis, follow-updates of
+    anchor/text, overlay layer integration (`OverlayKind::Tooltip` +
+    `OverlayPolicy::tooltip`), edge flip/clamp, dismissal on clear/click/Esc
+    and clearing when the layer is closed externally.
+  - `TextFieldState` / `NumericFieldState` / `FieldStyle` / `FieldLayout` /
+    `NumericError` (`field.rs`): form field wrapper around `TextInputState`
+    with label, placeholder, help/error row, disabled/focused transitions,
+    validation error highlight, numeric character filtering, `min`/`max`/`step`
+    validation, incremental stepping, paste filtering and live validation.
+  - `ConfirmDialog` / `DialogOutcome` / `DialogLayout` / `DialogStyle`
+    (`dialog.rs`): lightweight confirm/message dialog helper with wrapped text,
+    arbitrary button labels, danger button styling, focus cycling
+    (`Tab`/`Shift+Tab`/arrows/`Home`/`End`), `Enter`/`Space` activation,
+    `Esc`/outside-press dismissal and size/layout/render helpers.
+  - `TextInputOptions::show_cursor(bool)` to hide the cursor cell in unfocused
+    wrapper fields.
+- **Demo**: `examples/p1.rs` P1 acceptance workbench showing resizable
+  three-pane splits with a bottom report, table-cell and help-marker tooltips,
+  2D-scrolled event log (`Shift+wheel`), `TextFieldState` /
+  `NumericFieldState` validation and a `ConfirmDialog` modal.
+- README / README.en documentation for all P1 helpers.
+
+### Fixed
+- `TableState::layout` no longer force-scrolls the selected row back into
+  view on every layout call; wheel, scrollbar drag and `scroll_rows_by` /
+  `scroll_rows_to` can now scroll beyond the selected row while keeping the
+  selection intact.
+
 ## v0.2.0-alpha.7
 
 ### Added

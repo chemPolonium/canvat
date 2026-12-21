@@ -306,6 +306,9 @@ pub struct TextInputOptions<'a> {
     /// Style for IME composition (preedit) text drawn inline at the caret.
     /// `None` uses `text_style` with an underline.
     pub composition_style: Option<Style>,
+    /// Whether to draw the (blinking) cursor cell. Default: `true`. Set to
+    /// `false` for unfocused fields rendered by wrappers.
+    pub show_cursor: bool,
 }
 
 impl Default for TextInputOptions<'_> {
@@ -321,6 +324,7 @@ impl Default for TextInputOptions<'_> {
             blink_half_period: 5,
             background: None,
             composition_style: None,
+            show_cursor: true,
         }
     }
 }
@@ -374,6 +378,12 @@ impl<'a> TextInputOptions<'a> {
     /// Set a custom style for IME composition (preedit) text.
     pub const fn composition_style(mut self, style: Style) -> Self {
         self.composition_style = Some(style);
+        self
+    }
+
+    /// Show or hide the cursor cell.
+    pub const fn show_cursor(mut self, show: bool) -> Self {
+        self.show_cursor = show;
         self
     }
 }
@@ -1094,7 +1104,8 @@ impl TextInputState {
             text_width(&composition)
         };
         field.set_ime_position(cursor_col.saturating_add(comp_w), cursor_row_u16);
-        if composition.is_empty()
+        if options.show_cursor
+            && composition.is_empty()
             && self.cursor_visible(ticks, options.blink_half_period)
             && cursor_row < field.height() as usize
             && cursor_col < field.width()

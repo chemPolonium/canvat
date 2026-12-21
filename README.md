@@ -11,9 +11,9 @@
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
-- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除，以及与应用相同字体绘制的内联 IME 组合文本）。
+- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle` + `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
-- **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、模态暗化遮罩和关闭后焦点恢复；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
+- **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、模态暗化遮罩和关闭后焦点恢复；`TooltipState` 提供悬停延迟、多行自动换行、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
 - **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、横/纵向滚动和内置滚动条、行/单元格选择、排序状态、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter`（Windows 原生打开/保存对话框，多选、过滤、默认扩展名、覆盖确认）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
@@ -66,7 +66,7 @@ fn main() -> canvat::Result<()> {
 
 ## 示例程序
 
-仓库包含五个只使用 `canvat` 公开 API 的示例：
+仓库包含六个只使用 `canvat` 公开 API 的示例：
 
 ### CANVAT PRO — 彭博终端风格（`examples/bloomberg.rs`）
 
@@ -150,7 +150,20 @@ cargo run --example roxy_like -- --window --size=120x34
 
 默认尺寸 120×34 格，最小 90×26 格。`Tab` 切换焦点，输入框可实时筛选，方向键导航，`Enter` 编辑/激活，`Ctrl+K` 命令面板，右键表格行打开上下文菜单，`Esc` 关闭最上层浮层；菜单“导入 → 模拟后台任务”演示后台完成自动刷新。
 
-五个示例都支持：
+### P1 交互原语工作台 — P1 验收（`examples/p1.rs`）
+
+验收 P1 新增的交互辅助：可拖拽三栏/底部分栏（`SplitState`，双击分隔条重置、`Ctrl+1/2/3` 折叠、`Ctrl+0` 重置）、表格单元格与 `?` 提示的延迟换行 tooltip（`TooltipState`，走 overlay 层）、事件日志的二维滚动（`ScrollAreaState`，滚轮/`Shift+滚轮`/滚动条拖拽）、`TextFieldState` 与 `NumericFieldState` 表单字段（标签、help/error 行、限制范围/步长、非法值红色高亮与错误行）以及 `ConfirmDialog` 模态确认框（应用/放弃/取消，danger 按钮、焦点循环与外部点击取消）。表格保留虚拟化、列宽拖拽、双击激活与固定首列，继续验证双击次数与鼠标捕获语义。
+
+```powershell
+cargo run --example p1
+cargo run --example p1 -- --terminal
+cargo run --example p1 -- --dump --size=120x34
+cargo run --example p1 -- --window --size=120x34
+```
+
+默认尺寸 120×34 格，最小 96×28 格。`Tab`/`Shift+Tab` 切换焦点，输入框可编辑，数值字段 `Up`/`Down` 步进，`Enter` 打开确认框，悬停表格单元格或 `?` 触发延迟 tooltip，日志区域滚轮/`Shift+滚轮` 或拖动滚动条，`Ctrl+1/2/3` 折叠分栏、`Ctrl+0` 重置，双击分隔条重置，`Esc` 退出。
+
+六个示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
 - `--terminal` / `-t`：ANSI 终端后端；
@@ -360,6 +373,10 @@ if list.scrollbar_thumb().is_some() {
 
 `ScrollState` 可单独用于文档/任意长内容，提供 `scroll_to`、`scroll_by`、`ensure_visible`、`visible_range`、`scrollbar_thumb` 和 `draw_scrollbar`。
 
+宽表单/二维内容使用 `ScrollAreaState`：按字符格记录内容尺寸与视口尺寸，提供 `scroll_to` / `scroll_x_to` / `scroll_y_to` / `scroll_by` / `ensure_visible` / `visible_x_range` / `visible_y_range` / `to_content`、双轴 `v_scrollbar_thumb` / `h_scrollbar_thumb` / `draw_v_scrollbar` / `draw_h_scrollbar` / `render_scrollbars`，`handle_wheel` 在按住 `Shift` 时将滚轮映射到横轴，`handle_mouse(area, event)` 处理滚轮与滚动条点击/拖拽，`handle_key` 支持方向键/Page/Home/End。`TableState` 自身也内置按列对齐的横向滚动与 `Shift+滚轮`。
+
+滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，示例 `p1` / `roxy_like` 已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
+
 ### 图形控件状态与渲染
 
 控件保持“状态 + 渲染辅助”的轻量模型，不引入保留式控件树；应用负责布局与焦点顺序，控件负责状态、鼠标/键盘交互、命中测试与单元格绘制：
@@ -402,7 +419,12 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。
 - **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘（终端后端用 20 ms 轮询上限模拟唤醒），应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
 
-完整用法见 `examples/roxy_like.rs`。
+- **分栏与分隔条** `SplitState` / `SplitOrientation` / `SplitAnchor` / `SplitLayout` / `SplitEvent` / `SplitStyle`：`SplitState::horizontal(w)` / `horizontal_end(w)` / `vertical(h)` / `vertical_end(h)` 配置 `.min_size` / `.max_size` / `.min_other`；`layout(area)` / `split(area)` 返回 `first / divider / second`；`handle_mouse(area, event)` 支持拖动分隔条（拖出区域直到释放仍继续）、双击重置并返回 `SplitEvent`；`handle_key` 方向键/Page/Home/End 调整；`set_collapsed` / `toggle_collapsed` 折叠展开；`size()` / `set_size()` 用于持久化偏好尺寸；`render_divider(view, &layout, &SplitStyle)` 绘制一致的 resize handle。端锚定（`*_end`）用于右侧 Inspector 与底部报告面板，窗口缩小时保留偏好尺寸并在空间恢复后还原。
+- **Tooltip 状态** `TooltipState` / `TooltipStyle`：`hover(target_id, anchor, text, ticks)` 记录悬停目标（同一目标内移动不重置延迟，切换目标重新计时），`clear()` 在点击/滚动/`Esc`/失焦时立即隐藏，`sync(ticks, bounds, &mut LayerStack)` 在延迟到达后打开/更新/关闭 `OverlayKind::Tooltip` 层（自动翻转/夹取，外部点击或 resize/blur 关闭时同步清除 hover 防止重开），`lines()` / `rect()` / `layer()` 提供布局信息，`render(view, &TooltipStyle)` 绘制背景与换行文本；`delay_ticks` / `max_width` / `max_lines` / `gap` / `placement` 可配置。
+- **表单与数值字段** `TextFieldState` / `NumericFieldState` / `FieldStyle` / `FieldLayout` / `NumericError`：`TextFieldState::new().label(...).placeholder(...).help(...)` 包装 `TextInputState`，`set_error` / `clear_error`、`set_focused` / `set_enabled`、`layout(area)` 返回标签/输入/提示行几何，`render(view, area, ticks, &FieldStyle)` 统一绘制标签、输入、help/error 行及 normal/focused/disabled/error 样式（非聚焦时隐藏光标）。`NumericFieldState::new()` / `with_value(v)` 支持 `.range(min, max)` / `.min_value` / `.max_value` / `.step` / `.allow_negative` / `.allow_empty` / `.filter_input` / `.live_validate`，`parse()` / `error()` / `value()` / `is_valid()` / `validate()`、`step_up` / `step_down` / `increment`、`set_value`（范围夹取与格式化）、`insert` 过滤粘贴字符、`handle_key`（字符过滤与 `Up`/`Down` 步进）；非法值实时高亮并在错误行显示 `NumericError` 文本。
+- **确认框** `ConfirmDialog` / `DialogOutcome` / `DialogLayout` / `DialogStyle`：`ConfirmDialog::new(title, message).buttons([...]).danger(index).max_width(w)`；`size(bounds)` 计算换行后的居中弹层尺寸（配合 `OverlaySpec::modal`），`layout(rect)` 返回标题/正文/按钮矩形，`render(view, rect, &DialogStyle)` 绘制背景、边框、标题、换行消息与按钮（复用 `ButtonState`）；`handle_key(KeyEvent)` 返回 `DialogOutcome::{Ignored, Changed, Selected(i), Dismissed}`（`Esc` 关闭、`Tab`/`Shift+Tab`/方向键/`Home`/`End` 循环、`Enter`/`Space` 激活），`handle_mouse(rect, event)` 处理悬停、聚焦、按下释放激活及外部按下取消。
+
+完整用法见 `examples/roxy_like.rs`（P0）与 `examples/p1.rs`（P1）。
 
 ## 后端与渲染
 
@@ -423,7 +445,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 16）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
 - **整格窗口**：非最大化时客户区始终是 `cols × cell_w` 与 `rows × cell_h` 的整数倍，拖拽或程序改尺寸都会吸附到最近整格；最大化/全屏时铺满屏幕并用默认背景填充边缘。初始窗口会按主显示器工作区裁剪到能完整容纳的整格数。
 - **增量渲染**：`App::draw` 延迟到 `WM_PAINT`，多个事件合并为一帧；渲染目标保留上一帧内容，与上一帧 `Buffer` 差分后将变化区域合并为少量脏矩形局部重绘；无变化帧跳过绘制。首帧、尺寸/DPI 变化、规则变化、遮挡暴露、设备丢失或大部分网格变化时回退全量重绘。
-- **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。**IME 内联组合**：在 `WM_IME_SETCONTEXT` 中隐藏默认组合窗口，处理 `WM_IME_STARTCOMPOSITION` / `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，读取 `GCS_COMPSTR` 投递 `Event::Composition(Some(text))` / `None`，读取 `GCS_RESULTSTR` 转为普通字符事件提交；应用用 `TextInputState::set_composition` + `render` 即可按界面字体内联绘制拼音/原始输入，原生候选列表通过 `ImmSetCompositionWindow` + `ImmSetCandidateWindow` 锚定到 `View::set_ime_position` 上报的光标格（`TextInputState::render` 自动上报组合文本末尾；滚动/折行后仍跟随）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / Hidden），`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
+- **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽（单元格坐标 + 像素换算的 `x_frac`/`y_frac` 亚格优先级，用于平滑滚动条拖动）、滚轮（`MouseKind::ScrollUp` / `ScrollDown`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。**IME 内联组合**：在 `WM_IME_SETCONTEXT` 中隐藏默认组合窗口，处理 `WM_IME_STARTCOMPOSITION` / `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，读取 `GCS_COMPSTR` 投递 `Event::Composition(Some(text))` / `None`，读取 `GCS_RESULTSTR` 转为普通字符事件提交；应用用 `TextInputState::set_composition` + `render` 即可按界面字体内联绘制拼音/原始输入，原生候选列表通过 `ImmSetCompositionWindow` + `ImmSetCandidateWindow` 锚定到 `View::set_ime_position` 上报的光标格（`TextInputState::render` 自动上报组合文本末尾；滚动/折行后仍跟随）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / Hidden），`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
 - 设置环境变量 `CANVAT_PROFILE=1` 可每 40 帧向 stderr 输出平均耗时统计（plan / draw / update、full / regions / skip 次数）。
 
 ### 终端后端（`term` feature）
@@ -479,10 +501,15 @@ src/
   rect.rs      Rect、Align、Constraint、layout_h / layout_v
   buffer.rs    Buffer、Cell、View 绘制 API、宽字符处理
   text.rs      自动换行、TextSpan、WrapOptions、CJK 禁则、制表位、测量
-  widgets.rs   ScrollState / ListState 与控件状态（按钮/复选框/开关/单选/滑块/进度/标签页）
+  widgets.rs   ScrollState / ScrollAreaState / ListState 与控件状态（按钮/复选框/开关/单选/滑块/进度/标签页）
   controls.rs  SelectState / MultiSelectState / PopupStyle 可搜索下拉与多选
   menu.rs      MenuItem / MenuState / MenuBarState / CommandPaletteState
   overlay.rs   LayerStack 浮层栈、OverlayPolicy、place_overlay 定位
+  scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助
+  tooltip.rs   TooltipState 延迟换行 tooltip 与 overlay 集成
+  split.rs     SplitState 可拖拽分栏/分隔条
+  field.rs     TextFieldState / NumericFieldState 表单与数值字段辅助
+  dialog.rs    ConfirmDialog 轻量确认框辅助
   table.rs     TableState / TableColumn / TableStyle 虚拟化表格原语
   input.rs     TextInputState 文本输入/编辑状态
   error.rs     Error / Result
@@ -500,6 +527,7 @@ examples/
   input.rs     交互式文本输入与过滤列表演示
   widgets.rs   控件画廊演示（按钮/复选框/开关/单选/滑块/进度/标签页）
   roxy_like.rs ROXY-like 通信矩阵工作台 P0 验收示例
+  p1.rs        P1 交互原语验收工作台（分栏/tooltip/二维滚动/字段/确认框）
 assets/
   screenshot.png
   bilingual.png
@@ -511,15 +539,16 @@ assets/
 
 ## 已知限制与注意事项
 
-- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层。
+- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层。内置滚动条默认使用传统矩形矢量样式，终端/`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助。
 - 默认 viewbox 以字符格为单位；由于字符格通常不是正方形，默认坐标空间中的“圆”会被纵向拉伸。需要屏幕比例正确的圆形/曲线时，用 `vector_with_viewbox` 传入与像素宽高比匹配的 viewbox，或使用 `fill_ellipse`。
 - 矢量描边宽度 `Stroke::width` 为设备像素单位，不随 viewbox 缩放。
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。
 - `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则和矢量图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则与矢量层）。
 - `Buffer::resize` 保留重叠区域的字符与规则；矢量图层保持绝对单元格坐标，由后端在渲染时裁剪。
 - 窗口后端仅在 Windows 上可用；默认优先使用 `Sarasa Fixed SC`，缺失时回退到 `Consolas` 等主字体链 + 至少一个 CJK fallback 字体（如 `SimHei`；均按候选顺序回退）。
-- 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、列表/滚动条、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
+- 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、文本/数值字段、列表/二维滚动、可拖拽分栏、tooltip、确认框、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
 - 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
+- 终端后端鼠标事件只有字符格精度（`MouseEvent::x_frac` / `y_frac` 为 0），像素级平滑滚动条拖动仅在原生窗口后端可用。
 - `LayerStack` 的模态遮罩通过 `View::darken` 按比例压暗 RGB 颜色实现（不是逐像素 alpha 混合）；暗化后必须自行绘制模态层内容。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
 
@@ -531,7 +560,7 @@ cargo clippy --all-targets --all-features
 cargo doc --no-deps --all-features
 ```
 
-测试覆盖：宽字符占格与覆盖清理、区域裁剪、文字对齐、背景与渐变、边界规则的定位/覆盖/裁剪/resize、盲文画布几何与越界裁剪、图片三种模式/alpha/适配/裁剪、可选 PNG 解码、终端增量输出与宽字符延续格、窗口整格吸附/DPI 缩放/CJK 分类、布局求解等。原生窗口后端的渲染、输入与增量重绘通过实际运行示例并截帧/发送窗口消息验证。
+测试覆盖：宽字符占格与覆盖清理、区域裁剪、文字对齐、背景与渐变、边界规则的定位/覆盖/裁剪/resize、盲文画布几何与越界裁剪、图片三种模式/alpha/适配/裁剪、可选 PNG 解码、终端增量输出与宽字符延续格、窗口整格吸附/DPI 缩放/CJK 分类、布局求解、二维滚动/分栏拖拽与重置、tooltip 延迟换行与外部关闭、表单/数值校验与步进、确认框键盘鼠标结果、浮层路由、表格/选择/菜单等。原生窗口后端的渲染、输入与增量重绘通过实际运行示例并截帧/发送窗口消息验证。
 
 ## License
 

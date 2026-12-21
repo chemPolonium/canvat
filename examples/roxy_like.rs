@@ -1643,6 +1643,45 @@ impl RoxyLikeApp {
         }
     }
 
+    fn handle_table_mouse_event(
+        &mut self,
+        event: TableEvent,
+        m: MouseEvent,
+        bounds: Rect,
+        ctx: &mut Context,
+    ) {
+        match event {
+            TableEvent::SelectCell { .. } => {}
+            TableEvent::ActivateCell { .. } => {
+                self.set_focus(Focus::Table);
+                self.open_editor(ctx);
+            }
+            TableEvent::ContextMenu { .. } => {
+                self.set_focus(Focus::Table);
+                let anchor = Rect::new(m.x, m.y, 1, 1);
+                self.open_context_menu(anchor, bounds);
+            }
+            TableEvent::SortChanged { col, ascending } => {
+                let _ = (col, ascending);
+                self.rebuild_display();
+                self.last_action = format!(
+                    "按列 {} 排序 / Sorted column {} ({})",
+                    col + 1,
+                    col + 1,
+                    if ascending { "ASC" } else { "DESC" }
+                );
+            }
+            TableEvent::ColumnResized { col, width } => {
+                self.last_action = format!("列 {} 宽度 / Width = {}", col + 1, width);
+            }
+            TableEvent::HeaderClick { col } => {
+                self.last_action = format!("表头点击 / Header {}", col + 1);
+            }
+            TableEvent::Scrolled => {}
+            TableEvent::Cancel => {}
+        }
+    }
+
     fn handle_base_mouse(&mut self, m: MouseEvent, ctx: &mut Context) {
         let layout = BaseLayout::new(ctx.width, ctx.height);
         if layout.menu.is_empty() {
@@ -1650,6 +1689,15 @@ impl RoxyLikeApp {
         }
         let bounds = Rect::new(0, 0, ctx.width, ctx.height);
         let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+
+        // Keep forwarding events to an active table scrollbar/column-resize
+        // drag even when the pointer leaves the table area.
+        if self.table.is_dragging() {
+            if let Some(event) = self.table.handle_mouse(layout.table, m) {
+                self.handle_table_mouse_event(event, m, bounds, ctx);
+            }
+            return;
+        }
 
         // Pointer shape.
         let over_input = layout.filter.contains(m.x, m.y);
@@ -1751,36 +1799,7 @@ impl RoxyLikeApp {
                 self.set_focus(Focus::Table);
             }
             if let Some(event) = self.table.handle_mouse(layout.table, m) {
-                match event {
-                    TableEvent::SelectCell { .. } => {}
-                    TableEvent::ActivateCell { .. } => {
-                        self.set_focus(Focus::Table);
-                        self.open_editor(ctx);
-                    }
-                    TableEvent::ContextMenu { .. } => {
-                        self.set_focus(Focus::Table);
-                        let anchor = Rect::new(m.x, m.y, 1, 1);
-                        self.open_context_menu(anchor, bounds);
-                    }
-                    TableEvent::SortChanged { col, ascending } => {
-                        let _ = (col, ascending);
-                        self.rebuild_display();
-                        self.last_action = format!(
-                            "按列 {} 排序 / Sorted column {} ({})",
-                            col + 1,
-                            col + 1,
-                            if ascending { "ASC" } else { "DESC" }
-                        );
-                    }
-                    TableEvent::ColumnResized { col, width } => {
-                        self.last_action = format!("列 {} 宽度 / Width = {}", col + 1, width);
-                    }
-                    TableEvent::HeaderClick { col } => {
-                        self.last_action = format!("表头点击 / Header {}", col + 1);
-                    }
-                    TableEvent::Scrolled => {}
-                    TableEvent::Cancel => {}
-                }
+                self.handle_table_mouse_event(event, m, bounds, ctx);
             }
         }
     }

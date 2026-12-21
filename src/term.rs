@@ -439,6 +439,8 @@ fn convert_mouse(m: CtMouseEvent) -> Option<MouseEvent> {
     Some(MouseEvent {
         x: m.column,
         y: m.row,
+        x_frac: 0,
+        y_frac: 0,
         clicks: match kind {
             MouseKind::Down(_) => 1,
             _ => 0,
