@@ -412,9 +412,9 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
   - 单元格背景、边界规则、半块/方块字符、盲文点：Direct2D 填充矩形/圆点；
   - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun`，缺少主字体字形的字符使用缓存的 `IDWriteTextLayout`；
   - 矢量图层：转换为 `ID2D1PathGeometry`，原生抗锯齿填充/描边。
-- **字体**：默认主字体族顺序 `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`，并把字号微调为整像素字符宽度，使字符格严格对齐。
+- **字体**：优先主字体族 `Sarasa Fixed SC`（拉丁与 CJK 同一字体家族，中英文风格统一）；未安装时回退到 `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New` 主字体链，并配合 CJK fallback 字体族。字号会微调为整像素字符宽度，使字符格严格对齐。
   - `WindowConfig` 可配置：
-    - `font_family`（`.font_family("Consolas")`）：首选主字体；不可用时回退到内置候选链；
+    - `font_family`（`.font_family("Consolas")`）：首选主字体；不可用时回退到内置候选链（默认先尝试 `Sarasa Fixed SC`，其次 `Consolas` 等）；
     - `cjk_font_family`（`.cjk_font_family("SimHei")`）：首选 CJK fallback 字体；默认顺序 `SimHei`（普通黑体）→ `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`；
     - `cjk_sizing`（`.cjk_sizing(CjkSizing::...)`）：`Fill`（默认，缩放 CJK 字体使 1em 恰好填满两个字符格）、`Center`（保持主字体字号，在双格内水平居中）、`Natural`（保持主字体字号，左对齐）；
     - `min_size(cols, rows)`：最小整格客户区尺寸（`WM_GETMINMAXINFO` + `WM_SIZING`/`WM_SIZE` 吸附均会遵守）；
@@ -517,7 +517,7 @@ assets/
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。
 - `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则和矢量图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则与矢量层）。
 - `Buffer::resize` 保留重叠区域的字符与规则；矢量图层保持绝对单元格坐标，由后端在渲染时裁剪。
-- 窗口后端仅在 Windows 上可用，需要系统存在 Consolas 及至少一个 CJK fallback 字体（缺失时按候选顺序回退）。
+- 窗口后端仅在 Windows 上可用；默认优先使用 `Sarasa Fixed SC`，缺失时回退到 `Consolas` 等主字体链 + 至少一个 CJK fallback 字体（如 `SimHei`；均按候选顺序回退）。
 - 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、列表/滚动条、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
 - 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
 - `LayerStack` 的模态遮罩通过 `View::darken` 按比例压暗 RGB 颜色实现（不是逐像素 alpha 混合）；暗化后必须自行绘制模态层内容。

@@ -4,11 +4,12 @@
 //! reported in cell coordinates, and everything is drawn from the [`Buffer`]:
 //!
 //! * cell backgrounds and grid rules are Direct2D filled rectangles,
-//! * cell text is laid out and rendered by DirectWrite (Consolas /
-//!   Cascadia Mono / Cascadia Code / JetBrains Mono / Courier New), with CJK
-//!   fallback explicitly mapped to an ordinary sans-serif family (SimHei /
-//!   Microsoft YaHei / NSimSun / SimSun / MS Gothic) aligned to the primary
-//!   baseline,
+//! * cell text is laid out and rendered by DirectWrite, preferring Sarasa
+//!   Fixed SC (including its CJK glyphs); when unavailable it falls back to a
+//!   primary monospace chain (Consolas / Cascadia Mono / Cascadia Code /
+//!   JetBrains Mono / Courier New) with CJK fallback explicitly mapped to an
+//!   ordinary sans-serif family (SimHei / Microsoft YaHei / NSimSun / SimSun /
+//!   MS Gothic) aligned to the primary baseline,
 //! * block-element glyphs (half blocks, quadrants) and Braille dot glyphs are
 //!   Direct2D vector rectangles / dots (independent of font glyph coverage),
 //! * [`crate::vector`] layers are converted to real Direct2D path geometries
@@ -284,7 +285,11 @@ const DEFAULT_VECTOR_COLOR: (u8, u8, u8) = (230, 232, 236);
 const TEXT_CACHE_CAP: usize = 4096;
 const GEOM_CACHE_CAP: usize = 1024;
 
-const FONT_CANDIDATES: [&str; 5] = [
+/// Preferred primary monospace families: Sarasa Fixed SC first (covers both
+/// Latin and CJK consistently); otherwise the Consolas-based chain with the
+/// explicit CJK fallback below.
+const FONT_CANDIDATES: [&str; 6] = [
+    "Sarasa Fixed SC",
     "Consolas",
     "Cascadia Mono",
     "Cascadia Code",
@@ -331,12 +336,16 @@ pub struct WindowConfig {
     /// this is scaled by the display DPI; otherwise it is raw device pixels.
     pub font_height: i32,
     /// Preferred primary monospace font family. `None` (default) picks the
-    /// first available family from the built-in candidate list. If the
-    /// requested family is not installed, the candidate list is used too.
+    /// first available family: `Sarasa Fixed SC` (Latin + CJK in one family),
+    /// otherwise `Consolas` → `Cascadia Mono` → `Cascadia Code` →
+    /// `JetBrains Mono` → `Courier New`. If the requested family is not
+    /// installed, the candidate list is used too.
     pub font_family: Option<String>,
     /// Preferred CJK fallback font family. `None` (default) picks the first
-    /// available family from the built-in CJK candidate list (ordinary
-    /// sans-serif / Heiti first).
+    /// available family from the built-in CJK candidate list (`SimHei` →
+    /// `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`). Used for CJK
+    /// glyphs missing from the primary face (normally when `Sarasa Fixed SC`
+    /// is unavailable and the primary is Consolas).
     pub cjk_font_family: Option<String>,
     /// How CJK fallback glyphs fit into their two-cell span.
     pub cjk_sizing: CjkSizing,
@@ -3511,6 +3520,9 @@ mod tests {
 
     #[test]
     fn window_config_font_options() {
+        assert_eq!(super::FONT_CANDIDATES[0], "Sarasa Fixed SC");
+        assert_eq!(super::FONT_CANDIDATES[1], "Consolas");
+        assert_eq!(super::CJK_FONT_CANDIDATES[0], "SimHei");
         let cfg = WindowConfig::new("Test", 80, 24)
             .font_family("Consolas")
             .cjk_font_family("SimHei")

@@ -98,9 +98,9 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
   - Text uses DirectWrite; glyph runs are batched by font variant and color, with cached `IDWriteTextLayout` fallback for missing glyphs.
   - Vector layers become native `ID2D1PathGeometry` with anti-aliased fill/stroke.
 - **Fonts**:
-  - Primary candidates: `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`.
-  - CJK fallback candidates: `SimHei` → `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`.
-  - `WindowConfig` exposes `.font_family(..)`, `.cjk_font_family(..)` and `.cjk_sizing(CjkSizing::{Fill, Center, Natural})`; `Fill` (default) scales CJK glyphs so one em fills exactly two cells.
+  - Primary candidates: `Sarasa Fixed SC` (preferred; Latin + CJK in one family) → `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`.
+  - CJK fallback candidates (used when CJK glyphs are missing from the primary, e.g. Consolas fallback): `SimHei` → `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`.
+  - `WindowConfig` exposes `.font_family(..)`, `.cjk_font_family(..)` and `.cjk_sizing(CjkSizing::{Fill, Center, Natural})`; `Fill` (default) scales CJK fallback glyphs so one em fills exactly two cells.
   - Font size is adjusted so the primary monospace advance is an integer number of pixels, keeping text on the cell grid.
 - **DPI awareness**: Per-Monitor V2 by default (`dpi_aware = true`); `font_height` is in logical pixels at 96 DPI and scales with display DPI; `WM_DPICHANGED` rebuilds formats and metrics.
 - **Window options**: `.min_size(cols, rows)` (enforced via `WM_GETMINMAXINFO` and snapping), `.borderless(bool)` and `.fullscreen(bool)`.
@@ -140,7 +140,7 @@ canvat = { path = "...", default-features = false, features = ["window"] }
 - `fill_char` / `fill_with` accept single-width characters; use `print` / `print_spans` for CJK wide characters.
 - `View::clear` clears cells only; `Buffer::clear` clears cells, rules and vector layers; `Buffer::fill` replaces the whole buffer (cells, rules, vectors).
 - `Buffer::resize` keeps overlapping cells/rules; vector layers keep absolute cell coordinates and are clipped by the backend.
-- The window backend is Windows-only and expects Consolas plus one of the CJK fallback families to be installed (otherwise it falls back through the candidate lists).
+- The window backend is Windows-only and prefers `Sarasa Fixed SC`; when it is missing it falls back to Consolas plus one of the CJK fallback families (candidates are tried in order).
 - No retained widget tree/DOM: the framework provides lightweight control/state primitives and render helpers (button, checkbox, switch, radio group, slider, progress bar, tabs, text input, list/scrollbar, overlay layer stack, searchable select/multi-select, menus/menu bar/command palette, virtualized table); the application composes layout and focus order.
 - Native file dialogs, embedded/path window icons, file drop, IME inline composition and mouse capture/double-click are native-window features; the terminal backend ignores or approximates them (double-click is synthesized from timing).
 - Modal masks use `View::darken` (scaled RGB colors rather than per-pixel alpha blending); draw the modal content yourself after darkening.

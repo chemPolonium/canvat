@@ -49,6 +49,13 @@ are allowed and expected between releases.
   confirmation, icon, background wake) + `assets/roxy_like.png` and
   `assets/roxy_like.ico`; README/README.en documentation for all new APIs.
 
+### Changed
+- Default primary font now prefers `Sarasa Fixed SC` (Latin + CJK from one
+  family). If unavailable, the existing `Consolas` → `Cascadia Mono` →
+  `Cascadia Code` → `JetBrains Mono` → `Courier New` chain with the
+  `SimHei` → `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic` CJK
+  fallback is used unchanged.
+
 ## v0.2.0-alpha.6
 
 ### Added
