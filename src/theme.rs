@@ -11,6 +11,8 @@ use crate::controls::PopupStyle;
 use crate::dialog::DialogStyle;
 use crate::field::FieldStyle;
 use crate::lines::Line;
+use crate::markdown::MarkdownStyle;
+use crate::overlay::Backdrop;
 use crate::style::Style;
 use crate::table::TableStyle;
 use crate::tooltip::TooltipStyle;
@@ -22,7 +24,7 @@ use crate::widgets::ControlStyle;
 /// [`Theme::light`] is a high-contrast pale/blue palette. Tooltip text is
 /// always normal weight in both presets; pass a custom `TooltipStyle` when a
 /// different font modifier is desired.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// Buttons, checkboxes, switches, radios, sliders, progress and tabs.
     pub control: ControlStyle,
@@ -36,6 +38,10 @@ pub struct Theme {
     pub field: FieldStyle,
     /// Dropdown, menu and selection popup colors.
     pub popup: PopupStyle,
+    /// Default modal backdrop (opaque theme background by default).
+    pub backdrop: Backdrop,
+    /// Markdown rich-text styles (headings, links, code, quotes, lists).
+    pub markdown: MarkdownStyle,
 }
 
 impl Default for Theme {
@@ -199,6 +205,30 @@ impl Theme {
                 muted: Style::new().fg(Color::rgb(150, 166, 190)),
                 danger: Style::new().fg(Color::rgb(255, 110, 110)).bold(),
             },
+            backdrop: Backdrop::Opaque(Style::new().bg(Color::rgb(5, 9, 16))),
+            markdown: MarkdownStyle {
+                body: Style::new().fg(Color::rgb(232, 240, 250)),
+                headings: [
+                    Style::new().fg(Color::rgb(255, 200, 86)).bold().underline(),
+                    Style::new().fg(Color::rgb(96, 202, 255)).bold().underline(),
+                    Style::new().fg(Color::rgb(96, 202, 255)).bold(),
+                    Style::new().fg(Color::rgb(255, 200, 86)).bold(),
+                    Style::new().fg(Color::rgb(255, 255, 255)).bold(),
+                    Style::new().fg(Color::rgb(150, 166, 190)).bold(),
+                ],
+                strong: Style::new().bold(),
+                emphasis: Style::new().italic(),
+                code: Style::new()
+                    .fg(Color::rgb(255, 200, 86))
+                    .bg(Color::rgb(24, 34, 48)),
+                code_block: Style::new()
+                    .fg(Color::rgb(220, 228, 238))
+                    .bg(Color::rgb(16, 24, 36)),
+                quote: Style::new().fg(Color::rgb(150, 166, 190)).italic(),
+                link: Style::new().fg(Color::rgb(96, 202, 255)).underline(),
+                bullet: Style::new().fg(Color::rgb(255, 200, 86)).bold(),
+                rule: Line::thin(Color::rgb(90, 110, 135)),
+            },
         }
     }
 
@@ -356,6 +386,30 @@ impl Theme {
                 muted: Style::new().fg(Color::rgb(85, 100, 120)),
                 danger: Style::new().fg(Color::rgb(180, 25, 35)).bold(),
             },
+            backdrop: Backdrop::Opaque(Style::new().bg(Color::rgb(236, 242, 250))),
+            markdown: MarkdownStyle {
+                body: Style::new().fg(Color::rgb(15, 25, 40)),
+                headings: [
+                    Style::new().fg(Color::rgb(10, 62, 118)).bold().underline(),
+                    Style::new().fg(Color::rgb(20, 86, 150)).bold().underline(),
+                    Style::new().fg(Color::rgb(20, 86, 150)).bold(),
+                    Style::new().fg(Color::rgb(120, 70, 0)).bold(),
+                    Style::new().fg(Color::rgb(15, 25, 40)).bold(),
+                    Style::new().fg(Color::rgb(85, 100, 120)).bold(),
+                ],
+                strong: Style::new().bold(),
+                emphasis: Style::new().italic(),
+                code: Style::new()
+                    .fg(Color::rgb(120, 40, 0))
+                    .bg(Color::rgb(236, 240, 246)),
+                code_block: Style::new()
+                    .fg(Color::rgb(20, 30, 45))
+                    .bg(Color::rgb(232, 238, 246)),
+                quote: Style::new().fg(Color::rgb(85, 100, 120)).italic(),
+                link: Style::new().fg(Color::rgb(20, 90, 170)).underline(),
+                bullet: Style::new().fg(Color::rgb(20, 86, 150)).bold(),
+                rule: Line::thin(Color::rgb(130, 145, 165)),
+            },
         }
     }
 }
@@ -376,6 +430,8 @@ mod tests {
         assert_ne!(dark.tooltip.background, light.tooltip.background);
         assert_ne!(dark.field.field, light.field.field);
         assert_ne!(dark.popup.background, light.popup.background);
+        assert_ne!(dark.backdrop, light.backdrop);
+        assert_ne!(dark.markdown.link, light.markdown.link);
         assert!(!dark.tooltip.text.mods.contains(Mods::BOLD));
         assert!(!light.tooltip.text.mods.contains(Mods::BOLD));
         assert_ne!(dark.control.normal.fg, dark.control.normal.bg);

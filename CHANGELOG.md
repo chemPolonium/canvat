@@ -3,6 +3,31 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **Opaque modal backdrops**: `Backdrop::{None, Dim(f32), Opaque(Style)}`
+  on `OverlayPolicy` (builder `.backdrop(...)`; modals default to opaque black,
+  popups/tooltips to `None`). `View::cover(rect, style)` clears cells, rules and
+  vector-layer pieces inside the rect and fills an opaque style; `View::darken`
+  remains for translucent dimming. `LayerStack::paint` now applies each layer's
+  configured backdrop and no longer takes a global `mask_alpha` parameter;
+  examples use the policy backdrop.
+- **Rich text / Markdown** (`markdown.rs`): `MarkdownDocument::parse` / `new`,
+  `MarkdownStyle`, `MarkdownLayout`, `LinkRegion`, `render_markdown`, and
+  `MarkdownLayout::link_at`. Parses headings (`#`–`######`), paragraphs with
+  CJK/Latin wrapping, bold/italic (`**`/`__`, `*`/`_`), inline code,
+  `[label](url)` links with clickable hit regions, bullet/ordered lists,
+  blockquotes, fenced code blocks, horizontal rules and backslash escapes.
+  `Theme` gains `backdrop: Backdrop` and `markdown: MarkdownStyle` presets.
+- `examples/p1.rs` uses an opaque theme-colored backdrop for its confirm modal;
+  `examples/roxy_like.rs` uses the modal policy backdrop.
+
+### Changed
+- `OverlayPolicy` / `OverlaySpec` / `OverlayLayer` / `Theme` now compare with
+  `PartialEq` (removed `Eq`/`Hash` where `Backdrop::Dim(f32)` is involved).
+- `LayerStack::paint` signature is now `paint(view, bounds, draw)`.
+
 ## v0.4.0
 
 ### Added

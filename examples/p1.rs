@@ -20,9 +20,9 @@
 use std::time::Duration;
 
 use canvat::{
-    Align, App, Buffer, ButtonState, Cell, Color, ConfirmDialog, Context, ControlStyle,
+    Align, App, Backdrop, Buffer, ButtonState, Cell, Color, ConfirmDialog, Context, ControlStyle,
     DialogOutcome, DialogStyle, Event, FieldStyle, Key, KeyEvent, LayerId, LayerStack, Line,
-    ListState, MouseButton, MouseEvent, MouseKind, NumericFieldState, OverlayKind, OverlayLayer,
+    ListState, MouseButton, MouseEvent, MouseKind, NumericFieldState, OverlayLayer,
     OverlayPolicy, OverlayRoute, OverlaySpec, PointerShape, Rect, ScrollAreaState, SplitEvent,
     SplitLayout, SplitState, SplitStyle, Style, TableColumn, TableEvent, TableHit, TableState,
     TableStyle, TextFieldState, TooltipState, TooltipStyle, View,
@@ -51,7 +51,6 @@ const CYAN: Color = Color::hex(0x5AD2FF);
 const GREEN: Color = Color::hex(0x4EDD96);
 const RED: Color = Color::hex(0xFF6B6B);
 const ERROR_BG: Color = Color::hex(0x3A161C);
-const MASK_ALPHA: f32 = 0.55;
 
 const DEFAULT_W: u16 = 120;
 const DEFAULT_H: u16 = 34;
@@ -407,7 +406,11 @@ impl P1App {
         let (w, h) = dialog.size(bounds);
         let id = self.layers.open(
             bounds,
-            OverlaySpec::modal((w, h)).policy(OverlayPolicy::modal().close_on_outside(true)),
+            OverlaySpec::modal((w, h)).policy(
+                OverlayPolicy::modal()
+                    .close_on_outside(true)
+                    .backdrop(Backdrop::Opaque(Style::new().bg(BG_TOP))),
+            ),
             None,
         );
         self.dialog = Some(dialog);
@@ -1217,9 +1220,7 @@ fn draw_ui(app: &mut P1App, view: &mut View<'_>) {
             .focused(st(BRIGHT).bg(Color::hex(0x7A2630)).bold().underline()),
     };
     for layer in &layers {
-        if layer.kind == OverlayKind::Modal {
-            view.darken(geo.bounds, 1.0 - MASK_ALPHA);
-        }
+        layer.policy.backdrop.apply(view, geo.bounds);
         if app.dialog_layer == Some(layer.id) {
             if let Some(dialog) = app.dialog.as_mut() {
                 dialog.render(view, layer.rect, &dialog_style);

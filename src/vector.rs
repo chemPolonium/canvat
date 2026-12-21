@@ -232,38 +232,7 @@ impl VectorLayer {
             viewbox,
             ops,
         } = self;
-        let mut out = Vec::with_capacity(5);
-        let mut push = |clip: Rect, ops: Vec<VectorOp>| {
-            if !clip.is_empty() {
-                out.push(VectorLayer {
-                    rect,
-                    clip,
-                    viewbox,
-                    ops,
-                });
-            }
-        };
-        if hit.y > c.y {
-            push(
-                Rect::new(c.x, c.y, c.w, hit.y - c.y),
-                ops.clone(),
-            );
-        }
-        if hit.bottom() < c.bottom() {
-            push(
-                Rect::new(c.x, hit.bottom(), c.w, c.bottom() - hit.bottom()),
-                ops.clone(),
-            );
-        }
-        if hit.x > c.x {
-            push(Rect::new(c.x, hit.y, hit.x - c.x, hit.h), ops.clone());
-        }
-        if hit.right() < c.right() {
-            push(
-                Rect::new(hit.right(), hit.y, c.right() - hit.right(), hit.h),
-                ops.clone(),
-            );
-        }
+        let mut out = outside_pieces(rect, c, viewbox, &ops, hit);
         let mut dark_ops = ops;
         darken_ops(&mut dark_ops, factor);
         out.push(VectorLayer {
@@ -274,6 +243,68 @@ impl VectorLayer {
         });
         out
     }
+
+    /// Remove the part of this vector layer covered by the absolute-cell
+    /// `mask`, keeping any portions outside the mask as clipped pieces.
+    pub(crate) fn clipped_out(self, mask: Rect) -> Vec<VectorLayer> {
+        let hit = self.clip.intersect(mask);
+        if hit.is_empty() {
+            return vec![self];
+        }
+        if hit == self.clip {
+            return Vec::new();
+        }
+        let VectorLayer {
+            rect,
+            clip: c,
+            viewbox,
+            ops,
+        } = self;
+        outside_pieces(rect, c, viewbox, &ops, hit)
+    }
+}
+
+fn outside_pieces(
+    rect: Rect,
+    clip: Rect,
+    viewbox: (f32, f32),
+    ops: &[VectorOp],
+    hit: Rect,
+) -> Vec<VectorLayer> {
+    let mut out = Vec::with_capacity(4);
+    let mut push = |piece: Rect| {
+        if !piece.is_empty() {
+            out.push(VectorLayer {
+                rect,
+                clip: piece,
+                viewbox,
+                ops: ops.to_vec(),
+            });
+        }
+    };
+    if hit.y > clip.y {
+        push(Rect::new(clip.x, clip.y, clip.w, hit.y - clip.y));
+    }
+    if hit.bottom() < clip.bottom() {
+        push(Rect::new(
+            clip.x,
+            hit.bottom(),
+            clip.w,
+            clip.bottom() - hit.bottom(),
+        ));
+    }
+    if hit.x > clip.x {
+        push(Rect::new(clip.x, hit.y, hit.x - clip.x, hit.h));
+    }
+    if hit.right() < clip.right() {
+        push(Rect::new(
+            hit.right(),
+            hit.y,
+            clip.right() - hit.right(),
+            hit.h,
+        ));
+    }
+    out
 }
 
 fn darken_ops(ops: &mut [VectorOp], factor: f32) {

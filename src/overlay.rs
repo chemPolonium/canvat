@@ -10,7 +10,9 @@
 
 use crate::app::{Key, MouseEvent, MouseKind};
 use crate::buffer::View;
+use crate::color::Color;
 use crate::rect::Rect;
+use crate::style::Style;
 
 /// Unique identifier of an opened overlay layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -50,8 +52,38 @@ pub enum PopupPlacement {
     Center,
 }
 
+/// Backdrop treatment applied before painting an overlay layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Backdrop {
+    /// Do not draw a backdrop (the layer floats over the base UI).
+    #[default]
+    None,
+    /// Darken the whole bounds by `alpha` (`0.0` = unchanged, `1.0` = black);
+    /// implemented with [`View::darken`] so cells, rules and vectors dim.
+    Dim(f32),
+    /// Completely cover the whole bounds with an opaque style before drawing
+    /// the layer, erasing/clearing underlying cells, boundary rules and vector
+    /// portions (see [`View::cover`]).
+    Opaque(Style),
+}
+
+impl Backdrop {
+    /// Apply this backdrop to `bounds` of `view` before drawing an overlay.
+    pub fn apply(self, view: &mut View<'_>, bounds: Rect) {
+        match self {
+            Backdrop::None => {}
+            Backdrop::Dim(alpha) => {
+                if alpha.is_finite() {
+                    view.darken(bounds, 1.0 - alpha.clamp(0.0, 1.0));
+                }
+            }
+            Backdrop::Opaque(style) => view.cover(bounds, style),
+        }
+    }
+}
+
 /// Dismissal policy for an overlay layer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlayPolicy {
     /// Close when a mouse press/wheel/drag lands outside the layer rectangle.
     pub close_on_outside: bool,
@@ -66,11 +98,16 @@ pub struct OverlayPolicy {
     /// the same event to lower layers/base. Default `false` for popups and
     /// modals; `true` for tooltips so the first click is never swallowed.
     pub pass_through: bool,
+    /// Backdrop painted over the window bounds before this layer is rendered.
+    /// Modals default to an opaque black cover (fully hiding underlying
+    /// content); popups/tooltips default to [`Backdrop::None`].
+    pub backdrop: Backdrop,
 }
 
 impl OverlayPolicy {
     /// Default policy for a modal dialog: blocks outside clicks, closes on
-    /// `Esc`, survives resize and blur so the task is not lost.
+    /// `Esc`, survives resize and blur so the task is not lost, and paints an
+    /// opaque black backdrop that completely hides the base UI.
     pub const fn modal() -> Self {
         Self {
             close_on_outside: false,
@@ -78,6 +115,11 @@ impl OverlayPolicy {
             close_on_resize: false,
             close_on_blur: false,
             pass_through: false,
+            backdrop: Backdrop::Opaque(Style {
+                fg: Color::Reset,
+                bg: Color::rgb(0, 0, 0),
+                mods: crate::style::Mods::EMPTY,
+            }),
         }
     }
 
@@ -90,6 +132,7 @@ impl OverlayPolicy {
             close_on_resize: true,
             close_on_blur: true,
             pass_through: false,
+            backdrop: Backdrop::None,
         }
     }
 
@@ -103,6 +146,7 @@ impl OverlayPolicy {
             close_on_resize: true,
             close_on_blur: true,
             pass_through: true,
+            backdrop: Backdrop::None,
         }
     }
 
@@ -145,10 +189,16 @@ impl OverlayPolicy {
         self.pass_through = enabled;
         self
     }
+
+    /// Set the backdrop painted before this layer.
+    pub const fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
 }
 
 /// Specification used to open an overlay layer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OverlaySpec {
     /// Layer role.
     pub kind: OverlayKind,
@@ -215,7 +265,7 @@ impl OverlaySpec {
 }
 
 /// An opened overlay layer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OverlayLayer<F = ()> {
     /// Layer id.
     pub id: LayerId,
@@ -558,21 +608,17 @@ impl<F> LayerStack<F> {
         closed
     }
 
-    /// Paint layers bottom to top. Before each modal layer the base content
-    /// in `bounds` is darkened by `mask_alpha` (`0.0` = no dim, `1.0` = black)
-    /// and `draw` is invoked for every layer to render its content on top.
+    /// Paint layers bottom to top. Before each layer, its
+    /// [`OverlayPolicy::backdrop`] is applied to the whole `bounds`, then
+    /// `draw` is invoked to render the layer content on top.
     pub fn paint(
         &self,
         view: &mut View<'_>,
         bounds: Rect,
-        mask_alpha: f32,
         mut draw: impl FnMut(&OverlayLayer<F>, &mut View<'_>),
     ) {
-        let factor = 1.0 - mask_alpha.clamp(0.0, 1.0);
         for layer in &self.layers {
-            if layer.kind == OverlayKind::Modal {
-                view.darken(bounds, factor);
-            }
+            layer.policy.backdrop.apply(view, bounds);
             draw(layer, view);
         }
     }
@@ -783,10 +829,15 @@ mod tests {
             v.print(0, 0, "BASE", Style::new().fg(Color::rgb(200, 200, 200)));
         }
         let mut stack: LayerStack<()> = LayerStack::new();
-        stack.open(bounds, OverlaySpec::modal((2, 1)), None);
+        stack.open(
+            bounds,
+            OverlaySpec::modal((2, 1))
+                .policy(OverlayPolicy::modal().backdrop(Backdrop::Dim(0.5))),
+            None,
+        );
         {
             let mut v = buf.view();
-            stack.paint(&mut v, bounds, 0.5, |layer, view| {
+            stack.paint(&mut v, bounds, |layer, view| {
                 let mut f = view.region(layer.rect);
                 f.fill_char(f.rect(), ' ', Style::new().bg(Color::rgb(10, 20, 30)));
                 f.print(0, 0, "M", Style::new());
@@ -816,10 +867,15 @@ mod tests {
             c.fill_rect(0.0, 0.0, 3.0, 2.0, Fill::new(base_vector_color));
         }
         let mut stack: LayerStack<()> = LayerStack::new();
-        stack.open(bounds, OverlaySpec::modal((4, 2)), None);
+        stack.open(
+            bounds,
+            OverlaySpec::modal((4, 2))
+                .policy(OverlayPolicy::modal().backdrop(Backdrop::Dim(0.5))),
+            None,
+        );
         {
             let mut v = buf.view();
-            stack.paint(&mut v, bounds, 0.5, |layer, view| {
+            stack.paint(&mut v, bounds, |layer, view| {
                 let mut c = view.vector(layer.rect);
                 c.fill_rect(
                     0.0,
@@ -846,6 +902,56 @@ mod tests {
         // Modal vector drawn after darken(): keeps its original brightness.
         match &buf.vectors()[1].ops[0] {
             VectorOp::Fill { fill, .. } => assert_eq!(fill.color, modal_vector_color),
+            other => panic!("unexpected op: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn paint_opaque_backdrop_erases_base_rules_and_vectors() {
+        use crate::vector::{Fill, VectorOp};
+        let bounds = Rect::new(0, 0, 12, 6);
+        let mut buf = Buffer::new(12, 6);
+        let base_color = Color::rgb(100, 200, 80);
+        let backdrop_style = Style::new().bg(Color::rgb(5, 9, 16));
+        let modal_color = Color::rgb(200, 120, 40);
+        {
+            let mut v = buf.view();
+            v.fill_char(bounds, 'x', Style::new().bg(Color::rgb(100, 200, 100)));
+            v.print(0, 0, "BASE", Style::new());
+            v.outline(Rect::new(1, 1, 10, 4), Line::thin(Color::rgb(120, 100, 80)));
+            let mut c = v.vector(Rect::new(2, 2, 3, 2));
+            c.fill_rect(0.0, 0.0, 3.0, 2.0, Fill::new(base_color));
+        }
+        let mut stack: LayerStack<()> = LayerStack::new();
+        stack.open(
+            bounds,
+            OverlaySpec::modal((4, 2))
+                .policy(OverlayPolicy::modal().backdrop(Backdrop::Opaque(backdrop_style))),
+            None,
+        );
+        {
+            let mut v = buf.view();
+            stack.paint(&mut v, bounds, |layer, view| {
+                let mut c = view.vector(layer.rect);
+                c.fill_rect(
+                    0.0,
+                    0.0,
+                    layer.rect.w as f32,
+                    layer.rect.h as f32,
+                    Fill::new(modal_color),
+                );
+            });
+        }
+        // Base cells are replaced by blank opaque backdrop cells.
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+        assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(5, 9, 16));
+        assert_eq!(buf.cell(11, 5).ch, ' ');
+        assert_eq!(buf.horizontal_rule(1, 1), None);
+        assert_eq!(buf.vertical_rule(11, 2), None);
+        // Base vector was removed; only the modal vector remains untouched.
+        assert_eq!(buf.vectors().len(), 1);
+        match &buf.vectors()[0].ops[0] {
+            VectorOp::Fill { fill, .. } => assert_eq!(fill.color, modal_color),
             other => panic!("unexpected op: {other:?}"),
         }
     }

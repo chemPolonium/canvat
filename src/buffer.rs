@@ -392,6 +392,34 @@ impl Buffer {
         }
     }
 
+    fn clear_rules_in(&mut self, mask: Rect) {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let x0 = (mask.x as usize).min(w);
+        let x1 = (mask.right() as usize).min(w);
+        let y0 = (mask.y as usize).min(h);
+        let y1 = (mask.bottom() as usize).min(h);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        for by in y0..=y1 {
+            let row = by * w;
+            if row + w > self.h_rules.len() {
+                break;
+            }
+            self.h_rules[row + x0..row + x1].fill(None);
+        }
+        let stride = w + 1;
+        for row in y0..y1 {
+            let base = row * stride;
+            for bx in x0..=x1 {
+                if let Some(slot) = self.v_rules.get_mut(base + bx) {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
     fn darken_rules(&mut self, mask: Rect, factor: f32) {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -832,6 +860,27 @@ impl<'a> View<'a> {
         self.buf.vectors = out;
     }
 
+    /// Opaque backdrop cover: replace every cell in `rect` with a space styled
+    /// by `style`, clear boundary rules touching the rectangle, and remove
+    /// vector-layer portions inside the rectangle. Content drawn afterwards is
+    /// unaffected. Used by [`Backdrop::Opaque`](crate::Backdrop::Opaque) to
+    /// completely hide underlying UI.
+    pub fn cover(&mut self, rect: Rect, style: Style) {
+        let r = rect.intersect(self.rect());
+        if r.is_empty() {
+            return;
+        }
+        self.fill_char(r, ' ', style);
+        let abs = Rect::new(self.area.x + r.x, self.area.y + r.y, r.w, r.h);
+        self.buf.clear_rules_in(abs);
+        let mut layers = std::mem::take(&mut self.buf.vectors);
+        let mut out = Vec::with_capacity(layers.len());
+        for layer in layers.drain(..) {
+            out.extend(layer.clipped_out(abs));
+        }
+        self.buf.vectors = out;
+    }
+
     /// Fill `rect` using a callback that produces a cell for each position.
     ///
     /// The callback receives view-local `(x, y)` coordinates. This is the
@@ -1221,6 +1270,39 @@ mod tests {
                 Color::rgb(50, 100, 40)
             };
             assert_eq!(color, expected);
+        }
+    }
+
+    #[test]
+    fn cover_replaces_cells_rules_and_clips_vectors() {
+        use crate::vector::{Fill, VectorOp};
+        let mut buf = Buffer::new(10, 5);
+        {
+            let mut v = buf.view();
+            v.fill_char(v.rect(), 'x', Style::new().bg(Color::rgb(100, 200, 100)));
+            v.outline(Rect::new(0, 0, 10, 5), Line::thin(Color::rgb(1, 2, 3)));
+            v.hline(0, 2, 10, Line::thin(Color::rgb(1, 2, 3)));
+            let mut c = v.vector(Rect::new(3, 1, 5, 2));
+            c.fill_rect(0.0, 0.0, 5.0, 2.0, Fill::new(Color::rgb(10, 20, 30)));
+        }
+        {
+            let mut v = buf.view();
+            v.cover(
+                Rect::new(0, 0, 6, 5),
+                Style::new().bg(Color::rgb(5, 9, 16)),
+            );
+        }
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+        assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(5, 9, 16));
+        assert_eq!(buf.cell(7, 0).ch, 'x');
+        assert_eq!(buf.horizontal_rule(0, 0), None);
+        assert_eq!(buf.horizontal_rule(7, 0).unwrap().color, Color::rgb(1, 2, 3));
+        // Vector layer clipped to the outside piece Rect(6,1,2,2).
+        assert_eq!(buf.vectors().len(), 1);
+        assert_eq!(buf.vectors()[0].clip(), Rect::new(6, 1, 2, 2));
+        match &buf.vectors()[0].ops[0] {
+            VectorOp::Fill { fill, .. } => assert_eq!(fill.color, Color::rgb(10, 20, 30)),
+            other => panic!("unexpected op: {other:?}"),
         }
     }
 }

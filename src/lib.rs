@@ -44,10 +44,17 @@
 //!   `TextInputState` (numeric filtering, bounds, steps and live validation);
 //!   [`ConfirmDialog`] lightweight modal confirm/message helper with focus
 //!   cycling, danger buttons and size/layout/render helpers.
+//! * **Rich text / Markdown & themes** — [`MarkdownDocument`] /
+//!   [`MarkdownStyle`] / [`render_markdown`] render headings, links, bold,
+//!   italic, inline/fenced code, quotes, lists and horizontal rules with link
+//!   hit rectangles ([`MarkdownLayout`] / [`LinkRegion`]); [`Theme`] provides
+//!   high-contrast dark/light presets including control, table, dialog,
+//!   tooltip, field, popup, backdrop and markdown styles.
 //! * **Overlays, menus & selectors** — [`LayerStack`] / [`OverlaySpec`] /
 //!   [`OverlayPolicy`] for modal/popup/tooltip z-order, topmost routing,
-//!   outside-click/Esc dismissal, anchor flip/clamp, darkening masks and
-//!   focus restoration; [`SelectState`] / [`MultiSelectState`] searchable
+//!   outside-click/Esc dismissal, anchor flip/clamp, per-layer backdrops
+//!   ([`Backdrop`] none/dim/opaque, [`View::cover`]) and focus restoration;
+//!   [`SelectState`] / [`MultiSelectState`] searchable
 //!   dropdown/checklist; [`MenuState`], [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
@@ -140,6 +147,7 @@ pub mod field;
 pub mod image;
 pub mod input;
 pub mod lines;
+pub mod markdown;
 pub mod menu;
 pub mod overlay;
 pub mod rect;
@@ -175,13 +183,16 @@ pub use field::{
 pub use image::{Image, ImageFit, ImageMode, ImageOptions};
 pub use input::{CursorShape, InputMetrics, TextInputOptions, TextInputState};
 pub use lines::{Line, LineWeight};
+pub use markdown::{
+    LinkRegion, MarkdownDocument, MarkdownLayout, MarkdownStyle, render_markdown,
+};
 pub use menu::{
     CommandItem, CommandPaletteState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
     MenuState, PaletteOutcome,
 };
 pub use overlay::{
-    ClosedLayer, LayerId, LayerStack, OverlayKind, OverlayLayer, OverlayPolicy, OverlayRoute,
-    OverlaySpec, PopupPlacement, place_overlay,
+    Backdrop, ClosedLayer, LayerId, LayerStack, OverlayKind, OverlayLayer, OverlayPolicy,
+    OverlayRoute, OverlaySpec, PopupPlacement, place_overlay,
 };
 pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
 pub use scrollbar::ScrollbarStyle;

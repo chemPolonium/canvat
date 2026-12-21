@@ -13,10 +13,11 @@
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
 - **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle` + `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
-- **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、模态暗化遮罩（同时覆盖单元格、边界规则线与矢量图层，模态自身内容保持原亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
+- **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style)}`（`Opaque` 通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
 - **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、排序状态、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter`（Windows 原生打开/保存对话框，多选、过滤、默认扩展名、覆盖确认）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
-- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`；可直接使用或覆盖单个字段。
+- **富文本与 Markdown**：`MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` 支持 1–6 级标题格式、段落自动换行（复用 CJK/Latin 换行规则）、粗体、斜体、行内代码、`[文本](目标)` 超链接（链接样式 + 可点击 `LinkRegion`）、无序/有序列表、引用块、围栏代码块和水平规则线；`MarkdownLayout` 提供总高度与 `link_at(x, y)` 命中目标。
+- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；可直接使用或覆盖单个字段。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -378,9 +379,29 @@ if list.scrollbar_thumb().is_some() {
 
 滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，示例 `p1` / `roxy_like` 已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
 
+### 富文本与 Markdown
+
+`MarkdownDocument` 解析常用 Markdown 子集并由 `MarkdownStyle` 控制格式（标题、链接、粗体、斜体、代码、引用、列表、规则线）：
+
+```rust
+use canvat::{MarkdownDocument, MarkdownStyle, Rect};
+
+let doc = MarkdownDocument::parse("# 标题标题\n\n正文 **粗体**、*斜体*、`code` 与 [文档](https://example.com)。\n\n- 条目\n> 引用");
+let style = MarkdownStyle::default();
+let layout = doc.render(view, Rect::new(2, 2, 60, 20), &style);
+let total_height = layout.height;
+if let Some(url) = layout.link_at(mouse.x, mouse.y) {
+    // 应用层打开/复制 url
+}
+```
+
+- 标题使用 `MarkdownStyle::headings[0..6]`，超链接使用 `MarkdownStyle::link`，列表标记/引用/代码块分别由 `bullet` / `quote` / `code` / `code_block` 控制。
+- 链接渲染为 `LinkRegion { rect, destination }`，点击命中可用 `MarkdownLayout::link_at(x, y)`；应用负责打开目标或复制到剪贴板。
+- 换行复用 `crate::text` 的 CJK/Latin 布局、禁则与空白处理，长链接/粗体片段可跨行拆分并保持各自样式。
+
 ### 主题预设
 
-`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle` 与 `popup: PopupStyle`。可直接传给按钮、表格、确认框、tooltip、表单字段和弹出菜单，也可以从预设开始修改单个字段。
+`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。可直接传给按钮、表格、确认框、tooltip、表单字段、模态遮罩与 Markdown 渲染器，也可以从预设开始修改单个字段。
 
 ```rust
 use canvat::Theme;
@@ -389,6 +410,8 @@ let theme = Theme::dark();
 button.render(view, rect, "OK", &theme.control);
 table.render_header(view, &layout, &theme.table);
 tooltip.render(view, &theme.tooltip);
+let layout = doc.render(view, rect, &theme.markdown);
+let modal_policy = OverlayPolicy::modal().backdrop(theme.backdrop);
 ```
 
 ### 图形控件状态与渲染
@@ -426,7 +449,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 
 ### 浮层、菜单、选择控件与数据表格
 
-- **浮层栈** `LayerStack<F>`：`open(bounds, OverlaySpec::modal/popup/tooltip, restore_focus)` 按打开顺序叠放，`route_key` / `route_mouse` 只让最上层接收事件并处理 `Esc`、外部点击关闭（`OverlayPolicy` 同时可配置 resize/blur/`pass_through` 策略）；`OverlayRoute::{Closed, ClosedPassThrough}` 区分“关闭并消费”与“关闭后透传同一事件”，popup/modal 保持消费、tooltip 默认透传；`on_resize` / `on_blur` 返回被关闭层及 `restore_focus`；`place_overlay` 自动上下/左右翻转并夹取到窗口；`LayerStack::paint`（或应用自行遍历 `layers()`）在 modal 前调用 `View::darken` 绘制暗化遮罩，同时压暗遮罩矩形内的单元格、`h_rules`/`v_rules` 边界规则线和已绘制矢量图层（部分覆盖的矢量层拆分为裁剪片段），之后绘制的模态自身内容不受影响。
+- **浮层栈** `LayerStack<F>`：`open(bounds, OverlaySpec::modal/popup/tooltip, restore_focus)` 按打开顺序叠放，`route_key` / `route_mouse` 只让最上层接收事件并处理 `Esc`、外部点击关闭（`OverlayPolicy` 同时可配置 resize/blur/`pass_through`/`backdrop` 策略）；`OverlayRoute::{Closed, ClosedPassThrough}` 区分“关闭并消费”与“关闭后透传同一事件”，popup/modal 保持消费、tooltip 默认透传；`on_resize` / `on_blur` 返回被关闭层及 `restore_focus`；`place_overlay` 自动上下/左右翻转并夹取到窗口；每层在绘制前应用 `policy.backdrop`：`Backdrop::None` 无遮罩、`Backdrop::Dim(alpha)` 压暗（`View::darken`，覆盖单元格、规则线与矢量图层），`Backdrop::Opaque(style)` 通过 `View::cover` 以不透明样式完全清除遮罩矩形内的单元格、规则线和矢量部分；`LayerStack::paint(view, bounds, draw)`（或应用自行遍历 `layers()` 调用 `layer.policy.backdrop.apply(...)`）保证模态自身内容不受影响。
 - **下拉与清单** `SelectState` / `MultiSelectState`：`handle_mouse_field`、`handle_key`（输入过滤、`Up/Down/Home/End/PageUp/PageDown`、`Enter` 选择/勾选、`Esc`）、`handle_mouse_popup`、`popup_layout`（复用 `place_overlay`，靠底部自动上翻）与 `render_field` / `render_popup`；多选带 `summary(empty, all)` 摘要文本和 `checked_indices`。
 - **菜单** `MenuState`：`MenuItem::action(label).hint(...).disabled().danger()` 与 `MenuItem::separator()`；`layout` 自动边缘翻转；`handle_key`（`Up/Down/Home/End/PageUp/PageDown/Enter/Esc`、字母跳转）、`handle_mouse` 与 `render`。`MenuBarState` 管理顶部标题点击/悬停切换，`CommandPaletteState` 组合 `TextInputState` 查询与过滤命令行。
 - **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_header` / `render_scrollbars` 负责表头与滚动条，`set_fixed_columns(n)` 固定首列。横向滚动按连续字符格偏移（`h_scroll()` / `h_scroll_max()` / `scroll_h_by(cells)` / `scroll_h_to(cells)`）工作，`column_rect` / `header_cell_rect` / `cell_rect` 会在视口两侧裁剪被部分遮挡的列，`ensure_col_visible` 按连续偏移把选中列滚入视口，横向滚动条 thumb 长度与拖动/滚轮都使用同一偏移比例。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
@@ -518,9 +541,10 @@ src/
   widgets.rs   ScrollState / ScrollAreaState / ListState 与控件状态（按钮/复选框/开关/单选/滑块/进度/标签页）
   controls.rs  SelectState / MultiSelectState / PopupStyle 可搜索下拉与多选
   menu.rs      MenuItem / MenuState / MenuBarState / CommandPaletteState
-  overlay.rs   LayerStack 浮层栈、OverlayPolicy、place_overlay 定位
+  overlay.rs   LayerStack 浮层栈、Backdrop/OverlayPolicy、place_overlay 定位
+  markdown.rs  MarkdownDocument / MarkdownStyle / LinkRegion 富文本渲染
   scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助
-  theme.rs     Theme 高对比浅色/深色预设组合
+  theme.rs     Theme 高对比浅色/深色预设组合（含 backdrop/markdown）
   tooltip.rs   TooltipState 延迟换行 tooltip 与 overlay 集成
   split.rs     SplitState 可拖拽分栏/分隔条
   field.rs     TextFieldState / NumericFieldState 表单与数值字段辅助
@@ -564,7 +588,7 @@ assets/
 - 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、文本/数值字段、列表/二维滚动、可拖拽分栏、tooltip、确认框、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
 - 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
 - 终端后端鼠标事件只有字符格精度（`MouseEvent::x_frac` / `y_frac` 为 0），像素级平滑滚动条拖动仅在原生窗口后端可用。
-- `LayerStack` 的模态遮罩通过 `View::darken` 按比例压暗 RGB 颜色实现（不是逐像素 alpha 混合），覆盖单元格样式、边界规则线与遮罩区域内的矢量图层（部分覆盖的矢量图层会拆分为裁剪片段）；暗化后必须自行绘制模态层内容，模态自身随后绘制的矢量/规则不会再次被压暗。
+- `Backdrop::Dim(alpha)` / `View::darken` 按比例压暗 RGB 颜色（不是逐像素 alpha 混合），覆盖单元格样式、边界规则线与遮罩区域内的矢量图层（部分覆盖的矢量图层会拆分为裁剪片段）；需要完全不透明遮盖时使用 `Backdrop::Opaque(style)` / `View::cover`，它会清除遮罩内底层 cells、规则线与矢量片段并用指定样式填充，随后绘制的模态内容不受影响。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
 
 ## 测试与开发

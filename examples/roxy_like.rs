@@ -24,7 +24,7 @@ use canvat::{
     Align, App, Buffer, ButtonState, Cell, Color, CommandItem, CommandPaletteState, Context,
     ControlStyle, CursorShape, Event, Key, LayerId, LayerStack, Line, ListState, MenuBarOutcome,
     MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind,
-    MultiSelectState, OverlayKind, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
+    MultiSelectState, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
     PointerShape, PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
     SelectState, Style, TableColumn, TableEvent, TableState, TableStyle, TabsState,
     TextInputOptions, TextInputState, View, text_width,
@@ -64,7 +64,6 @@ const AMBER: Color = Color::hex(0xFFC857);
 const CYAN: Color = Color::hex(0x5AD2FF);
 const GREEN: Color = Color::hex(0x4EDD96);
 const RED: Color = Color::hex(0xFF6B6B);
-const MASK_ALPHA: f32 = 0.55;
 
 const DEFAULT_W: u16 = 120;
 const DEFAULT_H: u16 = 34;
@@ -2221,9 +2220,7 @@ fn draw_ui(app: &mut RoxyLikeApp, view: &mut View<'_>) {
     let bounds = Rect::new(0, 0, w, h);
     let layers: Vec<_> = app.layers.layers().to_vec();
     for layer in &layers {
-        if layer.kind == OverlayKind::Modal {
-            view.darken(bounds, 1.0 - MASK_ALPHA);
-        }
+        layer.policy.backdrop.apply(view, bounds);
         draw_overlay_layer(
             app,
             view,
