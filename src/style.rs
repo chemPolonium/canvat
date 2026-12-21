@@ -32,6 +32,11 @@ impl Mods {
         Mods(self.0 | other.0)
     }
 
+    /// Remove all modifiers in `other` from this set.
+    pub const fn without(self, other: Mods) -> Mods {
+        Mods(self.0 & !other.0)
+    }
+
     /// True if no modifier is set.
     pub const fn is_empty(self) -> bool {
         self.0 == 0

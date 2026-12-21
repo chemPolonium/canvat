@@ -3,6 +3,14 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Changed
+- `TooltipStyle` gains `border: Line`; `TooltipState::render` draws an outer
+  boundary rule around the tooltip and always renders tooltip text in normal
+  weight (the `BOLD` modifier is stripped). `Mods::without` removes modifiers
+  from a set. `examples/p1.rs` uses a medium amber tooltip border.
+
 ## v0.3.0
 
 ### Added

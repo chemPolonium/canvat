@@ -974,6 +974,7 @@ fn draw_ui(app: &mut P1App, view: &mut View<'_>) {
     let tooltip_style = TooltipStyle {
         background: Style::new().fg(TEXT).bg(DIALOG_BG),
         text: st(TEXT),
+        border: Line::medium(AMBER),
     };
 
     // Header rows.

@@ -11,17 +11,24 @@ use crate::buffer::{View, text_width};
 use crate::overlay::{
     LayerId, LayerStack, OverlayKind, OverlayPolicy, OverlaySpec, PopupPlacement,
 };
+use crate::lines::Line;
 use crate::rect::Rect;
-use crate::style::Style;
+use crate::style::{Mods, Style};
 use crate::text::{WrapOptions, wrap_text_with};
 
-/// Text/background style for [`TooltipState::render`].
+/// Text/background/border style for [`TooltipState::render`].
+///
+/// Tooltip text is drawn in normal weight: any [`Mods::BOLD`] flag in
+/// [`TooltipStyle::text`] is removed by [`TooltipState::render`]. The outer
+/// frame is drawn as a boundary rule with [`TooltipStyle::border`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooltipStyle {
     /// Background fill for the tooltip rectangle.
     pub background: Style,
-    /// Text style.
+    /// Text style (bold is stripped; other modifiers are kept).
     pub text: Style,
+    /// Boundary rule around the tooltip rectangle.
+    pub border: Line,
 }
 
 impl Default for TooltipStyle {
@@ -29,6 +36,7 @@ impl Default for TooltipStyle {
         Self {
             background: Style::new(),
             text: Style::new(),
+            border: Line::thin(crate::color::Color::Reset),
         }
     }
 }
@@ -325,12 +333,17 @@ impl TooltipState {
             return;
         }
         view.fill_char(rect, ' ', style.background);
+        view.outline(rect, style.border);
+        let text_style = Style {
+            mods: style.text.mods.without(Mods::BOLD),
+            ..style.text
+        };
         for (i, line) in self.lines.iter().enumerate() {
             let y = rect.y.saturating_add(i as u16);
             if y >= rect.bottom() {
                 break;
             }
-            view.print_clipped(rect.x, y, rect.w, line, style.text);
+            view.print_clipped(rect.x, y, rect.w, line, text_style);
         }
     }
 }
@@ -373,10 +386,13 @@ mod tests {
         assert_eq!(layer.kind, OverlayKind::Tooltip);
         assert_eq!(layer.policy, OverlayPolicy::tooltip());
 
-        // Rendering fills background and prints wrapped lines.
+        // Rendering fills background, draws the border rule and prints wrapped
+        // lines in normal weight even if the supplied text style is bold.
+        let border = Line::thin(crate::color::Color::rgb(255, 200, 87));
         let style = TooltipStyle {
             background: Style::new(),
-            text: Style::new(),
+            text: Style::new().bold(),
+            border,
         };
         let mut buf = crate::buffer::Buffer::new(24, 8);
         {
@@ -384,6 +400,18 @@ mod tests {
             tip.render(&mut view, &style);
         }
         assert_ne!(buf.cell(rect.x, rect.y).ch, ' ');
+        assert_eq!(buf.horizontal_rule(rect.x, rect.y), Some(border));
+        assert_eq!(buf.vertical_rule(rect.x, rect.y), Some(border));
+        assert_eq!(
+            buf.horizontal_rule(rect.x, rect.bottom()),
+            Some(border)
+        );
+        assert!(
+            !buf.cell(rect.x, rect.y)
+                .style
+                .mods
+                .contains(Mods::BOLD)
+        );
 
         // Switching targets resets the delay and closes the previous layer.
         assert!(tip.hover(2, Rect::new(1, 1, 4, 1), "Second", 20));
