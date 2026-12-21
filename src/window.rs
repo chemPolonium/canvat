@@ -83,7 +83,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{FALSE, HWND as D2DHWND};
+use windows::Foundation::Numerics::Matrix3x2;
+use windows::Win32::Foundation::{FALSE, HWND as D2DHWND, TRUE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_BEZIER_SEGMENT,
     D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
@@ -103,8 +104,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
-    IDWriteFontFace, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
+    IDWriteFontCollection, IDWriteFontFace, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::{HSTRING, PCWSTR};
@@ -138,9 +139,10 @@ use crate::app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
     RepaintHandle, tick_interval,
 };
+use crate::big_text::{BigTextFit, BigTextLayer};
 use crate::buffer::{Buffer, Cell, char_width};
 use crate::lines::Line;
-use crate::rect::Rect;
+use crate::rect::{Align, Rect, VAlign};
 use crate::style::{Mods, Style};
 use crate::vector::{Path, PathCmd, VectorLayer, VectorOp};
 
@@ -289,6 +291,7 @@ const DEFAULT_RULE: (u8, u8, u8) = (100, 112, 132);
 const DEFAULT_VECTOR_COLOR: (u8, u8, u8) = (230, 232, 236);
 const TEXT_CACHE_CAP: usize = 4096;
 const GEOM_CACHE_CAP: usize = 1024;
+const BIG_TEXT_CACHE_CAP: usize = 256;
 
 /// Preferred primary monospace families: Sarasa Fixed SC first (covers both
 /// Latin and CJK consistently); otherwise the Consolas-based chain with the
@@ -993,6 +996,11 @@ struct TextFormats {
     cjk_bold: IDWriteTextFormat,
     cjk_italic: IDWriteTextFormat,
     cjk_bold_italic: IDWriteTextFormat,
+    big_normal: IDWriteTextFormat,
+    big_bold: IDWriteTextFormat,
+    big_italic: IDWriteTextFormat,
+    big_bold_italic: IDWriteTextFormat,
+    cjk_family: String,
     glyphs: [GlyphFont; 4],
 }
 
@@ -1012,6 +1020,15 @@ impl TextFormats {
             (true, false) => &self.cjk_bold,
             (false, true) => &self.cjk_italic,
             (false, false) => &self.cjk_normal,
+        }
+    }
+
+    fn big_format_for(&self, eff: Eff) -> &IDWriteTextFormat {
+        match (eff.bold, eff.italic) {
+            (true, true) => &self.big_bold_italic,
+            (true, false) => &self.big_bold,
+            (false, true) => &self.big_italic,
+            (false, false) => &self.big_normal,
         }
     }
 
@@ -1224,6 +1241,37 @@ fn create_text_formats(
         font_size,
     )?;
 
+    // Reference-size formats for big-text layouts; the window backend scales
+    // the resulting layouts with a Direct2D transform to fit each layer.
+    let big_normal = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,
+        100.0,
+    )?;
+    let big_bold = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_STYLE_NORMAL,
+        100.0,
+    )?;
+    let big_italic = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_ITALIC,
+        100.0,
+    )?;
+    let big_bold_italic = make_format(
+        dwrite,
+        family,
+        DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_STYLE_ITALIC,
+        100.0,
+    )?;
+
     let m1 = measure_text(dwrite, &normal, "Mg")?;
     let line_h = if m1.height > 0.0 {
         m1.height
@@ -1332,6 +1380,11 @@ fn create_text_formats(
         cjk_bold,
         cjk_italic,
         cjk_bold_italic,
+        big_normal,
+        big_bold,
+        big_italic,
+        big_bold_italic,
+        cjk_family: fallback_family,
         glyphs,
     })
 }
@@ -1418,6 +1471,17 @@ fn profiling() -> bool {
     *PROF.get_or_init(|| std::env::var_os("CANVAT_PROFILE").is_some())
 }
 
+/// A cached single-line DirectWrite layout for big text, measured at the
+/// reference font size used by [`Gfx::big_text_layout`].
+#[derive(Clone)]
+struct BigTextLayout {
+    layout: IDWriteTextLayout,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
 /// Snapshot of the last frame presented to a render target, used to compute
 /// dirty regions for incremental redraws.
 #[derive(Default)]
@@ -1430,6 +1494,7 @@ struct FrameHistory {
     h_rules: Vec<Option<Line>>,
     v_rules: Vec<Option<Line>>,
     vectors: Vec<VectorLayer>,
+    big_text: Vec<BigTextLayer>,
 }
 
 /// What the next frame needs to draw.
@@ -1473,6 +1538,8 @@ struct Gfx {
     /// Cached DirectWrite layouts for CJK/wide characters rendered with the
     /// explicit CJK fallback family.
     cjk_text_cache: RefCell<[HashMap<String, IDWriteTextLayout>; 4]>,
+    /// Cached big-text layouts keyed by (text, variant, underline).
+    big_text_cache: RefCell<HashMap<(String, u8, bool), BigTextLayout>>,
     /// Cached Direct2D path geometries keyed by (transformed path, close flag).
     /// Static vector primitives are converted to geometry only once.
     geom_cache: RefCell<HashMap<u64, ID2D1PathGeometry>>,
@@ -1532,6 +1599,7 @@ impl Gfx {
             target_size: (0, 0),
             text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             cjk_text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
+            big_text_cache: RefCell::new(HashMap::new()),
             geom_cache: RefCell::new(HashMap::new()),
             glyph_batches: RefCell::new(GlyphBatches::default()),
             zero_advances: RefCell::new(Vec::new()),
@@ -1565,6 +1633,7 @@ impl Gfx {
         for map in self.cjk_text_cache.borrow_mut().iter_mut() {
             map.clear();
         }
+        self.big_text_cache.borrow_mut().clear();
         self.geom_cache.borrow_mut().clear();
         self.metrics_gen = self.metrics_gen.wrapping_add(1);
         Ok(())
@@ -1683,6 +1752,32 @@ impl Gfx {
             for i in 0..max {
                 let old = hist.vectors.get(i);
                 let new = cur_vecs.get(i);
+                if old == new {
+                    continue;
+                }
+                for layer in [old, new].into_iter().flatten() {
+                    let clip = layer.clip;
+                    if clip.is_empty() {
+                        continue;
+                    }
+                    let x0 = (clip.x as usize).min(w);
+                    let y0 = (clip.y as usize).min(h);
+                    let x1 = (clip.x as usize + clip.w as usize).min(w);
+                    let y1 = (clip.y as usize + clip.h as usize).min(h);
+                    for y in y0..y1 {
+                        dirty[y * w + x0..y * w + x1].fill(true);
+                    }
+                    any = true;
+                }
+            }
+        }
+        // Changed big-text layers dirty their whole clip rectangle in cells.
+        let cur_big = buf.big_texts();
+        if hist.big_text.as_slice() != cur_big {
+            let max = hist.big_text.len().max(cur_big.len());
+            for i in 0..max {
+                let old = hist.big_text.get(i);
+                let new = cur_big.get(i);
                 if old == new {
                     continue;
                 }
@@ -1841,6 +1936,8 @@ impl Gfx {
         hist.v_rules.extend_from_slice(buf.v_rules_slice());
         hist.vectors.clear();
         hist.vectors.extend(buf.vectors().iter().cloned());
+        hist.big_text.clear();
+        hist.big_text.extend(buf.big_texts().iter().cloned());
     }
 
     fn render(&mut self, buf: &Buffer, force_full: bool) -> bool {
@@ -1959,6 +2056,7 @@ impl Gfx {
         self.draw_backgrounds(rt, brush, buf, None, cw, ch);
         self.draw_vectors(rt, brush, buf, None, cw, ch)?;
         self.draw_glyphs(rt, brush, buf, None, cw, ch)?;
+        self.draw_big_text(rt, brush, buf, None, cw, ch)?;
         self.draw_rules(rt, brush, buf, None, cw, ch);
         Ok(())
     }
@@ -1975,6 +2073,7 @@ impl Gfx {
         self.draw_backgrounds(rt, brush, buf, Some(region), cw, ch);
         self.draw_vectors(rt, brush, buf, Some(region), cw, ch)?;
         self.draw_glyphs(rt, brush, buf, Some(region), cw, ch)?;
+        self.draw_big_text(rt, brush, buf, Some(region), cw, ch)?;
         self.draw_rules(rt, brush, buf, Some(region), cw, ch);
         Ok(())
     }
@@ -2209,6 +2308,207 @@ impl Gfx {
         }
         self.flush_glyph_batches(rt, brush, &mut batches)?;
         Ok(())
+    }
+
+    fn draw_big_text(
+        &self,
+        rt: &ID2D1HwndRenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Option<Rect>,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        for layer in buf.big_texts() {
+            let clip = match region {
+                Some(r) => layer.clip.intersect(r),
+                None => layer.clip,
+            };
+            if clip.is_empty() || layer.rect.is_empty() || layer.text.is_empty() {
+                continue;
+            }
+            let clip_rect = D2D_RECT_F {
+                left: clip.x as f32 * cw,
+                top: clip.y as f32 * ch,
+                right: clip.right() as f32 * cw,
+                bottom: clip.bottom() as f32 * ch,
+            };
+            let eff = effective(layer.style);
+            unsafe {
+                rt.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            if let Some(bg) = layer.options.background {
+                let bg = effective_bg(bg);
+                self.set_brush_key(brush, bg, 1.0);
+                unsafe { rt.FillRectangle(&clip_rect, brush) };
+            }
+            let entry = self.big_text_layout(eff, &layer.text)?;
+            let box_x = layer.rect.x as f32 * cw;
+            let box_y = layer.rect.y as f32 * ch;
+            let box_w = layer.rect.w as f32 * cw;
+            let box_h = layer.rect.h as f32 * ch;
+            if box_w <= 0.0 || box_h <= 0.0 {
+                unsafe { rt.PopAxisAlignedClip() };
+                continue;
+            }
+            let text_w = entry.width.max(f32::EPSILON);
+            let text_h = entry.height.max(f32::EPSILON);
+            let (sx, sy, tx, ty) = match layer.options.fit {
+                BigTextFit::Fit => {
+                    let scale = (box_w / text_w).min(box_h / text_h);
+                    if !scale.is_finite() || scale <= 0.0 {
+                        unsafe { rt.PopAxisAlignedClip() };
+                        continue;
+                    }
+                    let scaled_w = text_w * scale;
+                    let scaled_h = text_h * scale;
+                    let ox = match layer.options.align {
+                        Align::Left => 0.0,
+                        Align::Center => (box_w - scaled_w) * 0.5,
+                        Align::Right => box_w - scaled_w,
+                    };
+                    let oy = match layer.options.valign {
+                        VAlign::Top => 0.0,
+                        VAlign::Middle => (box_h - scaled_h) * 0.5,
+                        VAlign::Bottom => box_h - scaled_h,
+                    };
+                    (
+                        scale,
+                        scale,
+                        box_x + ox - entry.left * scale,
+                        box_y + oy - entry.top * scale,
+                    )
+                }
+                BigTextFit::Stretch => {
+                    let sx = box_w / text_w;
+                    let sy = box_h / text_h;
+                    if !sx.is_finite() || !sy.is_finite() || sx <= 0.0 || sy <= 0.0 {
+                        unsafe { rt.PopAxisAlignedClip() };
+                        continue;
+                    }
+                    (
+                        sx,
+                        sy,
+                        box_x - entry.left * sx,
+                        box_y - entry.top * sy,
+                    )
+                }
+            };
+            let transform = Matrix3x2 {
+                M11: sx,
+                M12: 0.0,
+                M21: 0.0,
+                M22: sy,
+                M31: tx,
+                M32: ty,
+            };
+            let identity = Matrix3x2 {
+                M11: 1.0,
+                M12: 0.0,
+                M21: 0.0,
+                M22: 1.0,
+                M31: 0.0,
+                M32: 0.0,
+            };
+            self.set_brush_key(brush, eff.fg, 1.0);
+            unsafe {
+                rt.SetTransform(&transform);
+                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+                rt.DrawTextLayout(
+                    D2D_POINT_2F { x: 0.0, y: 0.0 },
+                    &entry.layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+                rt.SetTransform(&identity);
+                rt.PopAxisAlignedClip();
+            }
+        }
+        Ok(())
+    }
+
+    fn big_text_layout(
+        &self,
+        eff: Eff,
+        text: &str,
+    ) -> windows::core::Result<BigTextLayout> {
+        let variant = TextFormats::variant_for(eff) as u8;
+        let key = (text.to_string(), variant, eff.underline);
+        if let Some(entry) = self.big_text_cache.borrow().get(&key) {
+            return Ok(entry.clone());
+        }
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let format = self.fonts.big_format_for(eff);
+        let layout = unsafe {
+            self.dwrite
+                .CreateTextLayout(&utf16, format, 32768.0, 4096.0)
+        }?;
+        if eff.underline && !utf16.is_empty() {
+            unsafe {
+                let _ = layout.SetUnderline(
+                    TRUE,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: utf16.len() as u32,
+                    },
+                );
+            }
+        }
+        // Map CJK runs to the explicit CJK fallback family so Chinese /
+        // Japanese / Korean glyphs use the configured sans-serif family.
+        if !self.fonts.cjk_family.is_empty() {
+            let family = HSTRING::from(self.fonts.cjk_family.as_str());
+            let mut idx: u32 = 0;
+            let mut run_start: Option<u32> = None;
+            for ch in text.chars() {
+                let len = ch.len_utf16() as u32;
+                if is_cjk_char(ch) {
+                    if run_start.is_none() {
+                        run_start = Some(idx);
+                    }
+                } else if let Some(start) = run_start.take() {
+                    unsafe {
+                        let _ = layout.SetFontFamilyName(
+                            PCWSTR(family.as_ptr()),
+                            DWRITE_TEXT_RANGE {
+                                startPosition: start,
+                                length: idx - start,
+                            },
+                        );
+                    }
+                }
+                idx += len;
+            }
+            if let Some(start) = run_start {
+                unsafe {
+                    let _ = layout.SetFontFamilyName(
+                        PCWSTR(family.as_ptr()),
+                        DWRITE_TEXT_RANGE {
+                            startPosition: start,
+                            length: idx - start,
+                        },
+                    );
+                }
+            }
+        }
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics)? };
+        let entry = BigTextLayout {
+            layout,
+            left: metrics.left,
+            top: metrics.top,
+            width: metrics
+                .widthIncludingTrailingWhitespace
+                .max(metrics.width)
+                .max(1.0),
+            height: metrics.height.max(1.0),
+        };
+        let mut cache = self.big_text_cache.borrow_mut();
+        if cache.len() >= BIG_TEXT_CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(key, entry.clone());
+        Ok(entry)
     }
 
     fn draw_rules(

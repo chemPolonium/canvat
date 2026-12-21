@@ -21,8 +21,9 @@
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
+- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线/CJK fallback），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；终端后端回退为普通字符。
 - **图片与盲文点阵**：`Image` 支持半块字符、ASCII、盲文三种字符网格渲染模式；`BrailleCanvas` 提供 2×4 点/格的字符层绘图。
-- **布局**：`Rect`、`Align`、`Constraint`、`layout_h` / `layout_v`。
+- **布局**：`Rect`、`Align`、`VAlign`、`Constraint`、`layout_h` / `layout_v`。
 - **应用模型与两个后端**：`App` / `Context` / `Event`；原生 Win32 窗口后端（Direct2D + DirectWrite，整格吸附、DPI 感知、增量重绘）与 ANSI 终端后端（crossterm，增量输出）。
 - **统一错误类型**：可失败 API 返回 `canvat::Result<T>` / `canvat::Error`。
 
@@ -245,6 +246,34 @@ chart.fill_circle(last_x, last_y, 0.35, Fill::new(Color::hex(0x3DD68C)));
 - 绘制顺序：单元格背景 → 矢量图层 → 字符字形（含盲文/半块字符）→ 边界规则线。因此可以在矢量图上直接 `print` 文字标签。
 
 在原生窗口后端，每个矢量图元会转换为 Direct2D `ID2D1PathGeometry`（保留二次/三次贝塞尔），使用 `FillGeometry` / `DrawGeometry` 抗锯齿渲染。终端后端无法显示像素级矢量图，会忽略矢量图层。
+
+### 大字图层
+
+`View::big_text(rect, text, style, &BigTextOptions)` 在指定字符格矩形内绘制按像素缩放的大字，不占用或修改普通字符格：
+
+```rust
+let opts = BigTextOptions::new()
+    .align(Align::Center)
+    .valign(VAlign::Middle)
+    .fit(BigTextFit::Fit) // Fit（默认，等比适配） / Stretch（双轴拉伸）
+    .background(Style::new().bg(Color::hex(0x1B2A44)));
+
+view.big_text(
+    Rect::new(2, 1, 16, 4),
+    "42",
+    Style::new().fg(Color::hex(0xFFC857)).bold(),
+    &opts,
+);
+
+// 或者按倍率直接占格：每个普通字符格变为 scale × scale 格（例如 2×2 / 3×3）
+view.big_text_scaled(20, 1, "OK", 2, Style::new().fg(Color::hex(0x4EDD96)));
+```
+
+- 图层记录 `rect`（目标矩形）、`clip`（裁剪后的可见部分）、文本、样式和选项，可通过 `Buffer::big_texts()` 遍历；
+- 原生窗口后端用 DirectWrite 按矩形像素尺寸缩放渲染，支持粗体/斜体/下划线、CJK fallback 和可选背景；绘制顺序为 单元格背景 → 矢量图层 → 普通字符 → 大字图层 → 边界规则线，因此规则线仍可压在大字上；
+- 坐标仍以字符格为单位；`Fit` 保持字体宽高比并在剩余空间内按 `Align` / `VAlign` 对齐，`Stretch` 分别横向/纵向填满矩形；
+- `View::darken` / `View::cover` 会压暗或裁剪/移除被遮罩的大字图层片段；
+- 终端后端回退为普通字符（绘制在图层左上角），`--dump` 忽略大字图层。示例见 `examples/big_text.rs`。
 
 ### 图片与盲文画布
 
@@ -555,6 +584,7 @@ src/
   error.rs     Error / Result
   lines.rs     边界规则线 API
   vector.rs    矢量区域 API（VectorCanvas / Path / Fill / Stroke）
+  big_text.rs  大字图层 API（BigTextLayer / BigTextOptions / BigTextFit）
   braille.rs   BrailleCanvas 盲文点阵画布
   image.rs     Image 与字符网格图片渲染
   app.rs       App trait、Context、Event、RuntimeConfig
@@ -568,6 +598,7 @@ examples/
   widgets.rs   控件画廊演示（按钮/复选框/开关/单选/滑块/进度/标签页）
   roxy_like.rs ROXY-like 通信矩阵工作台 P0 验收示例
   p1.rs        P1 交互原语验收工作台（分栏/tooltip/二维滚动/字段/确认框）
+  big_text.rs  大字图层演示（Fit/Stretch/CJK/背景/规则线覆盖）
 assets/
   screenshot.png
   bilingual.png
@@ -579,17 +610,17 @@ assets/
 
 ## 已知限制与注意事项
 
-- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层。内置滚动条默认使用传统矩形矢量样式，终端/`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助。
+- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层（大字图层在终端后端回退为普通字符，在 `--dump` 中忽略）。内置滚动条默认使用传统矩形矢量样式，终端/`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助。
 - 默认 viewbox 以字符格为单位；由于字符格通常不是正方形，默认坐标空间中的“圆”会被纵向拉伸。需要屏幕比例正确的圆形/曲线时，用 `vector_with_viewbox` 传入与像素宽高比匹配的 viewbox，或使用 `fill_ellipse`。
 - 矢量描边宽度 `Stroke::width` 为设备像素单位，不随 viewbox 缩放。
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。
-- `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则和矢量图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则与矢量层）。
-- `Buffer::resize` 保留重叠区域的字符与规则；矢量图层保持绝对单元格坐标，由后端在渲染时裁剪。
+- `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则、矢量图层与大字图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则、矢量层与大字层）。
+- `Buffer::resize` 保留重叠区域的字符与规则；矢量图层与大字图层保持绝对单元格坐标，由后端在渲染时裁剪。
 - 窗口后端仅在 Windows 上可用；默认优先使用 `Sarasa Fixed SC`，缺失时回退到 `Consolas` 等主字体链 + 至少一个 CJK fallback 字体（如 `SimHei`；均按候选顺序回退）。
 - 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、文本/数值字段、列表/二维滚动、可拖拽分栏、tooltip、确认框、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
 - 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
 - 终端后端鼠标事件只有字符格精度（`MouseEvent::x_frac` / `y_frac` 为 0），像素级平滑滚动条拖动仅在原生窗口后端可用。
-- `Backdrop::Dim(alpha)` / `View::darken` 按比例压暗 RGB 颜色（不是逐像素 alpha 混合），覆盖单元格样式、边界规则线与遮罩区域内的矢量图层（部分覆盖的矢量图层会拆分为裁剪片段）；需要完全不透明遮盖时使用 `Backdrop::Opaque(style)` / `Backdrop::OpaqueLocal(style)` / `View::cover`，它会清除遮罩内底层 cells、规则线与矢量片段并用指定样式填充，随后绘制的模态内容不受影响；`OpaqueLocal` 只覆盖弹窗自身矩形，窗口外界面保持原色。
+- `Backdrop::Dim(alpha)` / `View::darken` 按比例压暗 RGB 颜色（不是逐像素 alpha 混合），覆盖单元格样式、边界规则线、矢量图层与大字图层在遮罩区域内的部分（部分覆盖的图层会拆分为裁剪片段）；需要完全不透明遮盖时使用 `Backdrop::Opaque(style)` / `Backdrop::OpaqueLocal(style)` / `View::cover`，它会清除遮罩内底层 cells、规则线、矢量与大字片段并用指定样式填充，随后绘制的模态内容不受影响；`OpaqueLocal` 只覆盖弹窗自身矩形，窗口外界面保持原色。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
 
 ## 测试与开发

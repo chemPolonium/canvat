@@ -93,6 +93,13 @@
 //!   into native path geometries rendered with hardware anti-aliasing — not
 //!   with cell glyphs. Layers are drawn between cell backgrounds and cell
 //!   glyphs, so cell text can be printed on top.
+//! * **Big text layers** — [`View::big_text`] / [`View::big_text_scaled`]
+//!   create grid-anchored [`BigTextLayer`]s covering an explicit cell
+//!   rectangle (for example 2×2 or 3×3 cells per glyph) rendered at pixel
+//!   resolution by DirectWrite with [`BigTextOptions`] (alignment,
+//!   [`BigTextFit::Fit`] / [`BigTextFit::Stretch`], optional background);
+//!   the cell grid is untouched and the terminal backend falls back to
+//!   ordinary text.
 //! * **Braille dot canvas** — [`BrailleCanvas`]: 2×4 dots per cell, lines,
 //!   polylines, rectangles, circles, polygons (outline + fill). A cell-level
 //!   helper (also displayable in the terminal); prefer [`View::vector`] for
@@ -141,6 +148,7 @@
 pub mod vector;
 
 pub mod app;
+pub mod big_text;
 pub mod braille;
 pub mod buffer;
 pub mod color;
@@ -175,6 +183,7 @@ pub use app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
     RepaintHandle, RuntimeConfig, attach_parent_console,
 };
+pub use big_text::{BigTextFit, BigTextLayer, BigTextOptions};
 pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
@@ -198,7 +207,7 @@ pub use overlay::{
     Backdrop, ClosedLayer, LayerId, LayerStack, OverlayKind, OverlayLayer, OverlayPolicy,
     OverlayRoute, OverlaySpec, PopupPlacement, place_overlay,
 };
-pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
+pub use rect::{Align, Constraint, Rect, VAlign, layout_h, layout_v};
 pub use scrollbar::ScrollbarStyle;
 pub use split::{
     SplitAnchor, SplitEvent, SplitLayout, SplitOrientation, SplitState, SplitStyle,

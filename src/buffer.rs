@@ -7,6 +7,7 @@
 //! are always clipped to the view, so drawing can never corrupt cells outside
 //! the region.
 
+use crate::big_text::BigTextLayer;
 use crate::color::{Color, mix};
 use crate::lines::Line;
 use crate::rect::{Align, Rect};
@@ -208,6 +209,8 @@ pub struct Buffer {
     h_rules: Vec<Option<Line>>,
     /// Real vector-graphics layers, in draw order.
     pub(crate) vectors: Vec<VectorLayer>,
+    /// Large pixel-rendered text layers, in draw order.
+    pub(crate) big_text: Vec<BigTextLayer>,
     /// Preferred IME anchor cell `(col, row)` reported by the frame through
     /// [`View::set_ime_position`].
     ime_position: Option<(u16, u16)>,
@@ -223,6 +226,7 @@ impl Buffer {
             v_rules: vec![None; (width as usize + 1) * height as usize],
             h_rules: vec![None; (height as usize + 1) * width as usize],
             vectors: Vec::new(),
+            big_text: Vec::new(),
             ime_position: None,
         }
     }
@@ -315,12 +319,13 @@ impl Buffer {
     }
 
     /// Reset every cell to a blank cell with the default style and clear all
-    /// grid rules, vector layers and the IME anchor.
+    /// grid rules, vector layers, big-text layers and the IME anchor.
     pub fn clear(&mut self) {
         self.cells.fill(Cell::BLANK);
         self.v_rules.fill(None);
         self.h_rules.fill(None);
         self.vectors.clear();
+        self.big_text.clear();
         self.ime_position = None;
     }
 
@@ -336,6 +341,35 @@ impl Buffer {
     /// The real vector-graphics layers in draw order (see [`crate::vector`]).
     pub fn vectors(&self) -> &[VectorLayer] {
         &self.vectors
+    }
+
+    /// The big-text layers in draw order (see [`crate::big_text`]).
+    pub fn big_texts(&self) -> &[BigTextLayer] {
+        &self.big_text
+    }
+
+    /// Cells with big-text layers flattened into ordinary cell text at each
+    /// layer's top-left corner (used by the terminal backend as a fallback;
+    /// the window backend renders the layers natively instead).
+    pub(crate) fn cells_with_big_text_fallback(&self) -> Vec<Cell> {
+        if self.big_text.is_empty() {
+            return self.cells.clone();
+        }
+        let mut out = self.clone();
+        {
+            let mut view = out.view();
+            for layer in &self.big_text {
+                let mut sub = view.region(layer.clip);
+                if let Some(bg) = layer.options.background {
+                    let r = sub.rect();
+                    sub.fill_char(r, ' ', bg);
+                }
+                let lx = layer.rect.x.saturating_sub(layer.clip.x);
+                let ly = layer.rect.y.saturating_sub(layer.clip.y);
+                sub.print(lx, ly, &layer.text, layer.style);
+            }
+        }
+        out.cells().to_vec()
     }
 
     /// Raw horizontal boundary rules: `height + 1` boundary rows × `width`
@@ -858,6 +892,12 @@ impl<'a> View<'a> {
             out.extend(layer.darkened_by(abs, f));
         }
         self.buf.vectors = out;
+        let mut big = std::mem::take(&mut self.buf.big_text);
+        let mut big_out = Vec::with_capacity(big.len());
+        for layer in big.drain(..) {
+            big_out.extend(layer.darkened_by(abs, f));
+        }
+        self.buf.big_text = big_out;
     }
 
     /// Opaque backdrop cover: replace every cell in `rect` with a space styled
@@ -879,6 +919,12 @@ impl<'a> View<'a> {
             out.extend(layer.clipped_out(abs));
         }
         self.buf.vectors = out;
+        let mut big = std::mem::take(&mut self.buf.big_text);
+        let mut big_out = Vec::with_capacity(big.len());
+        for layer in big.drain(..) {
+            big_out.extend(layer.clipped_out(abs));
+        }
+        self.buf.big_text = big_out;
     }
 
     /// Fill `rect` using a callback that produces a cell for each position.
@@ -971,18 +1017,19 @@ impl<'a> View<'a> {
 
     /// Reset every cell in the view to blank default-styled cells.
     ///
-    /// This resets the cell layer only; grid rules and vector layers are
-    /// separate layers and are not modified. Use [`Buffer::clear`] to reset
-    /// the whole buffer including rules and vectors.
+    /// This resets the cell layer only; grid rules, vector layers and
+    /// big-text layers are separate layers and are not modified. Use
+    /// [`Buffer::clear`] to reset the whole buffer including rules, vectors
+    /// and big-text layers.
     pub fn clear(&mut self) {
         self.clear_style(Style::DEFAULT);
     }
 }
 
 impl Buffer {
-    /// Fill every cell with `ch` and `style`, and clear the grid-rule and
-    /// vector layers. This replaces the whole buffer (equivalent to
-    /// [`Buffer::clear`] followed by a single-cell fill).
+    /// Fill every cell with `ch` and `style`, and clear the grid-rule,
+    /// vector and big-text layers. This replaces the whole buffer (equivalent
+    /// to [`Buffer::clear`] followed by a single-cell fill).
     ///
     /// `ch` must be a single-width character.
     pub fn fill(&mut self, ch: char, style: Style) {
@@ -991,6 +1038,7 @@ impl Buffer {
         self.v_rules.fill(None);
         self.h_rules.fill(None);
         self.vectors.clear();
+        self.big_text.clear();
         self.ime_position = None;
     }
 }

@@ -90,14 +90,27 @@ impl Rect {
 }
 
 /// Horizontal text alignment inside a cell range.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Align {
     /// Align to the left edge.
+    #[default]
     Left,
     /// Center horizontally.
     Center,
     /// Align to the right edge.
     Right,
+}
+
+/// Vertical text alignment inside a cell range.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub enum VAlign {
+    /// Align to the top edge.
+    #[default]
+    Top,
+    /// Center vertically.
+    Middle,
+    /// Align to the bottom edge.
+    Bottom,
 }
 
 /// A size hint for [`layout_h`] / [`layout_v`].

@@ -16,6 +16,7 @@
 - **Styles & backgrounds**: foreground/background colors, bold/dim/italic/underline/reversed, `fill_bg`, `fill_style`, `fill_char`, `fill_with`, horizontal/vertical gradients.
 - **Boundary grid rules**: `hline`, `vline`, `outline`, `grid` draw 1/2/3 px rules **on cell boundaries**, never consuming character cells.
 - **Real vector regions**: `View::vector(rect)` gives a vector canvas with lines, polylines, dashed lines, polygons, rectangles, rounded rectangles, circles, ellipses and custom Bézier `Path`s, rendered natively by Direct2D path geometries.
+- **Big text layers**: `View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` add grid-anchored `BigTextLayer`s covering an explicit cell rectangle (for example 2×2 or 3×3 cells per glyph) rendered at pixel resolution by DirectWrite with `BigTextFit::{Fit, Stretch}`, `Align` / `VAlign`, optional background and CJK fallback; the cell grid is untouched, rules draw above big text, `View::darken` / `View::cover` apply to layers, and the terminal backend falls back to ordinary text.
 - **Images & braille**: `Image` rendered to cells in half-block, ASCII or braille modes; `BrailleCanvas` for 2×4-dot cell graphics.
 - **State primitives & controls**: `ScrollState` and `ListState` for selection, scrolling, viewport ranges, mouse hit testing and scrollbar drawing; `ScrollAreaState` for 2D horizontal/vertical scrolling (`Shift+wheel`, dual scrollbar rendering/dragging, `ensure_visible`, visible ranges); built-in scrollbars draw traditional rectangular pixel-vector bars via `ScrollbarStyle` + `View::vector` on the native window backend (track fills the lane rectangle, thumb is a rectangle whose length is exactly proportional to viewport/content), with fractional-cell thumb geometry (`scrollbar_thumb_frac`, `v_scrollbar_thumb_frac`, `h_scrollbar_thumb_frac`) so the thumb glides smoothly at pixel resolution while content scrolls by cells, and `*_chars` character fallbacks for terminal/`--dump` output; `MouseEvent` carries `x_frac` / `y_frac` (`1/256` cell) and `fx()` / `fy()` from the window backend's pixel position so scrollbar dragging is pixel-smooth (grab offset preserved, track clicks center the thumb), and `ScrollAreaState::is_dragging` / `TableState::is_dragging` let callers keep forwarding `Drag`/`Up` events while the pointer leaves the widget area under mouse capture (wired in the `p1` and `roxy_like` demos); the terminal backend reports integer cells with zero fractions; `SplitState` resizable two-pane dividers (drag including outside the area until release, double-click reset, keyboard resize, collapse/expand, persisted preferred size, divider rendering); `TextFieldState` / `NumericFieldState` form wrappers over `TextInputState` (label, placeholder, help/error rows, disabled/focus styles, numeric filtering, min/max/step validation, live invalid highlighting); `ButtonState`, `CheckboxState`, `SwitchState`, `RadioGroupState`, `SliderState`, `ProgressState` + `ProgressOptions` and `TabsState` for hover/click/drag, keyboard editing, hit testing and cell rendering, styled uniformly with `ControlStyle` (normal / hover / active / focused / disabled). `TextInputOptions::show_cursor(bool)` can hide the cursor cell in unfocused fields.
 - **Overlays, menus & selectors**: `LayerStack<F>` / `OverlaySpec` / `OverlayPolicy` manage modal, popup and tooltip z-order, topmost key/mouse routing, outside-click and `Esc` dismissal, anchor flip/clamp placement, per-layer `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}` masks (`Dim` via `View::darken` covering cells/rules/vectors; `Opaque` via `View::cover` erasing underlying cells/rules/vector pieces across the whole bounds; `OpaqueLocal` / `.local()` covering only `layer.rect` while leaving surroundings untouched; modals default to full opaque) and restore-focus tokens (`on_resize` / `on_blur` / `pass_through` policies, `OverlayRoute::ClosedPassThrough`, `place_overlay`, `LayerStack::paint` applying each layer's backdrop); `TooltipState` hover-delayed wrapped tooltips integrated with the overlay layer stack (normal-weight text, a `TooltipStyle::border` boundary rule frame, and pass-through outside click/wheel/drag so the first click reaches the target row); `ConfirmDialog` lightweight modal confirm/message helper (wrapped text, arbitrary buttons, danger styling, focus cycling, `Enter`/`Space`/`Esc`/outside-press outcomes, size/layout/render helpers); `SelectState` (searchable single-select), `MultiSelectState` (searchable checklist with summary), `MenuState` / `MenuItem` (dropdowns and context menus with hints, separators, disabled/danger items), `MenuBarState` and `CommandPaletteState`.
@@ -23,7 +24,7 @@
 - **Rich text / Markdown**: `MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` render ATX headings (six styles), wrapped paragraphs reusing CJK/Latin text layout, bold, italic, inline code, `[label](destination)` links (link style plus clickable `LinkRegion`s), bullet/ordered lists, blockquotes, fenced code blocks and horizontal rules; `MarkdownLayout` reports total height and `link_at(x, y)`.
 - **Theme presets**: `Theme::dark()` / `Theme::light()` provide coherent high-contrast dark and light bundles (`control: ControlStyle`, `table: TableStyle`, `dialog: DialogStyle`, `tooltip: TooltipStyle`, `field: FieldStyle`, `popup: PopupStyle`, `backdrop: Backdrop`, `markdown: MarkdownStyle`) ready to pass to controls, tables, dialogs, tooltips, form fields, modal backdrops, Markdown rendering and popups or customize per field.
 - **Native dialogs, drag-drop, lifecycle & wakeups**: `OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter` (Windows modal open/save dialogs, multi-select, filters, default extension, overwrite prompt); `Event::FilesDropped`; `Context::set_title`, `Event::CloseRequested` + `Context::cancel_close`, `WindowConfig::{maximized, placement, state_path}` with `WindowPlacement` geometry/maximized-state persistence and restore, `WindowConfig::{icon_path, icon_resource}`; `Context::repaint_handle()` / `RepaintHandle::request_repaint()` (thread-safe wake + repaint as `Event::Wake`); `MouseEvent::clicks` (double-click) and mouse capture; `Event::Blur`.
-- **Layout**: `Rect`, `Align`, `Constraint`, `layout_h`, `layout_v`.
+- **Layout**: `Rect`, `Align`, `VAlign`, `Constraint`, `layout_h`, `layout_v`.
 - **Errors**: fallible APIs return `canvat::Result<T>` with `canvat::Error::{Io, Message}`.
 
 ## Quick start
@@ -85,6 +86,11 @@ cargo run --example p1
 cargo run --example p1 -- --terminal
 cargo run --example p1 -- --dump --size=120x34
 
+# Big-text layers (Fit / Stretch / CJK / background / rules over text)
+cargo run --example big_text
+cargo run --example big_text -- --terminal
+cargo run --example big_text -- --dump --size=90x26
+
 # Common flags: --window / --terminal / --dump / --size=WxH
 ```
 
@@ -96,6 +102,7 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
 - **Widget gallery** (`examples/widgets.rs`, default 100×30, minimum 84×26): buttons (enabled/disabled), checkboxes, on/off switch, vertical radio group, slider, progress bars, tabs and a text input with mouse hover/click/drag, `Tab`/`Shift+Tab` focus cycling, `Enter`/`Space` activation, arrow/`Home`/`End`/`PageUp`/`PageDown` adjustment and pointer-shape switching.
 - **ROXY-like workbench** (`examples/roxy_like.rs`, default 120×34, minimum 90×26): P0 acceptance demo with top menu bar + dropdowns, right-click context menu, `Ctrl+K` command palette, searchable select and multi-select checklist, virtualized 2,500-row table (fixed first column, column resize, sorting, live filter, h/v scrollbars), modal row editor with nested popups, tooltip, native open/save file dialogs, file drop, dynamic title with dirty marker, close confirmation (Save / Discard / Cancel), window icon, and a 2-second background task updating progress via `RepaintHandle`/`Event::Wake` (long tick; no polling ticker).
 - **P1 workbench** (`examples/p1.rs`, default 120×34, minimum 96×28): P1 acceptance demo with three-pane resizable splits and a bottom report (`SplitState`, double-click reset, `Ctrl+1/2/3` collapse, `Ctrl+0` reset), table-cell and `?` delayed wrapped tooltips on the overlay layer (`TooltipState`), a 2D-scrolled event log (`ScrollAreaState`, wheel / `Shift+wheel` / scrollbar drag), `TextFieldState` / `NumericFieldState` fields with validation error highlighting, and a `ConfirmDialog` modal (danger button, focus cycling, outside-press dismiss). `Tab`/`Shift+Tab` focus, `Up`/`Down` steps numeric values, `Enter` opens the confirm dialog, `Esc` quits.
+- **Big text** (`examples/big_text.rs`, default 90×26): big-text layers with explicit rectangles, `big_text_scaled` digit counter, CJK fallback with layer background, `BigTextFit::Stretch`, and boundary rules drawn over big text. `Esc`/`Q` quits.
 
 ## Backends
 
@@ -105,6 +112,7 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
   - Cell backgrounds, boundary rules, block elements and braille dots are Direct2D filled rectangles/dots.
   - Text uses DirectWrite; glyph runs are batched by font variant and color, with cached `IDWriteTextLayout` fallback for missing glyphs.
   - Vector layers become native `ID2D1PathGeometry` with anti-aliased fill/stroke.
+  - Big-text layers become DirectWrite layouts scaled by a Direct2D transform into their cell rectangles (drawn after cell glyphs and before boundary rules), with CJK runs mapped to the configured CJK fallback family.
 - **Fonts**:
   - Primary candidates: `Sarasa Fixed SC` (preferred; Latin + CJK in one family) → `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New`.
   - CJK fallback candidates (used when CJK glyphs are missing from the primary, e.g. Consolas fallback): `SimHei` → `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`.
@@ -122,7 +130,7 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
 - Built on `crossterm`: alternate screen, 24-bit truecolor ANSI output, mouse capture (`RuntimeConfig::mouse`), bracketed paste (`Event::Paste`), resize events and synchronized updates.
 - Diffs each frame against the previous cell snapshot and emits only changed cells (skipping wide-character continuation cells); unchanged frames write nothing.
 - `Context::set_clipboard` emits a best-effort OSC 52 clipboard write; `Ctrl+C` is delivered as a normal `KeyEvent`.
-- Boundary rules and pixel vector layers are ignored because terminals cannot draw between cells.
+- Boundary rules and pixel vector layers are ignored because terminals cannot draw between cells; big-text layers fall back to ordinary cell text at the layer's top-left corner.
 
 ## Feature flags
 
@@ -142,16 +150,16 @@ canvat = { path = "...", default-features = false, features = ["window"] }
 
 ## Known limitations
 
-- Boundary rules and vector layers appear only in the native window backend; terminals and `--dump` show only the character layer. Built-in scrollbars default to traditional rectangular vector bars; use the `*_chars` fallback helpers (`draw_scrollbar_chars`, `ScrollAreaState::render_scrollbars_chars`, `TableState::render_scrollbars_chars`) for character scrollbars there.
+- Boundary rules and vector layers appear only in the native window backend; terminals and `--dump` show only the character layer (big-text layers fall back to ordinary text in the terminal backend and are ignored by `--dump`). Built-in scrollbars default to traditional rectangular vector bars; use the `*_chars` fallback helpers (`draw_scrollbar_chars`, `ScrollAreaState::render_scrollbars_chars`, `TableState::render_scrollbars_chars`) for character scrollbars there.
 - The default vector viewbox uses cell units; because cells are not square, use `vector_with_viewbox` for isotropic coordinates.
 - `Stroke::width` is in device pixels and does not scale with the viewbox.
 - `fill_char` / `fill_with` accept single-width characters; use `print` / `print_spans` for CJK wide characters.
-- `View::clear` clears cells only; `Buffer::clear` clears cells, rules and vector layers; `Buffer::fill` replaces the whole buffer (cells, rules, vectors).
-- `Buffer::resize` keeps overlapping cells/rules; vector layers keep absolute cell coordinates and are clipped by the backend.
+- `View::clear` clears cells only; `Buffer::clear` clears cells, rules, vector layers and big-text layers; `Buffer::fill` replaces the whole buffer (cells, rules, vectors, big text).
+- `Buffer::resize` keeps overlapping cells/rules; vector and big-text layers keep absolute cell coordinates and are clipped by the backend.
 - The window backend is Windows-only and prefers `Sarasa Fixed SC`; when it is missing it falls back to Consolas plus one of the CJK fallback families (candidates are tried in order).
 - No retained widget tree/DOM: the framework provides lightweight control/state primitives and render helpers (button, checkbox, switch, radio group, slider, progress bar, tabs, text input, text/numeric fields, list/2D scroll, resizable splits, tooltip, confirm dialog, overlay layer stack, searchable select/multi-select, menus/menu bar/command palette, virtualized table); the application composes layout and focus order.
 - Native file dialogs, embedded/path window icons, file drop, IME inline composition, mouse capture/double-click and sub-cell mouse precision (`MouseEvent::x_frac` / `y_frac` for pixel-smooth scrollbar dragging) are native-window features; the terminal backend ignores or approximates them (double-click is synthesized from timing and mouse coordinates are cell-only with zero fractions).
-- `Backdrop::Dim(alpha)` / `View::darken` scale RGB colors (rather than per-pixel alpha blending) across cell styles, boundary rules and existing vector layers in the masked rect (partially covered vector layers are split into clipped pieces); use `Backdrop::Opaque(style)` / `View::cover` to erase underlying cells, rules and vector pieces and fill an opaque style before drawing the modal so modal-owned rules/vectors stay at full brightness.
+- `Backdrop::Dim(alpha)` / `View::darken` scale RGB colors (rather than per-pixel alpha blending) across cell styles, boundary rules, vector layers and big-text layers in the masked rect (partially covered layers are split into clipped pieces); use `Backdrop::Opaque(style)` / `View::cover` to erase underlying cells, rules, vector pieces and big-text pieces and fill an opaque style before drawing the modal so modal-owned content stays at full brightness.
 - The window backend may defer/coalesce `App::draw` to `WM_PAINT` and skip unchanged frames.
 
 ## Development

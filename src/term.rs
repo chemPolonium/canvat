@@ -252,7 +252,13 @@ impl Drop for TermGuard {
 const DIFF_GAP: usize = 6;
 
 fn present(out: &mut impl Write, buf: &Buffer, prev: &mut Vec<Cell>) -> io::Result<()> {
-    let cells = buf.cells();
+    let fallback;
+    let cells: &[Cell] = if buf.big_texts().is_empty() {
+        buf.cells()
+    } else {
+        fallback = buf.cells_with_big_text_fallback();
+        &fallback
+    };
     let w = buf.width() as usize;
     let h = buf.height() as usize;
     let full = prev.len() != cells.len();

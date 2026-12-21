@@ -6,6 +6,19 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **Big-text layers** (`big_text.rs`): `View::big_text(rect, text, style,
+  &BigTextOptions)` and `View::big_text_scaled(x, y, text, scale, style)` add
+  grid-anchored `BigTextLayer`s covering an explicit cell rectangle (for
+  example 2×2 or 3×3 cells per glyph) without modifying the cell grid.
+  `BigTextOptions` controls horizontal/vertical alignment (`Align` / new
+  `VAlign`), `BigTextFit::{Fit, Stretch}` and an optional background style.
+  The native window backend renders layers at pixel resolution with DirectWrite
+  layouts scaled by a Direct2D transform (bold/italic/underline, CJK fallback,
+  cached layouts, dirty-region tracking), drawn after cell glyphs and before
+  boundary rules. `Buffer::big_texts()` exposes layers; `View::darken` /
+  `View::cover` darken or clip big-text pieces; `Buffer::clear` / `fill` clear
+  them; the terminal backend falls back to ordinary cell text and `--dump`
+  ignores them. Added the `examples/big_text.rs` showcase.
 - **Window geometry & startup state**: `WindowConfig::maximized(bool)`,
   `WindowConfig::placement(WindowPlacement)` and
   `WindowConfig::state_path(path)`; `WindowPlacement` stores screen x/y,
