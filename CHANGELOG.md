@@ -23,6 +23,15 @@ are allowed and expected between releases.
   `EditorOutcome` / `EditorMetrics` expose editor events and geometry; added
   `examples/editor.rs` and `assets/editor.png`.
 
+### Changed
+- **BigText layout cache LRU**: the native window backend now keeps a bounded
+  LRU (512 entries) for cached `IDWriteTextLayout` big-text layouts instead of
+  clearing the whole cache when full. Cache hits refresh recency, and only the
+  least-recently-used layout is evicted on insertion, so rapidly changing
+  numeric labels no longer thrash static unit/title layouts. Public
+  `View::big_text` / `BigTextOptions` / `Buffer::big_texts` semantics are
+  unchanged; DPI/font format rebuilds still clear the cache.
+
 ## v0.6.0
 
 ### Added

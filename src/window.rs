@@ -296,7 +296,7 @@ const DEFAULT_RULE: (u8, u8, u8) = (100, 112, 132);
 const DEFAULT_VECTOR_COLOR: (u8, u8, u8) = (230, 232, 236);
 const TEXT_CACHE_CAP: usize = 4096;
 const GEOM_CACHE_CAP: usize = 1024;
-const BIG_TEXT_CACHE_CAP: usize = 256;
+const BIG_TEXT_CACHE_CAP: usize = 512;
 /// Standard Windows wheel notch delta (`WHEEL_DELTA`).
 const WHEEL_DELTA: f32 = 120.0;
 const WHEEL_DELTA_I16: i16 = 120;
@@ -1505,6 +1505,8 @@ struct BigTextLayout {
     top: f32,
     width: f32,
     height: f32,
+    /// Monotonic access tick used for LRU eviction.
+    last_used: u64,
 }
 
 /// Snapshot of the last frame presented to a render target, used to compute
@@ -1563,8 +1565,11 @@ struct Gfx {
     /// Cached DirectWrite layouts for CJK/wide characters rendered with the
     /// explicit CJK fallback family.
     cjk_text_cache: RefCell<[HashMap<String, IDWriteTextLayout>; 4]>,
-    /// Cached big-text layouts keyed by (text, variant, underline).
+    /// Cached big-text layouts keyed by (text, variant, underline), with LRU
+    /// eviction (`last_used` tick).
     big_text_cache: RefCell<HashMap<(String, u8, bool), BigTextLayout>>,
+    /// Monotonic access clock for the big-text layout LRU.
+    big_text_clock: StdCell<u64>,
     /// Cached Direct2D path geometries keyed by (transformed path, close flag).
     /// Static vector primitives are converted to geometry only once.
     geom_cache: RefCell<HashMap<u64, ID2D1PathGeometry>>,
@@ -1625,6 +1630,7 @@ impl Gfx {
             text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             cjk_text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             big_text_cache: RefCell::new(HashMap::new()),
+            big_text_clock: StdCell::new(0),
             geom_cache: RefCell::new(HashMap::new()),
             glyph_batches: RefCell::new(GlyphBatches::default()),
             zero_advances: RefCell::new(Vec::new()),
@@ -2459,7 +2465,10 @@ impl Gfx {
     ) -> windows::core::Result<BigTextLayout> {
         let variant = TextFormats::variant_for(eff) as u8;
         let key = (text.to_string(), variant, eff.underline);
-        if let Some(entry) = self.big_text_cache.borrow().get(&key) {
+        if let Some(entry) = self.big_text_cache.borrow_mut().get_mut(&key) {
+            let tick = self.big_text_clock.get().wrapping_add(1);
+            self.big_text_clock.set(tick);
+            entry.last_used = tick;
             return Ok(entry.clone());
         }
         let utf16: Vec<u16> = text.encode_utf16().collect();
@@ -2518,6 +2527,8 @@ impl Gfx {
         }
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? };
+        let tick = self.big_text_clock.get().wrapping_add(1);
+        self.big_text_clock.set(tick);
         let entry = BigTextLayout {
             layout,
             left: metrics.left,
@@ -2527,10 +2538,16 @@ impl Gfx {
                 .max(metrics.width)
                 .max(1.0),
             height: metrics.height.max(1.0),
+            last_used: tick,
         };
         let mut cache = self.big_text_cache.borrow_mut();
-        if cache.len() >= BIG_TEXT_CACHE_CAP {
-            cache.clear();
+        if cache.len() >= BIG_TEXT_CACHE_CAP
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, cached)| cached.last_used)
+                .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
         }
         cache.insert(key, entry.clone());
         Ok(entry)
@@ -4261,6 +4278,47 @@ mod tests {
         assert_eq!(accumulate_wheel_steps(&mut acc, 180, 1.0), 1);
         assert_eq!(accumulate_wheel_steps(&mut acc, 60, 1.0), 1);
         assert_eq!(acc, 0.0);
+    }
+
+    #[test]
+    fn big_text_layout_cache_evicts_lru_instead_of_clearing() {
+        let gfx = super::Gfx::new(
+            16,
+            96,
+            true,
+            super::FontOptions {
+                family: None,
+                cjk_family: None,
+                cjk_sizing: CjkSizing::Fill,
+            },
+        )
+        .unwrap();
+        let eff = super::Eff {
+            fg: (255, 255, 255),
+            bg: (0, 0, 0),
+            bold: false,
+            italic: false,
+            underline: false,
+        };
+        for i in 0..super::BIG_TEXT_CACHE_CAP {
+            let _ = gfx.big_text_layout(eff, &format!("v{i}")).unwrap();
+        }
+        // Inserting a static label evicts the oldest dynamic entry only.
+        let _ = gfx.big_text_layout(eff, "static-label").unwrap();
+        // Touch the static label again so it is the most recently used.
+        let _ = gfx.big_text_layout(eff, "static-label").unwrap();
+        for i in 0..10 {
+            let _ = gfx.big_text_layout(eff, &format!("dyn{i}")).unwrap();
+        }
+        let cache = gfx.big_text_cache.borrow();
+        assert!(cache.len() <= super::BIG_TEXT_CACHE_CAP);
+        assert!(cache.contains_key(&("static-label".to_string(), 0, false)));
+        assert!(!cache.contains_key(&("v1".to_string(), 0, false)));
+        assert!(cache.contains_key(&(
+            format!("v{}", super::BIG_TEXT_CACHE_CAP - 1),
+            0,
+            false
+        )));
     }
 
     #[test]
