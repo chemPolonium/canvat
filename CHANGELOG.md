@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.2.0-alpha.7
 
 ### Added
 - **Overlay / layer stack** (`overlay.rs`): `LayerStack<F>`,
