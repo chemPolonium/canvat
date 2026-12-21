@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.3.1
 
 ### Added
 - **Modal masks cover rules and vector layers**: `View::darken` now scales
