@@ -12,6 +12,7 @@
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
 - **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle` + `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
+- **代码编辑器**：`CodeEditorState` 提供字符网格优先的多行代码编辑：行号/断点/折叠 gutter、当前行、调试行/诊断行、语法高亮 span、搜索/替换、补全弹窗、函数签名提示、撤销/重做、自动缩进/括号配对、`Ctrl+/` 注释、移动/复制行、鼠标点击/拖拽/双击选词、滚轮滚动与 `reveal(line, col)`；语言能力通过 `CodeLanguage` trait 注入（`SimpleLanguage` 内置 C 类词法高亮与花括号折叠），`CodeEditorStyle::{dark, light}` 提供深浅配色，示例见 `examples/editor.rs`。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}`（`Opaque` 覆盖整个 bounds，`OpaqueLocal` / `.local()` 只覆盖图层自身 `layer.rect`，通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认全屏不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
 - **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、三态排序（不排序 → 升序 → 降序 → 不排序，`clear_sort_on_third_click` 可禁用第三次取消）、表头 `↑` / `↓` 排序指示符、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
@@ -166,7 +167,22 @@ cargo run --example p1 -- --window --size=120x34
 
 默认尺寸 120×34 格，最小 96×28 格。`Tab`/`Shift+Tab` 切换焦点，输入框可编辑，数值字段 `Up`/`Down` 步进，`Enter` 打开确认框，悬停表格单元格或 `?` 触发延迟 tooltip，日志区域滚轮/`Shift+滚轮` 或拖动滚动条，`Ctrl+1/2/3` 折叠分栏、`Ctrl+0` 重置，双击分隔条重置，`Esc` 退出。
 
-六个示例都支持：
+### 代码编辑器 — Code Editor（`examples/editor.rs`）
+
+![Code editor demo](assets/editor.png)
+
+展示 `CodeEditorState` + `CodeLanguage` 的字符网格代码编辑器：行号/断点/折叠 gutter、语法高亮、当前行/诊断行、搜索替换栏、补全弹窗、签名提示、自动缩进/括号配对、行操作、撤销/重做和鼠标选择。
+
+```powershell
+cargo run --example editor
+cargo run --example editor -- --terminal
+cargo run --example editor -- --dump --size=110x32
+cargo run --example editor -- --window --size=110x32
+```
+
+默认尺寸 110×32 格。`Ctrl+S` 产生保存事件，`Ctrl+F`/`Ctrl+H` 搜索/替换，`F3`/`Shift+F3` 下一个/上一个匹配，`Ctrl+Z`/`Ctrl+Y` 撤销/重做，`Ctrl+/` 注释，`Alt+↑/↓` 移动行，`Shift+Alt+↓` 复制行，`Alt+/` 补全，`F9` 断点，`Tab`/`Shift+Tab` 缩进，`Esc` 关闭浮层或退出。
+
+所有示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
 - `--terminal` / `-t`：ANSI 终端后端；
@@ -356,6 +372,29 @@ input.set_viewport(40, 1);                    // 视口尺寸（字符格），�
 - 光标闪烁：`touch(ticks)` 重置计时，`cursor_visible(ticks, half_period)` 返回当前是否显示；编辑操作自动处理选区与视口。
 - 渲染辅助：`TextInputState::render(view, rect, ticks, &TextInputOptions::default()...)` 自动设置视口、清除背景（可选）、绘制文本/选区/placeholder/密码掩码、绘制 `CursorShape::{Block, Bar, Underline}` 闪烁光标，返回 `InputMetrics`（光标相对行/列与滚动偏移），并通过 `View::set_ime_position` 上报光标格，使中文等 IME 候选框跟随光标（自定义输入控件也可直接调用 `View::set_ime_position(col, row)`）。
 - IME 组合文本（preedit）：`set_composition(text)` / `clear_composition()` / `composition()` 在光标处内联显示输入法原始输入（不修改 `text()`），`TextInputOptions::composition_style` 默认为正文样式加下划线；组合期间隐藏 placeholder 与块光标，剩余文本右移，候选框锚定在组合文本末尾。原生窗口后端把 `GCS_COMPSTR` 作为 `Event::Composition(Some(text))` 投递、结束/清空投递 `None`，提交结果（`GCS_RESULTSTR`）转为普通 `Key::Char` 事件；示例 `examples/input.rs` 在 `Event::Composition` 中调用 `set_composition`。
+
+### 代码编辑器（`CodeEditorState`）
+
+`CodeEditorState` 是面向脚本编辑的字符网格编辑器状态与渲染器，不依赖第三方库，也不硬编码具体脚本语言：
+
+```rust
+use canvat::{CodeEditorOptions, CodeEditorState, CodeEditorStyle, SimpleLanguage};
+
+let mut editor = CodeEditorState::with_text("on start {\n    print(1);\n}\n");
+let lang = SimpleLanguage::new(["on", "start", "print"]).with_name("rxcan");
+let style = CodeEditorStyle::dark();
+// 在 App::draw 中：
+// let metrics = editor.render(view, area, &lang, &style, ticks);
+```
+
+- 编辑：多行文本、Unicode/CJK 光标、选区、复制/剪切/粘贴、IME 组合文本、撤销/重做（连续输入合并为同一组）、自动缩进、括号/引号自动配对与跳过、`Ctrl+/` 注释切换、`Alt+↑/↓` 移动行、`Shift+Alt+↓` 复制行、`Tab`/`Shift+Tab` 缩进/反缩进、`Home` 智能行首、`PageUp/PageDown` 等；
+- 视图：行号、当前行、断点 `●`、折叠 `▾`/`▸` 与 `…` 占位、调试行/诊断行背景、语法高亮、选区、闪烁光标、搜索匹配高亮、补全弹窗和签名提示；`render` 返回 `EditorMetrics`（gutter/code/cursor 矩形、滚动偏移、行列）；
+- 搜索/替换：`open_search(false/true)`（`Ctrl+F`/`Ctrl+H`）、查询/替换输入、大小写/整词选项、`search_next`/`search_prev`、`replace_current`/`replace_all`，搜索栏内可鼠标点击切换；
+- 折叠/诊断/断点：`toggle_fold`、`set_breakpoints`（`F9`/gutter 点击产生 `EditorEvent::BreakpointToggled`）、`set_diagnostics`、`set_debug_line`、`set_issue_line`、`reveal(line, col)`；
+- 语言适配：实现 `CodeLanguage` 提供 `highlight`（按行 `SyntaxSpan`）、`fold_range`（默认 `brace_fold_range` 花括号匹配）、`indent_for`、`comment_tokens`、`completions`（`CompletionContext` → `CompletionResult`）、`signature`、`outline`、`snippets`；`SimpleLanguage` 可直接用于 C 类脚本；
+- 事件：`handle_key` / `handle_mouse` 返回 `EditorOutcome`，通过 `drain_events()` 获取 `EditorEvent::{Changed, CursorMoved, SaveRequested, BreakpointToggled, CompletionAccepted, SearchChanged, FoldChanged}`；`has_popup()` 用于 `Esc`/`Tab` 优先级判断，`cursor_rect(rect)` 供应用绘制自定义签名/提示浮层；
+- 鼠标：点击定位、拖拽选区（`is_dragging()`）、双击选词、gutter 断点/折叠/行号点击、滚轮/横向滚轮滚动；
+- 样式：`CodeEditorStyle::{dark, light}` 含 gutter、选区、光标、调试/诊断、搜索、补全/签名及 `SyntaxStyles` 各类语法颜色；示例见 `examples/editor.rs`。
 - 单行模式下粘贴的换行转为空格，制表符转为 4 个空格；多行模式 `\r\n` / `\r` 归一为 `\n`。
 
 ### 布局与辅助类型
@@ -582,6 +621,7 @@ src/
   dialog.rs    ConfirmDialog 轻量确认框辅助
   table.rs     TableState / TableColumn / TableStyle 虚拟化表格原语
   input.rs     TextInputState 文本输入/编辑状态
+  editor.rs    CodeEditorState 代码编辑器状态、语言适配与渲染
   error.rs     Error / Result
   lines.rs     边界规则线 API
   vector.rs    矢量区域 API（VectorCanvas / Path / Fill / Stroke）
@@ -600,12 +640,14 @@ examples/
   roxy_like.rs ROXY-like 通信矩阵工作台 P0 验收示例
   p1.rs        P1 交互原语验收工作台（分栏/tooltip/二维滚动/字段/确认框）
   big_text.rs  大字图层演示（Fit/Stretch/CJK/背景/规则线覆盖）
+  editor.rs    代码编辑器演示（语法高亮/折叠/断点/搜索/补全/签名）
 assets/
   screenshot.png
   bilingual.png
   input.png
   widgets.png
   roxy_like.png
+  editor.png
   roxy_like.ico
 ```
 
@@ -622,6 +664,7 @@ assets/
 - 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
 - 终端后端鼠标事件只有字符格精度（`MouseEvent::x_frac` / `y_frac` 为 0），像素级平滑滚动条拖动仅在原生窗口后端可用。精确式触控板滚轮目前通过累积小 delta 为整步滚动并支持灵敏度配置，尚未提供亚字符平滑滚动/惯性或 `WM_POINTERWHEEL`/手势路径。
 - `Backdrop::Dim(alpha)` / `View::darken` 按比例压暗 RGB 颜色（不是逐像素 alpha 混合），覆盖单元格样式、边界规则线、矢量图层与大字图层在遮罩区域内的部分（部分覆盖的图层会拆分为裁剪片段）；需要完全不透明遮盖时使用 `Backdrop::Opaque(style)` / `Backdrop::OpaqueLocal(style)` / `View::cover`，它会清除遮罩内底层 cells、规则线、矢量与大字片段并用指定样式填充，随后绘制的模态内容不受影响；`OpaqueLocal` 只覆盖弹窗自身矩形，窗口外界面保持原色。
+- 代码编辑器 `CodeEditorState` 当前支持单选区/单光标（尚未实现多光标、软换行、正则搜索、迷你地图或 LSP）；多行编辑、语言高亮、折叠、补全、签名、诊断和断点由应用通过 `CodeLanguage` 适配。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
 
 ## 测试与开发

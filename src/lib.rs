@@ -83,6 +83,13 @@
 //!   ([`TextInputOptions`], [`CursorShape`], [`InputMetrics`]); the render
 //!   helper draws preedit inline at the caret and reports its anchor via
 //!   [`View::set_ime_position`] so IME candidate windows follow it.
+//! * **Code editor** — [`CodeEditorState`] is a grid-first script editor with
+//!   line numbers/gutters, breakpoints, diagnostics/debug lines, folding,
+//!   syntax highlighting spans, search/replace, completion popups, signature
+//!   hints, undo/redo, line operations, auto-indent/auto-pair, mouse
+//!   selection and `reveal(line, col)`. Language behaviour is injected via
+//!   [`CodeLanguage`]; [`SimpleLanguage`] covers C-like scripts with comments,
+//!   strings, numbers, keywords, function calls and brace folding.
 //! * **Excel-style grid lines** — [`View::hline`], [`View::vline`],
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and
@@ -159,6 +166,7 @@ pub mod buffer;
 pub mod color;
 pub mod controls;
 pub mod dialog;
+pub mod editor;
 pub mod error;
 pub mod field;
 pub mod image;
@@ -194,6 +202,13 @@ pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
 pub use controls::{MultiSelectState, PopupStyle, SelectPopupLayout, SelectState};
 pub use dialog::{ConfirmDialog, DialogLayout, DialogOutcome, DialogStyle};
+pub use editor::{
+    CodeEditorOptions, CodeEditorState, CodeEditorStyle, CodeLanguage, CommentTokens,
+    CompletionContext, CompletionItem, CompletionResult, Diagnostic, DiagnosticSeverity,
+    EditorEvent, EditorMetrics, EditorOutcome, LineCol, OutlineItem, OutlineKind, SearchMatch,
+    SearchOptions, SignatureContext, SignatureHelp, SimpleLanguage, Snippet, SyntaxKind,
+    SyntaxSpan, SyntaxStyles, brace_fold_range,
+};
 pub use error::{Error, Result};
 pub use field::{
     FieldLayout, FieldStyle, NumericError, NumericFieldState, TextFieldState,

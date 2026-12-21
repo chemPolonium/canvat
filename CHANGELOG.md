@@ -3,6 +3,26 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **Code editor** (`editor.rs`): `CodeEditorState` / `CodeEditorOptions` /
+  `CodeEditorStyle` provide a zero-dependency grid-first script editor with
+  line-number, breakpoint and fold gutters, current/debug/issue lines,
+  syntax-highlight spans, search/replace bar (`Ctrl+F`/`Ctrl+H`, literal
+  case/whole-word matching, replace current/all), completion popup (`Alt+/`,
+  arrow/Enter/Tab/Esc), signature hints, undo/redo with typing coalescing,
+  auto-indent, bracket/quote pairing and skip-over, `Ctrl+/` comment toggle,
+  `Tab`/`Shift+Tab` indentation, `Alt+↑/↓` move line, `Shift+Alt+↓` duplicate
+  line, mouse click/drag/double-click selection, wheel scrolling, IME preedit
+  rendering and `reveal(line, col)`. Language behaviour is injected through
+  `CodeLanguage` (`highlight`, `indent_for`, `fold_range`, `comment_tokens`,
+  `completions`, `signature`, `outline`, `snippets`); `SimpleLanguage`
+  implements C-like highlighting and `brace_fold_range`; `SyntaxKind` /
+  `SyntaxSpan` / `SyntaxStyles` model token categories; `EditorEvent` /
+  `EditorOutcome` / `EditorMetrics` expose editor events and geometry; added
+  `examples/editor.rs` and `assets/editor.png`.
+
 ## v0.6.0
 
 ### Added
