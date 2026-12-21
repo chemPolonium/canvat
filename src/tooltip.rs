@@ -457,7 +457,10 @@ mod tests {
             alt: false,
             shift: false,
         };
-        assert!(matches!(stack.route_mouse(outside), OverlayRoute::Closed(_)));
+        assert!(matches!(
+            stack.route_mouse(outside),
+            OverlayRoute::ClosedPassThrough(_)
+        ));
         assert!(tip.sync(1, bounds, &mut stack));
         assert!(!tip.is_visible());
         assert_eq!(tip.target(), None);

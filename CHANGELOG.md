@@ -5,6 +5,26 @@ are allowed and expected between releases.
 
 ## Unreleased
 
+### Added
+- **Modal masks cover rules and vector layers**: `View::darken` now scales
+  cell foreground/background colors, boundary rule colors (`h_rules` /
+  `v_rules`) and existing vector layer fills/strokes covered by the mask
+  rectangle. Partially covered vector layers are split into clipped pieces so
+  only the intersection is darkened; content drawn after `darken` (such as
+  the modal's own scrollbars/rules/vectors) keeps full brightness. `Color`
+  default constants are centralized for cells, rules and vectors.
+- **Tooltip pass-through**: `OverlayPolicy::pass_through` (default `true` for
+  `OverlayPolicy::tooltip()`, `false` for popups/modals) and
+  `OverlayRoute::ClosedPassThrough(ClosedLayer)` let the dismissing outside
+  Down/wheel/Drag event continue to lower layers/base after closing a
+  tooltip, so the first click selects the target row. Inside-tooltip clicks
+  still route only to the tooltip layer; popups/menus keep consuming outside
+  clicks. `examples/p1.rs` and `examples/roxy_like.rs` route through remaining
+  layers/base after pass-through closes.
+- **Resize pointer shapes**: `PointerShape::ResizeHorizontal` / `ResizeVertical`
+  mapped to Win32 `IDC_SIZEWE` / `IDC_SIZENS` for splitters and column
+  resizing; `examples/p1.rs` uses them over dividers and header resize handles.
+
 ### Changed
 - `TooltipStyle` gains `border: Line`; `TooltipState::render` draws an outer
   boundary rule around the tooltip and always renders tooltip text in normal

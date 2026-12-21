@@ -61,6 +61,11 @@ pub struct OverlayPolicy {
     pub close_on_resize: bool,
     /// Close when the window loses focus.
     pub close_on_blur: bool,
+    /// When an outside press/wheel closes the layer, return
+    /// [`OverlayRoute::ClosedPassThrough`] so the caller can continue routing
+    /// the same event to lower layers/base. Default `false` for popups and
+    /// modals; `true` for tooltips so the first click is never swallowed.
+    pub pass_through: bool,
 }
 
 impl OverlayPolicy {
@@ -72,6 +77,7 @@ impl OverlayPolicy {
             close_on_escape: true,
             close_on_resize: false,
             close_on_blur: false,
+            pass_through: false,
         }
     }
 
@@ -83,13 +89,21 @@ impl OverlayPolicy {
             close_on_escape: true,
             close_on_resize: true,
             close_on_blur: true,
+            pass_through: false,
         }
     }
 
-    /// Default policy for a tooltip: transient, closes on outside click,
-    /// `Esc`, resize and blur.
+    /// Default policy for a tooltip: transient, closes on outside
+    /// press/wheel/drag, `Esc`, resize and blur, and passes the dismissing
+    /// outside event through to the base/lower layers (`pass_through = true`).
     pub const fn tooltip() -> Self {
-        Self::popup()
+        Self {
+            close_on_outside: true,
+            close_on_escape: true,
+            close_on_resize: true,
+            close_on_blur: true,
+            pass_through: true,
+        }
     }
 
     /// Default policy for an overlay kind.
@@ -122,6 +136,13 @@ impl OverlayPolicy {
     /// Set `close_on_blur`.
     pub const fn close_on_blur(mut self, enabled: bool) -> Self {
         self.close_on_blur = enabled;
+        self
+    }
+
+    /// Set whether closing on an outside event also passes that event through
+    /// to lower layers/base.
+    pub const fn pass_through(mut self, enabled: bool) -> Self {
+        self.pass_through = enabled;
         self
     }
 }
@@ -237,7 +258,13 @@ pub enum OverlayRoute<F = ()> {
     /// A modal or overlay consumed the event without changing layer state.
     Consumed,
     /// The top layer was dismissed by this event; restore focus if requested.
+    /// The event is consumed by the layer stack (popup/menu behavior).
     Closed(ClosedLayer<F>),
+    /// The top layer was dismissed by this event and the same event must
+    /// continue to lower layers/base (tooltip pass-through behavior). Handle
+    /// the closed-layer info, then route the same event again or deliver it
+    /// to the base UI.
+    ClosedPassThrough(ClosedLayer<F>),
 }
 
 impl<F> OverlayRoute<F> {
@@ -254,10 +281,11 @@ impl<F> OverlayRoute<F> {
         }
     }
 
-    /// The closed-layer information, if this route dismissed a layer.
+    /// The closed-layer information, if this route dismissed a layer (either
+    /// [`OverlayRoute::Closed`] or [`OverlayRoute::ClosedPassThrough`]).
     pub fn closed(&self) -> Option<&ClosedLayer<F>> {
         match self {
-            OverlayRoute::Closed(c) => Some(c),
+            OverlayRoute::Closed(c) | OverlayRoute::ClosedPassThrough(c) => Some(c),
             _ => None,
         }
     }
@@ -460,8 +488,11 @@ impl<F> LayerStack<F> {
     }
 
     /// Route a mouse event. The top layer receives events inside its rect;
-    /// a non-move event outside dismisses it when `close_on_outside` is set or
-    /// is consumed when a modal is open.
+    /// a non-move event outside dismisses it when `close_on_outside` is set:
+    /// popups/modals return [`OverlayRoute::Closed`], while pass-through
+    /// layers (tooltips) return [`OverlayRoute::ClosedPassThrough`] so the
+    /// same event can be delivered to lower layers/base. Without a dismissal
+    /// the event is consumed when a modal is open.
     pub fn route_mouse(&mut self, event: MouseEvent) -> OverlayRoute<F> {
         let Some(top) = self.layers.last() else {
             return OverlayRoute::Base;
@@ -479,10 +510,15 @@ impl<F> LayerStack<F> {
         let dismissing_kind = matches!(
             event.kind,
             MouseKind::Down(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
-        );
+        ) || (top.kind == OverlayKind::Tooltip && matches!(event.kind, MouseKind::Drag(_)));
         if dismissing_kind && top.policy.close_on_outside {
+            let pass_through = top.policy.pass_through;
             let closed = self.close_top().expect("top layer exists");
-            return OverlayRoute::Closed(closed);
+            return if pass_through {
+                OverlayRoute::ClosedPassThrough(closed)
+            } else {
+                OverlayRoute::Closed(closed)
+            };
         }
         if self.has_modal() {
             OverlayRoute::Consumed
@@ -548,6 +584,7 @@ mod tests {
     use crate::app::MouseButton;
     use crate::buffer::Buffer;
     use crate::color::Color;
+    use crate::lines::Line;
     use crate::style::Style;
 
     fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
@@ -671,6 +708,72 @@ mod tests {
     }
 
     #[test]
+    fn tooltip_outside_events_pass_through_while_popups_consume() {
+        let bounds = Rect::new(0, 0, 40, 12);
+        let mut stack: LayerStack<()> = LayerStack::new();
+        let anchor = Rect::new(14, 4, 4, 1);
+        let tooltip = stack.open(
+            bounds,
+            OverlaySpec::tooltip(anchor, (10, 2), PopupPlacement::Below).gap(1),
+            None,
+        );
+        let tip_rect = stack.get(tooltip).unwrap().rect;
+        let outside = mouse(tip_rect.right() + 1, 0, MouseKind::Down(MouseButton::Left));
+        match stack.route_mouse(outside) {
+            OverlayRoute::ClosedPassThrough(c) => {
+                assert_eq!(c.layer, tooltip);
+                assert_eq!(c.kind, OverlayKind::Tooltip);
+            }
+            other => panic!("expected ClosedPassThrough, got {other:?}"),
+        }
+        assert!(stack.is_empty());
+        // Re-routing the same event now reaches base.
+        assert_eq!(stack.route_mouse(outside), OverlayRoute::Base);
+
+        // Outside wheel and drag also close + pass through.
+        for kind in [
+            MouseKind::ScrollDown,
+            MouseKind::Drag(MouseButton::Left),
+        ] {
+            let id = stack.open(
+                bounds,
+                OverlaySpec::tooltip(anchor, (10, 2), PopupPlacement::Below).gap(1),
+                None,
+            );
+            let event = mouse(0, 0, kind);
+            match stack.route_mouse(event) {
+                OverlayRoute::ClosedPassThrough(c) => assert_eq!(c.layer, id),
+                other => panic!("expected ClosedPassThrough for {kind:?}, got {other:?}"),
+            }
+            assert_eq!(stack.route_mouse(event), OverlayRoute::Base);
+        }
+
+        // A click on the tooltip itself routes to the tooltip layer (not
+        // pass-through), so the application can close it without clicking
+        // through to underlying content.
+        let id = stack.open(
+            bounds,
+            OverlaySpec::tooltip(anchor, (10, 2), PopupPlacement::Below).gap(1),
+            None,
+        );
+        let inside = mouse(tip_rect.x, tip_rect.y, MouseKind::Down(MouseButton::Left));
+        assert_eq!(stack.route_mouse(inside), OverlayRoute::Layer(id));
+
+        // Popups keep close-on-outside without pass-through.
+        stack.clear();
+        let popup = stack.open(
+            bounds,
+            OverlaySpec::popup(anchor, (10, 2), PopupPlacement::Below),
+            None,
+        );
+        match stack.route_mouse(outside) {
+            OverlayRoute::Closed(c) => assert_eq!(c.layer, popup),
+            other => panic!("expected Closed for popup, got {other:?}"),
+        }
+        assert_eq!(stack.route_mouse(outside), OverlayRoute::Base);
+    }
+
+    #[test]
     fn paint_darkens_base_before_modal() {
         let bounds = Rect::new(0, 0, 10, 3);
         let mut buf = Buffer::new(10, 3);
@@ -695,5 +798,55 @@ mod tests {
         // Modal content is drawn on top at the centered rect x=4,y=1.
         assert_eq!(buf.cell(4, 1).ch, 'M');
         assert_eq!(buf.cell(4, 1).style.bg, Color::rgb(10, 20, 30));
+    }
+
+    #[test]
+    fn paint_darkens_base_rules_and_vectors_but_not_modal_vectors() {
+        use crate::vector::{Fill, VectorOp};
+        let bounds = Rect::new(0, 0, 12, 6);
+        let mut buf = Buffer::new(12, 6);
+        let base_vector_color = Color::rgb(100, 200, 80);
+        let modal_vector_color = Color::rgb(200, 120, 40);
+        let rule = Line::thin(Color::rgb(120, 100, 80));
+        {
+            let mut v = buf.view();
+            v.fill_bg(bounds, Color::rgb(100, 200, 100));
+            v.outline(Rect::new(1, 1, 10, 4), rule);
+            let mut c = v.vector(Rect::new(2, 2, 3, 2));
+            c.fill_rect(0.0, 0.0, 3.0, 2.0, Fill::new(base_vector_color));
+        }
+        let mut stack: LayerStack<()> = LayerStack::new();
+        stack.open(bounds, OverlaySpec::modal((4, 2)), None);
+        {
+            let mut v = buf.view();
+            stack.paint(&mut v, bounds, 0.5, |layer, view| {
+                let mut c = view.vector(layer.rect);
+                c.fill_rect(
+                    0.0,
+                    0.0,
+                    layer.rect.w as f32,
+                    layer.rect.h as f32,
+                    Fill::new(modal_vector_color),
+                );
+            });
+        }
+        assert_eq!(buf.cell(0, 3).style.bg, Color::rgb(50, 100, 50));
+        assert_eq!(
+            buf.horizontal_rule(1, 1).unwrap().color,
+            Color::rgb(60, 50, 40)
+        );
+        assert_eq!(buf.vectors().len(), 2);
+        // Base vector clipped inside the full-bounds mask: darkened.
+        match &buf.vectors()[0].ops[0] {
+            VectorOp::Fill { fill, .. } => {
+                assert_eq!(fill.color, Color::rgb(50, 100, 40));
+            }
+            other => panic!("unexpected op: {other:?}"),
+        }
+        // Modal vector drawn after darken(): keeps its original brightness.
+        match &buf.vectors()[1].ops[0] {
+            VectorOp::Fill { fill, .. } => assert_eq!(fill.color, modal_vector_color),
+            other => panic!("unexpected op: {other:?}"),
+        }
     }
 }

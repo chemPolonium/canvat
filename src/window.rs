@@ -119,7 +119,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCLIENT,
-    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_WAIT, IsZoomed, LoadCursorW, MINMAXINFO, MSG,
+    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT, IsZoomed,
+    LoadCursorW, MINMAXINFO, MSG,
     PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
     TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
@@ -2659,6 +2660,8 @@ impl<A: App> WindowState<A> {
             PointerShape::Hand => unsafe { LoadCursorW(ptr::null_mut(), IDC_HAND) },
             PointerShape::Crosshair => unsafe { LoadCursorW(ptr::null_mut(), IDC_CROSS) },
             PointerShape::Wait => unsafe { LoadCursorW(ptr::null_mut(), IDC_WAIT) },
+            PointerShape::ResizeHorizontal => unsafe { LoadCursorW(ptr::null_mut(), IDC_SIZEWE) },
+            PointerShape::ResizeVertical => unsafe { LoadCursorW(ptr::null_mut(), IDC_SIZENS) },
             PointerShape::Hidden => ptr::null_mut(),
         };
         unsafe {

@@ -522,6 +522,15 @@ impl P1App {
         if !(on_left || on_right || on_bottom || dragging) {
             return false;
         }
+        if on_left
+            || on_right
+            || self.splits.left.is_dragging()
+            || self.splits.right.is_dragging()
+        {
+            ctx.set_cursor(PointerShape::ResizeHorizontal);
+        } else {
+            ctx.set_cursor(PointerShape::ResizeVertical);
+        }
         let mut events = Vec::new();
         if let Some(ev) = self.splits.left.handle_mouse(geo.body, m) {
             events.push(ev);
@@ -586,8 +595,19 @@ impl P1App {
             || self.voltage.hit(geo.voltage_area, m.x, m.y);
         let over_button = geo.apply_button.contains(m.x, m.y);
         let over_help = geo.help_marker.contains(m.x, m.y);
+        let over_table_resize = if geo.table_area.contains(m.x, m.y) {
+            let layout = self.table.layout(geo.table_area);
+            matches!(
+                self.table.hit(&layout, m.x, m.y),
+                Some(TableHit::HeaderResize { .. })
+            )
+        } else {
+            false
+        };
         ctx.set_cursor(if over_field {
             PointerShape::IBeam
+        } else if over_table_resize {
+            PointerShape::ResizeHorizontal
         } else if over_button || over_help {
             PointerShape::Hand
         } else {
@@ -792,7 +812,8 @@ impl P1App {
                     match self.layers.route_key(ev.key) {
                         OverlayRoute::Base => {}
                         OverlayRoute::Consumed => return,
-                        OverlayRoute::Closed(closed) => {
+                        OverlayRoute::Closed(closed)
+                        | OverlayRoute::ClosedPassThrough(closed) => {
                             self.handle_closed(closed);
                             return;
                         }
@@ -812,13 +833,19 @@ impl P1App {
                 self.handle_base_key(ev, ctx);
             }
             Event::Mouse(m) => {
-                if !self.layers.is_empty() {
+                loop {
+                    if self.layers.is_empty() {
+                        break;
+                    }
                     match self.layers.route_mouse(m) {
-                        OverlayRoute::Base => {}
+                        OverlayRoute::Base => break,
                         OverlayRoute::Consumed => return,
                         OverlayRoute::Closed(closed) => {
                             self.handle_closed(closed);
                             return;
+                        }
+                        OverlayRoute::ClosedPassThrough(closed) => {
+                            self.handle_closed(closed);
                         }
                         OverlayRoute::Layer(id) => {
                             if self.dialog_layer == Some(id) {

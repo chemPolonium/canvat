@@ -1512,6 +1512,9 @@ impl RoxyLikeApp {
             return;
         }
         if self.tooltip_layer == Some(id) {
+            if matches!(m.kind, MouseKind::Down(_)) {
+                self.hide_tooltip();
+            }
             return;
         }
         if self.confirm_layer == Some(id) {
@@ -1827,7 +1830,8 @@ impl App for RoxyLikeApp {
                     match self.layers.route_key(ev.key) {
                         OverlayRoute::Base => {}
                         OverlayRoute::Consumed => return,
-                        OverlayRoute::Closed(closed) => {
+                        OverlayRoute::Closed(closed)
+                        | OverlayRoute::ClosedPassThrough(closed) => {
                             self.handle_closed(closed);
                             return;
                         }
@@ -1841,7 +1845,10 @@ impl App for RoxyLikeApp {
             }
             Event::Mouse(m) => {
                 let bounds = Rect::new(0, 0, ctx.width, ctx.height);
-                if !self.layers.is_empty() {
+                loop {
+                    if self.layers.is_empty() {
+                        break;
+                    }
                     match self.layers.route_mouse(m) {
                         OverlayRoute::Layer(id) => {
                             self.handle_layer_mouse(id, m, ctx);
@@ -1852,7 +1859,10 @@ impl App for RoxyLikeApp {
                             self.handle_closed(closed);
                             return;
                         }
-                        OverlayRoute::Base => {}
+                        OverlayRoute::ClosedPassThrough(closed) => {
+                            self.handle_closed(closed);
+                        }
+                        OverlayRoute::Base => break,
                     }
                 }
                 if ctx.width >= MIN_W && ctx.height >= MIN_H {

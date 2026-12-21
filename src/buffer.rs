@@ -392,6 +392,48 @@ impl Buffer {
         }
     }
 
+    fn darken_rules(&mut self, mask: Rect, factor: f32) {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let x0 = (mask.x as usize).min(w);
+        let x1 = (mask.right() as usize).min(w);
+        let y0 = (mask.y as usize).min(h);
+        let y1 = (mask.bottom() as usize).min(h);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        // Horizontal boundaries touching masked cells: top ..= bottom.
+        for by in y0..=y1 {
+            let row = by * w;
+            if row + w > self.h_rules.len() {
+                break;
+            }
+            for line in self.h_rules[row + x0..row + x1].iter_mut().flatten() {
+                line.color = crate::color::scale_color(
+                    line.color,
+                    crate::color::DEFAULT_RULE,
+                    factor,
+                );
+            }
+        }
+        // Vertical boundaries touching masked cells: left ..= right.
+        let b0 = x0.min(w);
+        let b1 = x1.min(w);
+        let stride = w + 1;
+        for row in y0..y1 {
+            let base = row * stride;
+            for bx in b0..=b1 {
+                if let Some(line) = self.v_rules.get_mut(base + bx).and_then(|r| r.as_mut()) {
+                    line.color = crate::color::scale_color(
+                        line.color,
+                        crate::color::DEFAULT_RULE,
+                        factor,
+                    );
+                }
+            }
+        }
+    }
+
     pub(crate) fn set_v_rules_range(&mut self, abs_x: u16, y0: u16, y1: u16, line: Line) {
         let stride = self.width as usize + 1;
         let ax = abs_x as usize;
@@ -742,12 +784,19 @@ impl<'a> View<'a> {
         }
     }
 
-    /// Multiply the RGB colors of every cell in `rect` by `factor`
+    /// Multiply the RGB colors of all content covered by `rect` by `factor`
     /// (`0.0` black, `1.0` unchanged), keeping characters and modifiers.
+    ///
+    /// Applies to cell foreground/background colors, boundary rules
+    /// (`h_rules` / `v_rules`) and existing vector layers in the covered area;
+    /// vector layers partially covered by the mask are split so only the
+    /// intersection is darkened. Content drawn after [`View::darken`] (for
+    /// example the modal dialog itself) is not affected.
     ///
     /// Useful for modal backdrop masks: dim the base frame, then draw the
     /// modal layer above it. `Color::Reset` resolves to the framework default
-    /// foreground/background before scaling so default-styled content dims too.
+    /// foreground/background/rule/vector colors before scaling so
+    /// default-styled content dims too.
     pub fn darken(&mut self, rect: Rect, factor: f32) {
         if !factor.is_finite() {
             return;
@@ -760,22 +809,27 @@ impl<'a> View<'a> {
         if r.is_empty() {
             return;
         }
-        let scale = |color: Color, fallback: (u8, u8, u8)| -> Color {
-            let (cr, cg, cb) = color.resolve(fallback);
-            Color::rgb(
-                (cr as f32 * f).round() as u8,
-                (cg as f32 * f).round() as u8,
-                (cb as f32 * f).round() as u8,
-            )
-        };
         let stride = self.buf.width as usize;
         for ly in r.y..r.bottom() {
             let base = (self.area.y + ly) as usize * stride + (self.area.x + r.x) as usize;
             for cell in &mut self.buf.cells[base..base + r.w as usize] {
-                cell.style.fg = scale(cell.style.fg, (226, 228, 232));
-                cell.style.bg = scale(cell.style.bg, (11, 13, 17));
+                cell.style.fg = crate::color::scale_color(cell.style.fg, crate::color::DEFAULT_FG, f);
+                cell.style.bg = crate::color::scale_color(cell.style.bg, crate::color::DEFAULT_BG, f);
             }
         }
+        let abs = Rect::new(
+            self.area.x + r.x,
+            self.area.y + r.y,
+            r.w,
+            r.h,
+        );
+        self.buf.darken_rules(abs, f);
+        let mut layers = std::mem::take(&mut self.buf.vectors);
+        let mut out = Vec::with_capacity(layers.len());
+        for layer in layers.drain(..) {
+            out.extend(layer.darkened_by(abs, f));
+        }
+        self.buf.vectors = out;
     }
 
     /// Fill `rect` using a callback that produces a cell for each position.
@@ -1117,5 +1171,56 @@ mod tests {
         assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(5, 6, 7));
         assert_eq!(buf.cell(2, 0).ch, 'c');
         assert!(buf.cell(2, 0).style.mods.contains(Mods::BOLD));
+    }
+
+    #[test]
+    fn darken_scales_cells_rules_and_partial_vectors() {
+        use crate::vector::{Fill, VectorOp};
+        let mut buf = Buffer::new(10, 5);
+        let (fill, rule) = (Color::rgb(100, 200, 80), Color::rgb(120, 100, 80));
+        {
+            let mut v = buf.view();
+            v.fill_bg(v.rect(), Color::rgb(100, 200, 100));
+            v.outline(Rect::new(0, 0, 10, 5), Line::thin(rule));
+            v.hline(0, 2, 10, Line::thin(rule));
+            let mut c = v.vector(Rect::new(3, 1, 5, 2));
+            c.fill_rect(0.0, 0.0, 5.0, 2.0, Fill::new(fill));
+        }
+        {
+            let mut v = buf.view();
+            v.darken(Rect::new(0, 0, 6, 5), 0.5);
+        }
+        // Cells inside vs outside the mask.
+        assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(50, 100, 50));
+        assert_eq!(buf.cell(7, 0).style.bg, Color::rgb(100, 200, 100));
+        // Rules: segments under the mask are scaled, outside ones untouched.
+        assert_eq!(
+            buf.horizontal_rule(0, 0).unwrap().color,
+            Color::rgb(60, 50, 40)
+        );
+        assert_eq!(buf.horizontal_rule(7, 0).unwrap().color, rule);
+        assert_eq!(
+            buf.vertical_rule(0, 2).unwrap().color,
+            Color::rgb(60, 50, 40)
+        );
+        assert_eq!(buf.vertical_rule(10, 2).unwrap().color, rule);
+        // Partially covered vector layer is split: one untouched piece and
+        // one darkened piece.
+        assert_eq!(buf.vectors().len(), 2);
+        let pieces = buf.vectors();
+        assert!(pieces.iter().any(|l| l.clip() == Rect::new(6, 1, 2, 2)));
+        assert!(pieces.iter().any(|l| l.clip() == Rect::new(3, 1, 3, 2)));
+        for layer in pieces {
+            let color = match &layer.ops[0] {
+                VectorOp::Fill { fill, .. } => fill.color,
+                other => panic!("unexpected op: {other:?}"),
+            };
+            let expected = if layer.clip().x == 6 {
+                fill
+            } else {
+                Color::rgb(50, 100, 40)
+            };
+            assert_eq!(color, expected);
+        }
     }
 }

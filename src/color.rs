@@ -51,6 +51,23 @@ impl Color {
     }
 }
 
+pub(crate) const DEFAULT_FG: (u8, u8, u8) = (226, 228, 232);
+pub(crate) const DEFAULT_BG: (u8, u8, u8) = (11, 13, 17);
+pub(crate) const DEFAULT_RULE: (u8, u8, u8) = (100, 112, 132);
+pub(crate) const DEFAULT_VECTOR_COLOR: (u8, u8, u8) = (230, 232, 236);
+
+/// Scale a color's resolved RGB components by `factor` (`0..=1`), resolving
+/// `Color::Reset` through `fallback` first (used by darkening masks).
+pub(crate) fn scale_color(color: Color, fallback: (u8, u8, u8), factor: f32) -> Color {
+    let (r, g, b) = color.resolve(fallback);
+    let f = factor.clamp(0.0, 1.0);
+    Color::rgb(
+        (r as f32 * f).round() as u8,
+        (g as f32 * f).round() as u8,
+        (b as f32 * f).round() as u8,
+    )
+}
+
 /// The standard xterm 256-color palette.
 pub const fn xterm_256(index: u8) -> (u8, u8, u8) {
     const BASE: [(u8, u8, u8); 16] = [

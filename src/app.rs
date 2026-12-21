@@ -241,6 +241,12 @@ pub enum PointerShape {
     Crosshair,
     /// Busy/wait pointer.
     Wait,
+    /// Horizontal resize pointer (left-right arrows) for vertical dividers
+    /// and table column resizing (`IDC_SIZEWE`).
+    ResizeHorizontal,
+    /// Vertical resize pointer (up-down arrows) for horizontal dividers/row
+    /// resizing (`IDC_SIZENS`).
+    ResizeVertical,
     /// Hide the system pointer over the window.
     Hidden,
 }

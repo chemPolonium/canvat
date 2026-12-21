@@ -37,7 +37,7 @@
 //! and cell glyphs, so text printed on top of a vector region stays readable.
 
 use crate::buffer::View;
-use crate::color::Color;
+use crate::color::{Color, DEFAULT_VECTOR_COLOR, scale_color};
 use crate::rect::Rect;
 
 /// A solid fill paint for vector shapes.
@@ -207,6 +207,85 @@ impl VectorLayer {
     /// Number of drawing operations in the layer.
     pub fn op_count(&self) -> usize {
         self.ops.len()
+    }
+
+    /// Return this layer darkened by `factor` inside the absolute-cell `mask`
+    /// rectangle, keeping the parts outside the mask unchanged.
+    ///
+    /// Fully covered layers just have their fill/stroke RGB colors scaled
+    /// (resolving `Color::Reset` to the default vector color first); partially
+    /// covered layers are split into clipped pieces so only the intersection
+    /// is darkened.
+    pub(crate) fn darkened_by(self, mask: Rect, factor: f32) -> Vec<VectorLayer> {
+        let hit = self.clip.intersect(mask);
+        if hit.is_empty() {
+            return vec![self];
+        }
+        if hit == self.clip {
+            let mut layer = self;
+            darken_ops(&mut layer.ops, factor);
+            return vec![layer];
+        }
+        let VectorLayer {
+            rect,
+            clip: c,
+            viewbox,
+            ops,
+        } = self;
+        let mut out = Vec::with_capacity(5);
+        let mut push = |clip: Rect, ops: Vec<VectorOp>| {
+            if !clip.is_empty() {
+                out.push(VectorLayer {
+                    rect,
+                    clip,
+                    viewbox,
+                    ops,
+                });
+            }
+        };
+        if hit.y > c.y {
+            push(
+                Rect::new(c.x, c.y, c.w, hit.y - c.y),
+                ops.clone(),
+            );
+        }
+        if hit.bottom() < c.bottom() {
+            push(
+                Rect::new(c.x, hit.bottom(), c.w, c.bottom() - hit.bottom()),
+                ops.clone(),
+            );
+        }
+        if hit.x > c.x {
+            push(Rect::new(c.x, hit.y, hit.x - c.x, hit.h), ops.clone());
+        }
+        if hit.right() < c.right() {
+            push(
+                Rect::new(hit.right(), hit.y, c.right() - hit.right(), hit.h),
+                ops.clone(),
+            );
+        }
+        let mut dark_ops = ops;
+        darken_ops(&mut dark_ops, factor);
+        out.push(VectorLayer {
+            rect,
+            clip: hit,
+            viewbox,
+            ops: dark_ops,
+        });
+        out
+    }
+}
+
+fn darken_ops(ops: &mut [VectorOp], factor: f32) {
+    for op in ops {
+        match op {
+            VectorOp::Fill { fill, .. } => {
+                fill.color = scale_color(fill.color, DEFAULT_VECTOR_COLOR, factor);
+            }
+            VectorOp::Stroke { stroke, .. } => {
+                stroke.color = scale_color(stroke.color, DEFAULT_VECTOR_COLOR, factor);
+            }
+        }
     }
 }
 
