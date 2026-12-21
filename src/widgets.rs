@@ -700,8 +700,9 @@ impl ScrollAreaState {
     }
 
     /// Scroll from a wheel event: `ScrollUp`/`ScrollDown` scroll vertically by
-    /// `step` cells, or horizontally when `Shift` is held. Returns `true` if
-    /// either offset changed.
+    /// `step` cells, or horizontally when `Shift` is held; `ScrollLeft` /
+    /// `ScrollRight` scroll horizontally. Returns `true` if either offset
+    /// changed.
     pub fn handle_wheel(&mut self, event: MouseEvent, step: u16) -> bool {
         let step = step.max(1) as i32;
         match event.kind {
@@ -709,6 +710,8 @@ impl ScrollAreaState {
             MouseKind::ScrollDown if event.shift => self.scroll_x_by(step),
             MouseKind::ScrollUp => self.scroll_y_by(-step),
             MouseKind::ScrollDown => self.scroll_y_by(step),
+            MouseKind::ScrollLeft => self.scroll_x_by(-step),
+            MouseKind::ScrollRight => self.scroll_x_by(step),
             _ => false,
         }
     }
@@ -840,7 +843,13 @@ impl ScrollAreaState {
             }
         }
         if area.contains(event.x, event.y) {
-            if matches!(event.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            if matches!(
+                event.kind,
+                MouseKind::ScrollUp
+                    | MouseKind::ScrollDown
+                    | MouseKind::ScrollLeft
+                    | MouseKind::ScrollRight
+            ) {
                 return self.handle_wheel(event, 1);
             }
             if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
@@ -2397,6 +2406,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         }
     }
 
@@ -2815,6 +2826,13 @@ mod tests {
         wheel.shift = true;
         assert!(s.handle_wheel(wheel, 3));
         assert_eq!(s.offset(), (3, 1));
+        // Horizontal wheel events scroll directly.
+        let mut hwheel = mouse(5, 2, MouseKind::ScrollRight);
+        assert!(s.handle_mouse(area, hwheel));
+        assert_eq!(s.offset(), (4, 1));
+        hwheel.kind = MouseKind::ScrollLeft;
+        assert!(s.handle_wheel(hwheel, 2));
+        assert_eq!(s.offset(), (2, 1));
         assert!(!s.handle_mouse(Rect::new(30, 30, 5, 5), wheel));
 
         assert!(s.scroll_to(30, 10));

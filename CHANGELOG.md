@@ -6,6 +6,7 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **Precision-touchpad wheel input**: the window backend now handles `WM_MOUSEWHEEL` and `WM_MOUSEHWHEEL`, accumulates high-resolution small wheel deltas into whole scroll steps (preserving the fractional remainder) and supports configurable sensitivity via `WindowConfig::wheel_lines_per_notch(f32)` (default `1.0`, clamped `0.01..=16.0`). `MouseKind` gains `ScrollLeft` / `ScrollRight`; `MouseEvent` gains `wheel_x` / `wheel_y` (standard 120-unit wheel deltas) and `wheel_notches_x()` / `wheel_notches_y()`. `ScrollAreaState` and `TableState` handle horizontal wheel events, and the terminal backend maps crossterm horizontal scroll events to `ScrollLeft` / `ScrollRight`.
 - **Big-text layers** (`big_text.rs`): `View::big_text(rect, text, style,
   &BigTextOptions)` and `View::big_text_scaled(x, y, text, scale, style)` add
   grid-anchored `BigTextLayer`s covering an explicit cell rectangle (for

@@ -519,6 +519,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         }
     }
 

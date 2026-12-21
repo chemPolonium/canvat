@@ -579,7 +579,11 @@ impl<F> LayerStack<F> {
         }
         let dismissing_kind = matches!(
             event.kind,
-            MouseKind::Down(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
+            MouseKind::Down(_)
+                | MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight
         ) || (top.kind == OverlayKind::Tooltip && matches!(event.kind, MouseKind::Drag(_)));
         if dismissing_kind && top.policy.close_on_outside {
             let pass_through = top.policy.pass_through;
@@ -670,6 +674,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         }
     }
 

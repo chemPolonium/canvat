@@ -142,6 +142,10 @@ pub enum MouseKind {
     ScrollUp,
     /// Wheel scrolled down.
     ScrollDown,
+    /// Horizontal wheel scrolled left.
+    ScrollLeft,
+    /// Horizontal wheel scrolled right.
+    ScrollRight,
 }
 
 /// A mouse event in cell coordinates with optional sub-cell precision.
@@ -175,6 +179,18 @@ pub struct MouseEvent {
     pub alt: bool,
     /// Shift pressed.
     pub shift: bool,
+    /// Signed horizontal wheel delta in standard wheel units (`120` = one
+    /// notch; positive scrolls right). `0` for non-wheel events. Discrete
+    /// [`MouseKind::ScrollLeft`] / [`MouseKind::ScrollRight`] events carry
+    /// `±120`; precision-touchpad deltas are accumulated by the backend into
+    /// whole steps using [`WindowConfig::wheel_lines_per_notch`](crate::WindowConfig::wheel_lines_per_notch).
+    pub wheel_x: i16,
+    /// Signed vertical wheel delta in standard wheel units (`120` = one notch;
+    /// positive scrolls up/forward). `0` for non-wheel events. Discrete
+    /// [`MouseKind::ScrollUp`] / [`MouseKind::ScrollDown`] events carry
+    /// `±120`; precision-touchpad deltas are accumulated by the backend into
+    /// whole steps using [`WindowConfig::wheel_lines_per_notch`](crate::WindowConfig::wheel_lines_per_notch).
+    pub wheel_y: i16,
 }
 
 impl MouseEvent {
@@ -186,6 +202,16 @@ impl MouseEvent {
     /// Precise vertical cell-space coordinate (`y + y_frac / 256`).
     pub fn fy(&self) -> f32 {
         self.y as f32 + self.y_frac as f32 / 256.0
+    }
+
+    /// Horizontal wheel delta in notches (`wheel_x / 120`, positive right).
+    pub fn wheel_notches_x(&self) -> f32 {
+        self.wheel_x as f32 / 120.0
+    }
+
+    /// Vertical wheel delta in notches (`wheel_y / 120`, positive up).
+    pub fn wheel_notches_y(&self) -> f32 {
+        self.wheel_y as f32 / 120.0
     }
 }
 

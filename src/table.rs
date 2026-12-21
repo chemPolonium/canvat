@@ -1001,6 +1001,14 @@ impl TableState {
                     };
                     return changed.then_some(TableEvent::Scrolled);
                 }
+                MouseKind::ScrollLeft => {
+                    let changed = self.scroll_h_by(-1);
+                    return changed.then_some(TableEvent::Scrolled);
+                }
+                MouseKind::ScrollRight => {
+                    let changed = self.scroll_h_by(1);
+                    return changed.then_some(TableEvent::Scrolled);
+                }
                 _ => {}
             }
         }
@@ -1361,6 +1369,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         }
     }
 
@@ -1526,6 +1536,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         };
         assert_eq!(
             table.handle_mouse(area, drag),
@@ -1608,6 +1620,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         };
         for _ in 0..20 {
             table.handle_mouse(area, wheel);
@@ -1651,6 +1665,8 @@ mod tests {
             ctrl: false,
             alt: false,
             shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
         };
         assert_eq!(table.handle_mouse(area, wheel), Some(TableEvent::Scrolled));
         assert_eq!(table.row_offset(), 1);
@@ -1662,6 +1678,25 @@ mod tests {
         };
         assert_eq!(
             table.handle_mouse(area, shift_wheel),
+            Some(TableEvent::Scrolled)
+        );
+        assert_eq!(table.h_scroll(), 1);
+        // Horizontal wheel scrolls columns without Shift.
+        let right_wheel = MouseEvent {
+            kind: MouseKind::ScrollRight,
+            ..wheel
+        };
+        assert_eq!(
+            table.handle_mouse(area, right_wheel),
+            Some(TableEvent::Scrolled)
+        );
+        assert_eq!(table.h_scroll(), 2);
+        let left_wheel = MouseEvent {
+            kind: MouseKind::ScrollLeft,
+            ..wheel
+        };
+        assert_eq!(
+            table.handle_mouse(area, left_wheel),
             Some(TableEvent::Scrolled)
         );
         assert_eq!(table.h_scroll(), 1);

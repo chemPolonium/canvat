@@ -24,7 +24,7 @@
 //! * **List/scroll state** — [`ScrollState`] and [`ListState`] for selection,
 //!   viewport ranges, scrolling, mouse hit testing and scrollbar drawing, plus
 //!   [`ScrollAreaState`] for horizontal/vertical 2D scrolling (`Shift+wheel`,
-//!   scrollbar dragging and rendering on both axes). Built-in scrollbar
+//!   horizontal wheel, scrollbar dragging and rendering on both axes). Built-in scrollbar
 //!   rendering uses traditional rectangular pixel-vector scrollbars
 //!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
 //!   viewport/content on the native window backend; `*_chars` fallback
@@ -68,7 +68,10 @@
 //!   dynamic titles (`Context::set_title`), close interception
 //!   (`Event::CloseRequested` + `Context::cancel_close`), window icons,
 //!   startup maximized / geometry persistence ([`WindowPlacement`],
-//!   `WindowConfig::{maximized, placement, state_path}`),
+//!   `WindowConfig::{maximized, placement, state_path}`), high-resolution
+//!   wheel accumulation (`WindowConfig::wheel_lines_per_notch`, horizontal
+//!   [`MouseKind::ScrollLeft`] / [`MouseKind::ScrollRight`],
+//!   [`MouseEvent::wheel_x`] / [`MouseEvent::wheel_y`]),
 //!   thread-safe wake/repaint handles ([`RepaintHandle`] / [`Event::Wake`]) and
 //!   double-click click counts (`MouseEvent::clicks`).
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line

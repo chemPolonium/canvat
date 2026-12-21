@@ -440,7 +440,15 @@ fn convert_mouse(m: CtMouseEvent) -> Option<MouseEvent> {
         MouseEventKind::Moved => MouseKind::Move,
         MouseEventKind::ScrollUp => MouseKind::ScrollUp,
         MouseEventKind::ScrollDown => MouseKind::ScrollDown,
-        _ => return None,
+        MouseEventKind::ScrollLeft => MouseKind::ScrollLeft,
+        MouseEventKind::ScrollRight => MouseKind::ScrollRight,
+    };
+    let (wheel_x, wheel_y) = match kind {
+        MouseKind::ScrollUp => (0, 120),
+        MouseKind::ScrollDown => (0, -120),
+        MouseKind::ScrollLeft => (-120, 0),
+        MouseKind::ScrollRight => (120, 0),
+        _ => (0, 0),
     };
     Some(MouseEvent {
         x: m.column,
@@ -455,6 +463,8 @@ fn convert_mouse(m: CtMouseEvent) -> Option<MouseEvent> {
         ctrl: m.modifiers.contains(KeyModifiers::CONTROL),
         alt: m.modifiers.contains(KeyModifiers::ALT),
         shift: m.modifiers.contains(KeyModifiers::SHIFT),
+        wheel_x,
+        wheel_y,
     })
 }
 

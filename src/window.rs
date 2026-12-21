@@ -68,7 +68,11 @@
 //! [`WindowConfig::icon_resource`] load the window/taskbar icon;
 //! `WM_DROPFILES` delivers [`Event::FilesDropped`]; `WM_*DBLCLK` sets
 //! `MouseEvent::clicks = 2` and button presses capture the mouse until
-//! release; `Context::repaint_handle()` posts a coalesced wake message that
+//! release; `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL` deltas are accumulated so
+//! precision-touchpad high-resolution wheel messages emit whole scroll steps
+//! at a configurable rate (`WindowConfig::wheel_lines_per_notch`), including
+//! horizontal `ScrollLeft` / `ScrollRight` events;
+//! `Context::repaint_handle()` posts a coalesced wake message that
 //! dispatches [`Event::Wake`] and schedules a repaint from any thread.
 
 use std::cell::{Cell as StdCell, RefCell};
@@ -130,7 +134,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_RBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT,
+    WM_RBUTTONDOWN,
     WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT,
     WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
@@ -292,6 +297,9 @@ const DEFAULT_VECTOR_COLOR: (u8, u8, u8) = (230, 232, 236);
 const TEXT_CACHE_CAP: usize = 4096;
 const GEOM_CACHE_CAP: usize = 1024;
 const BIG_TEXT_CACHE_CAP: usize = 256;
+/// Standard Windows wheel notch delta (`WHEEL_DELTA`).
+const WHEEL_DELTA: f32 = 120.0;
+const WHEEL_DELTA_I16: i16 = 120;
 
 /// Preferred primary monospace families: Sarasa Fixed SC first (covers both
 /// Latin and CJK consistently); otherwise the Consolas-based chain with the
@@ -467,6 +475,12 @@ pub struct WindowConfig {
     /// Tick interval for [`Event::Tick`]. Default: 100 ms; a zero duration is
     /// treated as the default.
     pub tick_rate: Duration,
+    /// Number of scroll steps emitted per standard 120-unit wheel notch
+    /// (default `1.0`). Precision-touchpad wheel deltas smaller than a notch
+    /// are accumulated and emitted as whole steps, preserving the fractional
+    /// remainder. Values `<= 0` or non-finite fall back to `1.0`; values are
+    /// clamped to `0.01..=16.0`.
+    pub wheel_lines_per_notch: f32,
     /// Enable per-monitor DPI awareness (v2). Default: `true`.
     ///
     /// This is a process-wide setting that is applied when the window starts:
@@ -503,6 +517,7 @@ impl WindowConfig {
             icon_path: None,
             icon_resource: None,
             tick_rate: Duration::from_millis(100),
+            wheel_lines_per_notch: 1.0,
             dpi_aware: true,
         }
     }
@@ -591,6 +606,13 @@ impl WindowConfig {
     /// Set the tick interval.
     pub fn tick_rate(mut self, tick_rate: Duration) -> Self {
         self.tick_rate = tick_rate;
+        self
+    }
+
+    /// Set the number of scroll steps emitted per standard wheel notch
+    /// (default `1.0`). See [`WindowConfig::wheel_lines_per_notch`].
+    pub fn wheel_lines_per_notch(mut self, lines: f32) -> Self {
+        self.wheel_lines_per_notch = lines;
         self
     }
 }
@@ -780,6 +802,9 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         last_normal_rows: rows,
         last_maximized: start_maximized && !start_fullscreen,
         state_path: config.state_path.clone(),
+        wheel_lines_per_notch: normalized_wheel_lines(config.wheel_lines_per_notch),
+        wheel_acc_x: 0.0,
+        wheel_acc_y: 0.0,
         ime_pos: None,
         wake_pending,
         wake_hwnd,
@@ -3013,6 +3038,30 @@ fn effective_bg(style: Style) -> (u8, u8, u8) {
     }
 }
 
+/// Clamp/validate a configured wheel sensitivity.
+fn normalized_wheel_lines(lines: f32) -> f32 {
+    if lines.is_finite() && lines > 0.0 {
+        lines.clamp(0.01, 16.0)
+    } else {
+        1.0
+    }
+}
+
+/// Accumulate a signed raw wheel delta into whole scroll steps, preserving the
+/// fractional remainder in `acc`. Positive deltas produce positive steps.
+fn accumulate_wheel_steps(acc: &mut f32, delta: i16, lines_per_notch: f32) -> i32 {
+    if delta == 0 {
+        return 0;
+    }
+    *acc += delta as f32 * lines_per_notch / WHEEL_DELTA;
+    let steps = acc.trunc();
+    *acc -= steps;
+    if acc.abs() < 1e-6 {
+        *acc = 0.0;
+    }
+    steps as i32
+}
+
 // ---------------------------------------------------------------------------
 // Window state & message handling
 // ---------------------------------------------------------------------------
@@ -3055,6 +3104,11 @@ struct WindowState<A: App> {
     last_maximized: bool,
     /// Optional placement persistence path.
     state_path: Option<PathBuf>,
+    /// Scroll steps per standard wheel notch (clamped positive).
+    wheel_lines_per_notch: f32,
+    /// Fractional wheel step accumulators for vertical and horizontal wheels.
+    wheel_acc_x: f32,
+    wheel_acc_y: f32,
     /// Last IME anchor cell reported by the frame.
     ime_pos: Option<(u16, u16)>,
     /// Coalesces background wake requests.
@@ -3136,6 +3190,64 @@ impl<A: App> WindowState<A> {
         // Defer `App::draw` to `WM_PAINT`: multiple updates arriving before
         // the next paint are coalesced into a single frame build/render.
         self.mark_dirty();
+    }
+
+    /// Accumulate a raw wheel delta and dispatch whole-step wheel events,
+    /// preserving any fractional remainder for precision touchpads.
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_wheel(
+        &mut self,
+        horizontal: bool,
+        delta: i16,
+        x: u16,
+        y: u16,
+        x_frac: u8,
+        y_frac: u8,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    ) {
+        let lines = self.wheel_lines_per_notch;
+        let steps = if horizontal {
+            accumulate_wheel_steps(&mut self.wheel_acc_x, delta, lines)
+        } else {
+            accumulate_wheel_steps(&mut self.wheel_acc_y, delta, lines)
+        };
+        if steps == 0 {
+            return;
+        }
+        let sign = steps.signum() as i16;
+        let count = steps.unsigned_abs();
+        let (kind, wheel_x, wheel_y) = if horizontal {
+            let kind = if steps > 0 {
+                MouseKind::ScrollRight
+            } else {
+                MouseKind::ScrollLeft
+            };
+            (kind, sign * WHEEL_DELTA_I16, 0)
+        } else {
+            let kind = if steps > 0 {
+                MouseKind::ScrollUp
+            } else {
+                MouseKind::ScrollDown
+            };
+            (kind, 0, sign * WHEEL_DELTA_I16)
+        };
+        for _ in 0..count {
+            self.dispatch(Event::Mouse(MouseEvent {
+                x,
+                y,
+                x_frac,
+                y_frac,
+                kind,
+                clicks: 0,
+                ctrl,
+                alt,
+                shift,
+                wheel_x,
+                wheel_y,
+            }));
+        }
     }
 
     fn apply_cursor(&self) {
@@ -3656,10 +3768,12 @@ impl<A: App> WindowState<A> {
                     ctrl,
                     alt,
                     shift,
+                    wheel_x: 0,
+                    wheel_y: 0,
                 }));
                 0
             }
-            WM_MOUSEWHEEL => {
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                 let delta = ((wparam >> 16) & 0xFFFF) as u16 as i16;
                 if delta != 0 {
                     let (sx, sy) = lparam_point(lparam);
@@ -3670,22 +3784,17 @@ impl<A: App> WindowState<A> {
                     let (x, x_frac) = cell_coord_from_pixels(point.x, cell_w, self.cols);
                     let (y, y_frac) = cell_coord_from_pixels(point.y, cell_h, self.rows);
                     let (ctrl, alt, shift) = modifier_state();
-                    let kind = if delta > 0 {
-                        MouseKind::ScrollUp
-                    } else {
-                        MouseKind::ScrollDown
-                    };
-                    self.dispatch(Event::Mouse(MouseEvent {
+                    self.dispatch_wheel(
+                        msg == WM_MOUSEHWHEEL,
+                        delta,
                         x,
                         y,
                         x_frac,
                         y_frac,
-                        kind,
-                        clicks: 0,
                         ctrl,
                         alt,
                         shift,
-                    }));
+                    );
                 }
                 0
             }
@@ -4053,7 +4162,8 @@ fn is_cjk_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        CjkSizing, WindowConfig, WindowPlacement, is_cjk_char, nearest_cells, scaled_font_height,
+        CjkSizing, WindowConfig, WindowPlacement, accumulate_wheel_steps, is_cjk_char,
+        nearest_cells, normalized_wheel_lines, scaled_font_height,
     };
 
     #[test]
@@ -4078,7 +4188,8 @@ mod tests {
             })
             .state_path("window.state")
             .icon_path("app.ico")
-            .icon_resource(7);
+            .icon_resource(7)
+            .wheel_lines_per_notch(2.5);
         assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
         assert_eq!(cfg.cjk_font_family.as_deref(), Some("SimHei"));
         assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
@@ -4096,6 +4207,7 @@ mod tests {
             Some(std::path::Path::new("app.ico"))
         );
         assert_eq!(cfg.icon_resource, Some(7));
+        assert_eq!(cfg.wheel_lines_per_notch, 2.5);
         assert_eq!(CjkSizing::default(), CjkSizing::Fill);
         let defaults = WindowConfig::new("Test", 80, 24);
         assert!(defaults.font_family.is_none());
@@ -4108,6 +4220,47 @@ mod tests {
         assert!(defaults.state_path.is_none());
         assert!(defaults.icon_path.is_none());
         assert!(defaults.icon_resource.is_none());
+        assert_eq!(defaults.wheel_lines_per_notch, 1.0);
+    }
+
+    #[test]
+    fn wheel_accumulation_handles_precision_touchpad_deltas() {
+        assert_eq!(normalized_wheel_lines(0.0), 1.0);
+        assert_eq!(normalized_wheel_lines(f32::NAN), 1.0);
+        assert_eq!(normalized_wheel_lines(100.0), 16.0);
+        assert_eq!(normalized_wheel_lines(0.001), 0.01);
+
+        // A standard mouse notch is one step.
+        let mut acc = 0.0;
+        assert_eq!(accumulate_wheel_steps(&mut acc, 120, 1.0), 1);
+        assert_eq!(acc, 0.0);
+        // Fast multi-notch deltas produce multiple steps.
+        let mut acc = 0.0;
+        assert_eq!(accumulate_wheel_steps(&mut acc, 240, 1.0), 2);
+        assert_eq!(accumulate_wheel_steps(&mut acc, -360, 1.0), -3);
+        assert_eq!(acc, 0.0);
+
+        // Precision touchpad: many small deltas accumulate into whole steps.
+        let mut acc = 0.0;
+        for _ in 0..14 {
+            assert_eq!(accumulate_wheel_steps(&mut acc, 8, 1.0), 0);
+        }
+        assert_eq!(accumulate_wheel_steps(&mut acc, 8, 1.0), 1);
+        assert!(acc.abs() < 1e-4);
+
+        // Sensitivity scales steps per notch.
+        let mut acc = 0.0;
+        assert_eq!(accumulate_wheel_steps(&mut acc, 120, 2.0), 2);
+        let mut acc = 0.0;
+        assert_eq!(accumulate_wheel_steps(&mut acc, 120, 0.5), 0);
+        assert_eq!(accumulate_wheel_steps(&mut acc, 120, 0.5), 1);
+        assert_eq!(acc, 0.0);
+
+        // Fractional remainder is preserved across messages.
+        let mut acc = 0.0;
+        assert_eq!(accumulate_wheel_steps(&mut acc, 180, 1.0), 1);
+        assert_eq!(accumulate_wheel_steps(&mut acc, 60, 1.0), 1);
+        assert_eq!(acc, 0.0);
     }
 
     #[test]

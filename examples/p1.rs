@@ -697,7 +697,12 @@ impl P1App {
             }
             if matches!(
                 m.kind,
-                MouseKind::Down(_) | MouseKind::Up(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
+                MouseKind::Down(_)
+                    | MouseKind::Up(_)
+                    | MouseKind::ScrollUp
+                    | MouseKind::ScrollDown
+                    | MouseKind::ScrollLeft
+                    | MouseKind::ScrollRight
             ) {
                 return;
             }
