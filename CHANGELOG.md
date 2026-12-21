@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.6.0
 
 ### Added
 - **Table sorting three-state cycle & arrow indicators**: `TableState` now
