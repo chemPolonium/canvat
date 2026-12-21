@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.4.0
 
 ### Added
 - **Theme presets** (`theme.rs`): `Theme::dark()` / `Theme::light()` bundle
