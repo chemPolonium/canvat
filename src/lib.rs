@@ -148,6 +148,7 @@ pub mod split;
 pub mod style;
 pub mod table;
 pub mod text;
+pub mod theme;
 pub mod tooltip;
 pub mod widgets;
 
@@ -195,6 +196,7 @@ pub use text::{
     TextSpan, WhitespaceMode, WrapOptions, wrap_line_count, wrap_line_count_with,
     wrap_spans_line_count, wrap_text, wrap_text_with,
 };
+pub use theme::Theme;
 pub use tooltip::{TooltipState, TooltipStyle};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{

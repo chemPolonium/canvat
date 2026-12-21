@@ -14,8 +14,9 @@
 - **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle` + `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、模态暗化遮罩（同时覆盖单元格、边界规则线与矢量图层，模态自身内容保持原亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
-- **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、横/纵向滚动和内置滚动条、行/单元格选择、排序状态、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
+- **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、排序状态、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter`（Windows 原生打开/保存对话框，多选、过滤、默认扩展名、覆盖确认）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
+- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`；可直接使用或覆盖单个字段。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -373,9 +374,22 @@ if list.scrollbar_thumb().is_some() {
 
 `ScrollState` 可单独用于文档/任意长内容，提供 `scroll_to`、`scroll_by`、`ensure_visible`、`visible_range`、`scrollbar_thumb` 和 `draw_scrollbar`。
 
-宽表单/二维内容使用 `ScrollAreaState`：按字符格记录内容尺寸与视口尺寸，提供 `scroll_to` / `scroll_x_to` / `scroll_y_to` / `scroll_by` / `ensure_visible` / `visible_x_range` / `visible_y_range` / `to_content`、双轴 `v_scrollbar_thumb` / `h_scrollbar_thumb` / `draw_v_scrollbar` / `draw_h_scrollbar` / `render_scrollbars`，`handle_wheel` 在按住 `Shift` 时将滚轮映射到横轴，`handle_mouse(area, event)` 处理滚轮与滚动条点击/拖拽，`handle_key` 支持方向键/Page/Home/End。`TableState` 自身也内置按列对齐的横向滚动与 `Shift+滚轮`。
+宽表单/二维内容使用 `ScrollAreaState`：按字符格记录内容尺寸与视口尺寸，提供 `scroll_to` / `scroll_x_to` / `scroll_y_to` / `scroll_by` / `ensure_visible` / `visible_x_range` / `visible_y_range` / `to_content`、双轴 `v_scrollbar_thumb` / `h_scrollbar_thumb` / `draw_v_scrollbar` / `draw_h_scrollbar` / `render_scrollbars`，`handle_wheel` 在按住 `Shift` 时将滚轮映射到横轴，`handle_mouse(area, event)` 处理滚轮与滚动条点击/拖拽，`handle_key` 支持方向键/Page/Home/End。`TableState` 自身也内置按**字符格连续**横向滚动（`h_scroll` / `h_scroll_max` / `scroll_h_by` / `scroll_h_to` 与 `Shift+滚轮`），最大偏移为可滚列总宽减去可滚视口宽；拖拽/点击滚动条与内容逐格连续移动，左右边缘列按视口裁剪绘制，固定列保持不动。
 
 滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，示例 `p1` / `roxy_like` 已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
+
+### 主题预设
+
+`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle` 与 `popup: PopupStyle`。可直接传给按钮、表格、确认框、tooltip、表单字段和弹出菜单，也可以从预设开始修改单个字段。
+
+```rust
+use canvat::Theme;
+
+let theme = Theme::dark();
+button.render(view, rect, "OK", &theme.control);
+table.render_header(view, &layout, &theme.table);
+tooltip.render(view, &theme.tooltip);
+```
 
 ### 图形控件状态与渲染
 
@@ -415,7 +429,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **浮层栈** `LayerStack<F>`：`open(bounds, OverlaySpec::modal/popup/tooltip, restore_focus)` 按打开顺序叠放，`route_key` / `route_mouse` 只让最上层接收事件并处理 `Esc`、外部点击关闭（`OverlayPolicy` 同时可配置 resize/blur/`pass_through` 策略）；`OverlayRoute::{Closed, ClosedPassThrough}` 区分“关闭并消费”与“关闭后透传同一事件”，popup/modal 保持消费、tooltip 默认透传；`on_resize` / `on_blur` 返回被关闭层及 `restore_focus`；`place_overlay` 自动上下/左右翻转并夹取到窗口；`LayerStack::paint`（或应用自行遍历 `layers()`）在 modal 前调用 `View::darken` 绘制暗化遮罩，同时压暗遮罩矩形内的单元格、`h_rules`/`v_rules` 边界规则线和已绘制矢量图层（部分覆盖的矢量层拆分为裁剪片段），之后绘制的模态自身内容不受影响。
 - **下拉与清单** `SelectState` / `MultiSelectState`：`handle_mouse_field`、`handle_key`（输入过滤、`Up/Down/Home/End/PageUp/PageDown`、`Enter` 选择/勾选、`Esc`）、`handle_mouse_popup`、`popup_layout`（复用 `place_overlay`，靠底部自动上翻）与 `render_field` / `render_popup`；多选带 `summary(empty, all)` 摘要文本和 `checked_indices`。
 - **菜单** `MenuState`：`MenuItem::action(label).hint(...).disabled().danger()` 与 `MenuItem::separator()`；`layout` 自动边缘翻转；`handle_key`（`Up/Down/Home/End/PageUp/PageDown/Enter/Esc`、字母跳转）、`handle_mouse` 与 `render`。`MenuBarState` 管理顶部标题点击/悬停切换，`CommandPaletteState` 组合 `TextInputState` 查询与过滤命令行。
-- **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_header` / `render_scrollbars` 负责表头与滚动条，`set_fixed_columns(n)` 固定首列。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
+- **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_header` / `render_scrollbars` 负责表头与滚动条，`set_fixed_columns(n)` 固定首列。横向滚动按连续字符格偏移（`h_scroll()` / `h_scroll_max()` / `scroll_h_by(cells)` / `scroll_h_to(cells)`）工作，`column_rect` / `header_cell_rect` / `cell_rect` 会在视口两侧裁剪被部分遮挡的列，`ensure_col_visible` 按连续偏移把选中列滚入视口，横向滚动条 thumb 长度与拖动/滚轮都使用同一偏移比例。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
 - **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。
 - **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘（终端后端用 20 ms 轮询上限模拟唤醒），应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
 
@@ -506,6 +520,7 @@ src/
   menu.rs      MenuItem / MenuState / MenuBarState / CommandPaletteState
   overlay.rs   LayerStack 浮层栈、OverlayPolicy、place_overlay 定位
   scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助
+  theme.rs     Theme 高对比浅色/深色预设组合
   tooltip.rs   TooltipState 延迟换行 tooltip 与 overlay 集成
   split.rs     SplitState 可拖拽分栏/分隔条
   field.rs     TextFieldState / NumericFieldState 表单与数值字段辅助

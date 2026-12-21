@@ -3,6 +3,26 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **Theme presets** (`theme.rs`): `Theme::dark()` / `Theme::light()` bundle
+  high-contrast light/dark `ControlStyle`, `TableStyle`, `DialogStyle`,
+  `TooltipStyle`, `FieldStyle` and `PopupStyle` presets; `Theme::default()`
+  is the dark preset. Tooltip presets keep normal-weight text.
+
+### Changed
+- **Continuous table horizontal scrolling**: `TableState` now tracks a
+  continuous cell offset (`h_offset`) with `h_scroll()` / `h_scroll_max()`
+  (exact overflow `total_scrollable_width - scrollable_view_width`),
+  `scroll_h_by(cells)` and `scroll_h_to(cells)`; removed column-snapped
+  `scroll_h_columns` / `h_scroll_columns`. `column_span` / `column_rect` /
+  `header_cell_rect` / `cell_rect` clip partially visible columns at both
+  viewport edges while keeping fixed columns static; `ensure_col_visible`
+  scrolls continuously; Shift+wheel scrolls by cells; horizontal scrollbar
+  drag/render and character fallback map the same continuous offset to the
+  thumb length/movement.
+
 ## v0.3.1
 
 ### Added

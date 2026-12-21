@@ -243,7 +243,9 @@ pub struct TableState {
     selected_col: usize,
     sort: Option<SortState>,
     scroll: ScrollState,
-    h_col: usize,
+    /// Continuous horizontal scroll offset in cells across the scrollable
+    /// (non-fixed) columns.
+    h_offset: u16,
     row_height: u16,
     fixed_columns: usize,
     show_header: bool,
@@ -264,7 +266,7 @@ impl TableState {
             selected_col: 0,
             sort: None,
             scroll,
-            h_col: 0,
+            h_offset: 0,
             row_height: 1,
             fixed_columns: 0,
             show_header: true,
@@ -332,11 +334,11 @@ impl TableState {
         self.fixed_columns = self.fixed_columns.min(self.columns.len());
         if self.columns.is_empty() {
             self.selected_col = 0;
-            self.h_col = 0;
+            self.h_offset = 0;
         } else if self.selected_col >= self.columns.len() {
             self.selected_col = self.columns.len() - 1;
         }
-        self.clamp_h_col();
+        self.clamp_h_offset();
     }
 
     /// Number of data rows in the current filtered row set.
@@ -483,34 +485,27 @@ impl TableState {
         let changed = next != column.width;
         column.width = next;
         if changed {
-            self.clamp_h_col();
+            self.clamp_h_offset();
         }
         changed
     }
 
-    /// Horizontal scroll offset in cells (column-aligned).
+    /// Horizontal scroll offset in cells (continuous, not column-aligned).
     pub fn h_scroll(&self) -> u16 {
-        self.scroll_prefix(self.h_col)
+        self.h_offset.min(self.h_scroll_max())
     }
 
-    /// First visible scrollable column count (number of non-fixed columns
-    /// scrolled off to the left).
-    pub const fn h_scroll_columns(&self) -> usize {
-        self.h_col
-    }
-
-    /// Maximum horizontal scroll offset in cells.
+    /// Maximum horizontal scroll offset in cells: the overflow of the
+    /// scrollable columns beyond the scrollable viewport width.
     pub fn h_scroll_max(&self) -> u16 {
         let (prefixes, view_w, scrollable) = self.h_metrics();
         if scrollable == 0 || view_w == 0 {
             return 0;
         }
         let total = *prefixes.last().unwrap_or(&0);
-        if total <= view_w as u32 {
-            0
-        } else {
-            prefixes[scrollable.saturating_sub(1)].min(u16::MAX as u32) as u16
-        }
+        total
+            .saturating_sub(view_w as u32)
+            .min(u16::MAX as u32) as u16
     }
 
     fn h_metrics(&self) -> (Vec<u32>, u16, usize) {
@@ -530,75 +525,31 @@ impl TableState {
         (prefixes, view_w, scrollable)
     }
 
-    fn scroll_prefix(&self, k: usize) -> u16 {
-        let fixed_n = self.fixed_columns.min(self.columns.len());
-        let mut sum = 0u32;
-        for col in self.columns[fixed_n..]
-            .iter()
-            .take(k.min(self.columns.len().saturating_sub(fixed_n)))
-        {
-            sum = sum.saturating_add(col.width as u32);
-        }
-        sum.min(u16::MAX as u32) as u16
+    fn clamp_h_offset(&mut self) {
+        let max = self.h_scroll_max();
+        self.h_offset = self.h_offset.min(max);
     }
 
-    fn max_h_col(&self) -> usize {
-        let (prefixes, view_w, scrollable) = self.h_metrics();
-        if scrollable == 0 || view_w == 0 {
-            return 0;
-        }
-        let total = *prefixes.last().unwrap_or(&0);
-        if total <= view_w as u32 {
-            0
-        } else {
-            scrollable.saturating_sub(1)
-        }
-    }
-
-    fn clamp_h_col(&mut self) {
-        let max_k = self.max_h_col();
-        self.h_col = self.h_col.min(max_k);
-    }
-
-    /// Scroll horizontally by `delta` columns (positive reveals columns to the
-    /// right). Returns `true` if the offset changed.
-    pub fn scroll_h_columns(&mut self, delta: i32) -> bool {
-        if self.columns.is_empty() {
-            return false;
-        }
-        let max_k = self.max_h_col();
-        let next = (self.h_col as i64 + delta as i64).clamp(0, max_k as i64) as usize;
-        let changed = next != self.h_col;
-        self.h_col = next;
-        changed
-    }
-
-    /// Scroll horizontally by an approximate cell delta, snapping to columns.
+    /// Scroll horizontally by `delta_cells` cells (positive reveals content to
+    /// the right, continuous off-grid offset). Returns `true` if the offset
+    /// changed.
     pub fn scroll_h_by(&mut self, delta_cells: i32) -> bool {
         if delta_cells == 0 {
             return false;
         }
-        let step = delta_cells.signum();
-        self.scroll_h_columns(step)
+        let max = self.h_scroll_max();
+        let next = (self.h_offset as i64 + delta_cells as i64).clamp(0, max as i64) as u16;
+        let changed = next != self.h_offset;
+        self.h_offset = next;
+        changed
     }
 
-    /// Scroll horizontal offset directly to a column-aligned cell offset.
+    /// Scroll horizontally directly to a continuous cell offset (clamped to
+    /// `0..=h_scroll_max`). Returns `true` if the offset changed.
     pub fn scroll_h_to(&mut self, cells: u16) -> bool {
-        let (prefixes, _, scrollable) = self.h_metrics();
-        if scrollable == 0 {
-            return false;
-        }
-        let max_k = self.max_h_col();
-        let mut best = 0usize;
-        for (k, p) in prefixes.iter().enumerate().take(max_k + 1) {
-            if *p <= cells as u32 {
-                best = k;
-            } else {
-                break;
-            }
-        }
-        let changed = best != self.h_col;
-        self.h_col = best;
+        let next = cells.min(self.h_scroll_max());
+        let changed = next != self.h_offset;
+        self.h_offset = next;
         changed
     }
 
@@ -623,33 +574,27 @@ impl TableState {
             return;
         }
         let total = *prefixes.last().unwrap_or(&0);
-        if total <= view_w as u32 {
-            self.h_col = 0;
+        let max_off = total.saturating_sub(view_w as u32);
+        if max_off == 0 {
+            self.h_offset = 0;
             return;
         }
         let width = self.columns[col].width as u32;
         let start = prefixes[k];
-        let max_k = self.max_h_col();
-        let cur = self.h_col.min(max_k);
-        let cur_start = prefixes[cur];
-        if start >= cur_start && start + width <= cur_start + view_w as u32 {
-            self.h_col = cur;
+        let end = start.saturating_add(width);
+        let cur = (self.h_offset as u32).min(max_off);
+        let view_start = cur;
+        let view_end = cur.saturating_add(view_w as u32);
+        if start >= view_start && end <= view_end {
+            self.h_offset = cur as u16;
             return;
         }
-        let mut target = k.min(max_k);
-        if width <= view_w as u32 {
-            for j in (0..=k.min(max_k)).rev() {
-                if prefixes[j] + view_w as u32 >= start + width {
-                    target = j;
-                } else {
-                    break;
-                }
-            }
-            if target > cur && prefixes[target] <= start {
-                // keep the smallest j that still shows the whole column
-            }
-        }
-        self.h_col = target.min(max_k);
+        let target = if start < view_start || width >= view_w as u32 {
+            start
+        } else {
+            end.saturating_sub(view_w as u32)
+        };
+        self.h_offset = target.min(max_off) as u16;
     }
 
     /// Compute resolved table geometry for `area`, clamping scroll positions
@@ -707,7 +652,7 @@ impl TableState {
         let rows_vp = body_h / self.row_height.max(1);
         self.scroll.set_viewport(rows_vp);
         self.scroll.set_len(self.rows_len);
-        self.clamp_h_col();
+        self.clamp_h_offset();
         self.last_layout
     }
 
@@ -745,11 +690,7 @@ impl TableState {
             let w = end.saturating_sub(start) as u16;
             return (w > 0).then(|| (body_x + start as u16, w));
         }
-        let k = col - fixed_n;
-        if k < self.h_col {
-            return None;
-        }
-        let scrollable_view_w = body_w.saturating_sub(layout.fixed_width);
+        let scrollable_view_w = body_w.saturating_sub(layout.fixed_width) as u32;
         if scrollable_view_w == 0 {
             return None;
         }
@@ -758,16 +699,18 @@ impl TableState {
             .iter()
             .map(|c| c.width as u32)
             .sum();
-        let scroll_off = self.scroll_prefix(self.h_col) as u32;
-        if start < scroll_off {
+        let end = start.saturating_add(self.columns[col].width as u32);
+        let scroll_off = self.h_offset as u32;
+        let view_start = scroll_off;
+        let view_end = scroll_off.saturating_add(scrollable_view_w);
+        let vis_start = start.max(view_start);
+        let vis_end = end.min(view_end);
+        if vis_end <= vis_start {
             return None;
         }
-        let rel = start - scroll_off;
-        if rel >= scrollable_view_w as u32 {
-            return None;
-        }
-        let w = (self.columns[col].width as u32).min(scrollable_view_w as u32 - rel) as u16;
-        (w > 0).then(|| (body_x + layout.fixed_width + rel as u16, w))
+        let rel = vis_start - view_start;
+        let w = (vis_end - vis_start) as u16;
+        Some((body_x + layout.fixed_width + rel as u16, w))
     }
 
     /// Visible rectangle of column `col` in the body (width clipped at the
@@ -923,8 +866,8 @@ impl TableState {
             return false;
         }
         let total = *prefixes.last().unwrap_or(&0);
-        let max_k = self.max_h_col();
-        if max_k == 0 || total == 0 {
+        let max_off = self.h_scroll_max();
+        if max_off == 0 || total == 0 {
             return false;
         }
         let lane = layout.hbar.w as f32;
@@ -932,7 +875,7 @@ impl TableState {
         let thumb_frac = (view_w as f32 / total as f32).clamp(0.0, 1.0);
         let travel = (1.0 - thumb_frac).max(0.0);
         let current_start = if travel > 0.0 {
-            (self.h_col.min(max_k) as f32 / max_k as f32) * travel
+            (self.h_offset.min(max_off) as f32 / max_off as f32) * travel
         } else {
             0.0
         };
@@ -954,8 +897,8 @@ impl TableState {
             return false;
         }
         let total = *prefixes.last().unwrap_or(&0);
-        let max_k = self.max_h_col();
-        if max_k == 0 || total == 0 {
+        let max_off = self.h_scroll_max();
+        if max_off == 0 || total == 0 {
             return false;
         }
         let lane = layout.hbar.w as f32;
@@ -964,13 +907,12 @@ impl TableState {
         let travel = (1.0 - thumb_frac).max(0.0);
         let target = if travel > 0.0 {
             let start = (pointer - grab).clamp(0.0, travel);
-            ((start / travel) * max_k as f32).round().clamp(0.0, max_k as f32) as usize
+            ((start / travel) * max_off as f32).round().clamp(0.0, max_off as f32) as u16
         } else {
             0
         };
-        let target = target.min(max_k);
-        let changed = target != self.h_col;
-        self.h_col = target;
+        let changed = target != self.h_offset;
+        self.h_offset = target;
         changed
     }
 
@@ -1045,7 +987,7 @@ impl TableState {
             match event.kind {
                 MouseKind::ScrollUp => {
                     let changed = if event.shift {
-                        self.scroll_h_columns(-1)
+                        self.scroll_h_by(-1)
                     } else {
                         self.scroll.scroll_by(-1)
                     };
@@ -1053,7 +995,7 @@ impl TableState {
                 }
                 MouseKind::ScrollDown => {
                     let changed = if event.shift {
-                        self.scroll_h_columns(1)
+                        self.scroll_h_by(1)
                     } else {
                         self.scroll.scroll_by(1)
                     };
@@ -1295,10 +1237,12 @@ impl TableState {
         let thumb_w = ((view_w as f64 * bar_w) / total as f64)
             .min(bar_w)
             .max(f64::EPSILON);
-        let max_k = self.max_h_col().max(1);
+        let max_off = self.h_scroll_max() as f64;
+        if max_off <= 0.0 {
+            return;
+        }
         let travel = (bar_w - thumb_w).max(0.0);
-        let k = self.h_col.min(max_k) as f64;
-        let start = k * travel / max_k as f64;
+        let start = (self.h_offset as f64 / max_off).clamp(0.0, 1.0) * travel;
         view.fill_char(
             layout.hbar,
             ' ',
@@ -1336,9 +1280,12 @@ impl TableState {
         }
         let thumb_w = ((view_w as u64 * bar_w as u64) / total as u64).max(1) as usize;
         let thumb_w = thumb_w.min(bar_w);
-        let max_k = self.max_h_col().max(1);
+        let max_off = self.h_scroll_max() as usize;
+        if max_off == 0 {
+            return;
+        }
         let travel = bar_w - thumb_w;
-        let start = (self.h_col.min(max_k) * travel) / max_k;
+        let start = (self.h_offset as usize * travel) / max_off;
         let track = "─";
         let thumb = "█";
         let mut bar = view.region(layout.hbar);
@@ -1445,8 +1392,8 @@ mod tests {
         assert!(table.cell_rect(&layout, 18, 1).is_none());
         assert!(table.cell_rect(&layout, 9_999, 1).is_none());
 
-        // Horizontal scrolling by columns keeps header and rows aligned.
-        assert!(table.scroll_h_columns(1));
+        // Horizontal scrolling by cells keeps header and rows aligned.
+        assert!(table.scroll_h_to(8));
         let layout2 = table.layout(area);
         assert_eq!(table.column_rect(&layout2, 1), None);
         let c2 = table.column_rect(&layout2, 2).unwrap();
@@ -1592,6 +1539,52 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_scroll_is_continuous_with_partial_columns() {
+        let mut columns = vec![TableColumn::new("Fixed", 20)];
+        columns.extend([20u16, 20, 20, 20, 11].map(|w| TableColumn::new("C", w)));
+        let mut table = TableState::new(columns);
+        table.set_fixed_columns(1);
+        table.set_row_count(10);
+        // vbar reserves 1 cell, so area 106 gives body_w 105; fixed 20 leaves
+        // 85 cells for 91 cells of scrollable columns: max offset = 6.
+        let area = Rect::new(0, 0, 106, 10);
+        let layout = table.layout(area);
+        assert_eq!(table.h_scroll_max(), 6);
+        assert_eq!(table.column_rect(&layout, 0), Some(Rect::new(0, 1, 20, 8)));
+        assert_eq!(table.h_scroll(), 0);
+
+        assert!(table.scroll_h_to(3));
+        assert_eq!(table.h_scroll(), 3);
+        // Left edge of the first scrollable column and right edge of the last
+        // column are partially clipped without leaving blank space.
+        let first = table.column_rect(&layout, 1).unwrap();
+        assert_eq!(first, Rect::new(20, 1, 17, 8));
+        let last = table.column_rect(&layout, 5).unwrap();
+        assert_eq!(last.right(), layout.body.x + 105);
+        assert_eq!(table.header_cell_rect(&layout, 3).unwrap().x, 57);
+        assert_eq!(table.header_cell_rect(&layout, 3).unwrap().w, 20);
+
+        // Clamps to the exact overflow; moving by cells is continuous.
+        assert!(table.scroll_h_to(100));
+        assert_eq!(table.h_scroll(), 6);
+        let last = table.column_rect(&layout, 5).unwrap();
+        assert_eq!(last, Rect::new(94, 1, 11, 8));
+        assert_eq!(last.right(), layout.body.x + 105);
+        assert!(table.scroll_h_by(-2));
+        assert_eq!(table.h_scroll(), 4);
+
+        // Selection reveals columns at continuous offsets without overshooting.
+        assert!(table.select_cell(0, 5));
+        assert_eq!(table.h_scroll(), 6);
+        assert!(table.select_cell(0, 1));
+        assert_eq!(table.h_scroll(), 0);
+        assert_eq!(
+            table.column_rect(&layout, 0),
+            Some(Rect::new(0, 1, 20, 8))
+        );
+    }
+
+    #[test]
     fn selected_row_does_not_pin_scrolling() {
         let columns: Vec<TableColumn> = (0..4)
             .map(|i| TableColumn::new(format!("Col{i}"), 8))
@@ -1671,7 +1664,7 @@ mod tests {
             table.handle_mouse(area, shift_wheel),
             Some(TableEvent::Scrolled)
         );
-        assert_eq!(table.h_scroll_columns(), 1);
+        assert_eq!(table.h_scroll(), 1);
 
         // Scrollbar click jumps and drag updates.
         let vclick = mouse_click(layout.vbar.x, layout.vbar.bottom() - 1, false, 1);
@@ -1679,7 +1672,7 @@ mod tests {
         assert!(table.row_offset() > 1);
         let hclick = mouse_click(layout.hbar.right() - 1, layout.hbar.y, false, 1);
         let _ = table.handle_mouse(area, hclick);
-        assert!(table.h_scroll_columns() > 0);
+        assert!(table.h_scroll() > 0);
 
         // Render header, scrollbars and selected-row styling.
         table.set_row_count(100);
