@@ -150,12 +150,18 @@ pub enum TableEvent {
         /// Column index.
         col: usize,
     },
-    /// Sort state changed for `col`.
+    /// Sort state changed for `col` (now ascending or descending).
     SortChanged {
         /// Column index.
         col: usize,
         /// New ascending flag.
         ascending: bool,
+    },
+    /// Sorting was cleared for `col` (third click in the three-state cycle);
+    /// the application should restore its original row order.
+    SortCleared {
+        /// Column index whose sort was cleared.
+        col: usize,
     },
     /// Column width changed by resizing.
     ColumnResized {
@@ -242,6 +248,10 @@ pub struct TableState {
     selected_row: Option<usize>,
     selected_col: usize,
     sort: Option<SortState>,
+    /// When `true` (default), a third header click on a descending-sorted
+    /// column clears sorting (none -> ascending -> descending -> none). When
+    /// `false`, sorting toggles only between ascending and descending.
+    clear_sort_on_third_click: bool,
     scroll: ScrollState,
     /// Continuous horizontal scroll offset in cells across the scrollable
     /// (non-fixed) columns.
@@ -265,6 +275,7 @@ impl TableState {
             selected_row: None,
             selected_col: 0,
             sort: None,
+            clear_sort_on_third_click: true,
             scroll,
             h_offset: 0,
             row_height: 1,
@@ -459,20 +470,52 @@ impl TableState {
         self.sort = sort.filter(|s| s.col < self.columns.len());
     }
 
-    /// Toggle sort on `col` (ascending, then descending, ...). Returns the new
-    /// state or `None` if the column is not sortable.
+    /// Enable or disable clearing sorting on the third click of the same
+    /// header (default: enabled). With three-state sorting, header clicks
+    /// cycle none -> ascending -> descending -> none; disabling this makes
+    /// clicks toggle only between ascending and descending.
+    pub fn set_clear_sort_on_third_click(&mut self, enabled: bool) {
+        self.clear_sort_on_third_click = enabled;
+    }
+
+    /// Builder variant of [`TableState::set_clear_sort_on_third_click`].
+    pub fn clear_sort_on_third_click(mut self, enabled: bool) -> Self {
+        self.set_clear_sort_on_third_click(enabled);
+        self
+    }
+
+    /// Cycle sorting on `col`: none/other column -> ascending; ascending ->
+    /// descending; descending -> cleared (`None`) when
+    /// [`TableState::clear_sort_on_third_click`] is enabled (default), or back
+    /// to ascending when disabled. Returns the new sort state, or `None` if
+    /// the column is not sortable or sorting was cleared.
     pub fn toggle_sort(&mut self, col: usize) -> Option<SortState> {
         let column = self.columns.get(col)?;
         if !column.sortable {
             return None;
         }
-        let ascending = match self.sort {
-            Some(s) if s.col == col => !s.ascending,
-            _ => true,
+        let state = match self.sort {
+            Some(s) if s.col == col && s.ascending => Some(SortState {
+                col,
+                ascending: false,
+            }),
+            Some(s) if s.col == col && !s.ascending => {
+                if self.clear_sort_on_third_click {
+                    self.sort = None;
+                    return None;
+                }
+                Some(SortState {
+                    col,
+                    ascending: true,
+                })
+            }
+            _ => Some(SortState {
+                col,
+                ascending: true,
+            }),
         };
-        let state = SortState { col, ascending };
-        self.sort = Some(state);
-        Some(state)
+        self.sort = state;
+        state
     }
 
     /// Set a column width (clamped to its min/max). Returns `true` if changed.
@@ -1042,11 +1085,15 @@ impl TableState {
                     return None;
                 }
                 if self.columns[col].sortable {
-                    let sort = self.toggle_sort(col)?;
-                    Some(TableEvent::SortChanged {
-                        col: sort.col,
-                        ascending: sort.ascending,
-                    })
+                    let was_sorted_here = self.sort.is_some_and(|s| s.col == col);
+                    match self.toggle_sort(col) {
+                        Some(sort) => Some(TableEvent::SortChanged {
+                            col: sort.col,
+                            ascending: sort.ascending,
+                        }),
+                        None if was_sorted_here => Some(TableEvent::SortCleared { col }),
+                        None => None,
+                    }
                 } else {
                     Some(TableEvent::HeaderClick { col })
                 }
@@ -1184,7 +1231,7 @@ impl TableState {
     }
 
     /// Render the fixed header row with column titles, alignment and sort
-    /// indicators (` ^` / ` v`).
+    /// indicators (` ↑` / ` ↓`).
     pub fn render_header(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
         if layout.header.is_empty() {
             return;
@@ -1200,9 +1247,9 @@ impl TableState {
             let mut title = col_def.title.clone();
             if sorted {
                 let arrow = if self.sort.is_some_and(|s| s.ascending) {
-                    " ^"
+                    " ↑"
                 } else {
-                    " v"
+                    " ↓"
                 };
                 title.push_str(arrow);
             }
@@ -1494,7 +1541,7 @@ mod tests {
             Some(TableEvent::ContextMenu { row: 2, col: 1 })
         );
 
-        // Header sort toggles asc/desc and non-sortable headers emit HeaderClick.
+        // Header sort cycles none -> asc -> desc -> cleared, then asc again.
         let h0 = table.header_cell_rect(&layout, 0).unwrap();
         let h1 = table.header_cell_rect(&layout, 1).unwrap();
         assert_eq!(
@@ -1509,6 +1556,18 @@ mod tests {
             Some(TableEvent::SortChanged {
                 col: 0,
                 ascending: false
+            })
+        );
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(h0.x + 1, h0.y, false, 1)),
+            Some(TableEvent::SortCleared { col: 0 })
+        );
+        assert_eq!(table.sort(), None);
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(h0.x + 1, h0.y, false, 1)),
+            Some(TableEvent::SortChanged {
+                col: 0,
+                ascending: true
             })
         );
         assert_eq!(
@@ -1548,6 +1607,71 @@ mod tests {
         assert_eq!(table.columns()[0].width, 5000);
         assert!(table.set_column_width(0, 1));
         assert_eq!(table.columns()[0].width, table.columns()[0].min_width);
+    }
+
+    #[test]
+    fn table_sort_cycle_can_disable_clearing_and_renders_arrows() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("Name", 12),
+            TableColumn::new("Value", 10).right(),
+        ]);
+        table.set_row_count(10);
+        table.set_clear_sort_on_third_click(false);
+        assert_eq!(
+            table.toggle_sort(0),
+            Some(SortState {
+                col: 0,
+                ascending: true
+            })
+        );
+        assert_eq!(
+            table.toggle_sort(0),
+            Some(SortState {
+                col: 0,
+                ascending: false
+            })
+        );
+        // Disabled three-state clearing toggles back to ascending.
+        assert_eq!(
+            table.toggle_sort(0),
+            Some(SortState {
+                col: 0,
+                ascending: true
+            })
+        );
+        assert_eq!(table.toggle_sort(5), None);
+        assert!(table.sort().is_some());
+
+        let area = Rect::new(0, 0, 30, 8);
+        let layout = table.layout(area);
+        let mut buf = Buffer::new(30, 8);
+        {
+            let mut v = buf.view();
+            table.render_header(&mut v, &layout, &TableStyle::default());
+        }
+        let asc: String = (0..12).map(|x| buf.cell(x, 0).ch).collect();
+        assert!(asc.contains("Name ↑"), "ascending header: {asc:?}");
+
+        table.set_sort(Some(SortState {
+            col: 0,
+            ascending: false,
+        }));
+        {
+            let mut v = buf.view();
+            table.render_header(&mut v, &layout, &TableStyle::default());
+        }
+        let desc: String = (0..12).map(|x| buf.cell(x, 0).ch).collect();
+        assert!(desc.contains("Name ↓"), "descending header: {desc:?}");
+
+        // Explicit set_sort(None) still clears sorting.
+        table.set_sort(None);
+        assert_eq!(table.sort(), None);
+        {
+            let mut v = buf.view();
+            table.render_header(&mut v, &layout, &TableStyle::default());
+        }
+        let plain: String = (0..12).map(|x| buf.cell(x, 0).ch).collect();
+        assert!(!plain.contains('↑') && !plain.contains('↓'));
     }
 
     #[test]

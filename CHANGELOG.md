@@ -6,6 +6,13 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **Table sorting three-state cycle & arrow indicators**: `TableState` now
+  cycles header clicks through none → ascending → descending → none by default
+  (`toggle_sort` returns `None` when sorting is cleared; `TableEvent::SortCleared
+  { col }` notifies applications to restore original row order). Use
+  `set_clear_sort_on_third_click(false)` / `.clear_sort_on_third_click(false)`
+  for the previous two-state toggle; `set_sort(None)` still clears explicitly.
+  `TableState::render_header` now appends ` ↑` / ` ↓` instead of ` ^` / ` v`.
 - **Precision-touchpad wheel input**: the window backend now handles `WM_MOUSEWHEEL` and `WM_MOUSEHWHEEL`, accumulates high-resolution small wheel deltas into whole scroll steps (preserving the fractional remainder) and supports configurable sensitivity via `WindowConfig::wheel_lines_per_notch(f32)` (default `1.0`, clamped `0.01..=16.0`). `MouseKind` gains `ScrollLeft` / `ScrollRight`; `MouseEvent` gains `wheel_x` / `wheel_y` (standard 120-unit wheel deltas) and `wheel_notches_x()` / `wheel_notches_y()`. `ScrollAreaState` and `TableState` handle horizontal wheel events, and the terminal backend maps crossterm horizontal scroll events to `ScrollLeft` / `ScrollRight`.
 - **Big-text layers** (`big_text.rs`): `View::big_text(rect, text, style,
   &BigTextOptions)` and `View::big_text_scaled(x, y, text, scale, style)` add

@@ -61,6 +61,8 @@
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
 //!   [`TableStyle`] for column geometry, fixed header/leading columns,
 //!   continuous cell-based horizontal scrolling and vertical scrollbars,
+//!   three-state sorting (`SortChanged` / `SortCleared`, configurable via
+//!   `clear_sort_on_third_click`) with `↑` / `↓` header indicators,
 //!   selection/sorting, hit-testing and mouse/keyboard events while the
 //!   application draws cell contents.
 //! * **Dialogs, drag-drop & lifecycle** — `OpenFileDialog` /

@@ -1673,6 +1673,13 @@ impl RoxyLikeApp {
                     if ascending { "ASC" } else { "DESC" }
                 );
             }
+            TableEvent::SortCleared { col } => {
+                self.rebuild_display();
+                self.last_action = format!(
+                    "取消排序 / Sort cleared (column {})",
+                    col + 1
+                );
+            }
             TableEvent::ColumnResized { col, width } => {
                 self.last_action = format!("列 {} 宽度 / Width = {}", col + 1, width);
             }

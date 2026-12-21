@@ -498,6 +498,12 @@ impl P1App {
                     if ascending { "ASC" } else { "DESC" }
                 );
             }
+            TableEvent::SortCleared { col } => {
+                self.status = format!(
+                    "取消排序 / Sort cleared {}",
+                    self.column_title(col)
+                );
+            }
             TableEvent::ColumnResized { col, width } => {
                 self.status = format!("列宽 / {} = {width}", self.column_title(col));
             }
