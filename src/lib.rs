@@ -29,6 +29,22 @@
 //!   [`ProgressOptions`] and [`TabsState`]: stateful controls with mouse
 //!   hover/click/drag and keyboard handling, hit testing and grid rendering
 //!   helpers (no retained widget tree).
+//! * **Overlays, menus & selectors** — [`LayerStack`] / [`OverlaySpec`] /
+//!   [`OverlayPolicy`] for modal/popup/tooltip z-order, topmost routing,
+//!   outside-click/Esc dismissal, anchor flip/clamp, darkening masks and
+//!   focus restoration; [`SelectState`] / [`MultiSelectState`] searchable
+//!   dropdown/checklist; [`MenuState`], [`MenuBarState`] and
+//!   [`CommandPaletteState`].
+//! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
+//!   [`TableStyle`] for column geometry, fixed header/leading columns,
+//!   horizontal/vertical scrollbars, selection/sorting, hit-testing and
+//!   mouse/keyboard events while the application draws cell contents.
+//! * **Dialogs, drag-drop & lifecycle** — `OpenFileDialog` /
+//!   `SaveFileDialog` on the native Windows backend, [`Event::FilesDropped`],
+//!   dynamic titles (`Context::set_title`), close interception
+//!   (`Event::CloseRequested` + `Context::cancel_close`), window icons,
+//!   thread-safe wake/repaint handles ([`RepaintHandle`] / `Event::Wake`) and
+//!   double-click click counts (`MouseEvent::clicks`).
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
 //!   selection, copy/cut, cursor movement, IME composition preedit, soft
@@ -102,15 +118,21 @@ pub mod app;
 pub mod braille;
 pub mod buffer;
 pub mod color;
+pub mod controls;
 pub mod error;
 pub mod image;
 pub mod input;
 pub mod lines;
+pub mod menu;
+pub mod overlay;
 pub mod rect;
 pub mod style;
+pub mod table;
 pub mod text;
 pub mod widgets;
 
+#[cfg(all(feature = "window", windows))]
+pub mod file_dialog;
 #[cfg(feature = "term")]
 pub mod term;
 #[cfg(all(feature = "window", windows))]
@@ -118,17 +140,29 @@ pub mod window;
 
 pub use app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
-    RuntimeConfig, attach_parent_console,
+    RepaintHandle, RuntimeConfig, attach_parent_console,
 };
 pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
+pub use controls::{MultiSelectState, PopupStyle, SelectPopupLayout, SelectState};
 pub use error::{Error, Result};
 pub use image::{Image, ImageFit, ImageMode, ImageOptions};
 pub use input::{CursorShape, InputMetrics, TextInputOptions, TextInputState};
 pub use lines::{Line, LineWeight};
+pub use menu::{
+    CommandItem, CommandPaletteState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
+    MenuState, PaletteOutcome,
+};
+pub use overlay::{
+    ClosedLayer, LayerId, LayerStack, OverlayKind, OverlayLayer, OverlayPolicy, OverlayRoute,
+    OverlaySpec, PopupPlacement, place_overlay,
+};
 pub use rect::{Align, Constraint, Rect, layout_h, layout_v};
 pub use style::{Mods, Style};
+pub use table::{
+    SortState, TableColumn, TableEvent, TableHit, TableLayout, TableState, TableStyle,
+};
 pub use text::{
     TextSpan, WhitespaceMode, WrapOptions, wrap_line_count, wrap_line_count_with,
     wrap_spans_line_count, wrap_text, wrap_text_with,
@@ -139,6 +173,8 @@ pub use widgets::{
     RadioGroupState, ScrollState, SliderState, SwitchState, TabsState,
 };
 
+#[cfg(all(feature = "window", windows))]
+pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
 #[cfg(feature = "term")]
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]

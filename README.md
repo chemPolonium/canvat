@@ -13,6 +13,9 @@
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
 - **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
+- **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、模态暗化遮罩和关闭后焦点恢复；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
+- **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、横/纵向滚动和内置滚动条、行/单元格选择、排序状态、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
+- **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter`（Windows 原生打开/保存对话框，多选、过滤、默认扩展名、覆盖确认）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -63,7 +66,7 @@ fn main() -> canvat::Result<()> {
 
 ## 示例程序
 
-仓库包含四个只使用 `canvat` 公开 API 的示例：
+仓库包含五个只使用 `canvat` 公开 API 的示例：
 
 ### CANVAT PRO — 彭博终端风格（`examples/bloomberg.rs`）
 
@@ -132,7 +135,22 @@ cargo run --example widgets -- --window --size=100x30
 
 默认尺寸 100×30 格，最小 84×26 格。
 
-四个示例都支持：
+### ROXY-like 通信矩阵工作台 — P0 验收（`examples/roxy_like.rs`）
+
+![ROXY-like acceptance demo](assets/roxy_like.png)
+
+以 AUTOSAR 通信矩阵工作台为原型，综合验收 P0 框架能力：顶部菜单栏与下拉菜单、右键上下文菜单、命令面板（`Ctrl+K`）、搜索单选下拉与可搜索多选清单、虚拟化数据表格（2500 行、列宽拖拽、排序、筛选、固定首列、横纵滚动条）、模态行编辑器及其内的嵌套下拉/多选弹层、tooltip、原生打开/保存文件对话框、文件拖放、动态标题（未保存 `*`）、关闭确认（保存/放弃/取消）、窗口图标，以及 2 秒后台任务通过 `RepaintHandle` 唤醒进度更新（示例使用超长 tick，仅靠 `Event::Wake` 驱动进度）。
+
+```powershell
+cargo run --example roxy_like
+cargo run --example roxy_like -- --terminal
+cargo run --example roxy_like -- --dump --size=120x34
+cargo run --example roxy_like -- --window --size=120x34
+```
+
+默认尺寸 120×34 格，最小 90×26 格。`Tab` 切换焦点，输入框可实时筛选，方向键导航，`Enter` 编辑/激活，`Ctrl+K` 命令面板，右键表格行打开上下文菜单，`Esc` 关闭最上层浮层；菜单“导入 → 模拟后台任务”演示后台完成自动刷新。
+
+五个示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
 - `--terminal` / `-t`：ANSI 终端后端；
@@ -375,7 +393,16 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **标签页** `TabsState`：`new` / `set_tabs`、`selected` / `select` / `move_by`、`handle_key`、`hit`、`handle_mouse`、`render(view, rect, &ControlStyle)`。
 - **统一状态样式** `ControlStyle`：normal / hover / active / focused / disabled，`resolve` 按 disabled → active → hover → focused → normal 顺序解析。
 
-完整交互见 `examples/widgets.rs`（鼠标悬停/点击/拖拽、焦点切换与键盘调整）。
+### 浮层、菜单、选择控件与数据表格
+
+- **浮层栈** `LayerStack<F>`：`open(bounds, OverlaySpec::modal/popup/tooltip, restore_focus)` 按打开顺序叠放，`route_key` / `route_mouse` 只让最上层接收事件并处理 `Esc`、外部点击关闭（`OverlayPolicy` 同时可配置 resize/blur 策略）；`on_resize` / `on_blur` 返回被关闭层及 `restore_focus`；`place_overlay` 自动上下/左右翻转并夹取到窗口；`LayerStack::paint`（或应用自行遍历 `layers()`）在 modal 前调用 `View::darken` 绘制暗化遮罩。
+- **下拉与清单** `SelectState` / `MultiSelectState`：`handle_mouse_field`、`handle_key`（输入过滤、`Up/Down/Home/End/PageUp/PageDown`、`Enter` 选择/勾选、`Esc`）、`handle_mouse_popup`、`popup_layout`（复用 `place_overlay`，靠底部自动上翻）与 `render_field` / `render_popup`；多选带 `summary(empty, all)` 摘要文本和 `checked_indices`。
+- **菜单** `MenuState`：`MenuItem::action(label).hint(...).disabled().danger()` 与 `MenuItem::separator()`；`layout` 自动边缘翻转；`handle_key`（`Up/Down/Home/End/PageUp/PageDown/Enter/Esc`、字母跳转）、`handle_mouse` 与 `render`。`MenuBarState` 管理顶部标题点击/悬停切换，`CommandPaletteState` 组合 `TextInputState` 查询与过滤命令行。
+- **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_header` / `render_scrollbars` 负责表头与滚动条，`set_fixed_columns(n)` 固定首列。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
+- **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。
+- **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘（终端后端用 20 ms 轮询上限模拟唤醒），应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
+
+完整用法见 `examples/roxy_like.rs`。
 
 ## 后端与渲染
 
@@ -453,6 +480,10 @@ src/
   buffer.rs    Buffer、Cell、View 绘制 API、宽字符处理
   text.rs      自动换行、TextSpan、WrapOptions、CJK 禁则、制表位、测量
   widgets.rs   ScrollState / ListState 与控件状态（按钮/复选框/开关/单选/滑块/进度/标签页）
+  controls.rs  SelectState / MultiSelectState / PopupStyle 可搜索下拉与多选
+  menu.rs      MenuItem / MenuState / MenuBarState / CommandPaletteState
+  overlay.rs   LayerStack 浮层栈、OverlayPolicy、place_overlay 定位
+  table.rs     TableState / TableColumn / TableStyle 虚拟化表格原语
   input.rs     TextInputState 文本输入/编辑状态
   error.rs     Error / Result
   lines.rs     边界规则线 API
@@ -461,17 +492,21 @@ src/
   image.rs     Image 与字符网格图片渲染
   app.rs       App trait、Context、Event、RuntimeConfig
   term.rs      终端后端
+  file_dialog.rs 原生打开/保存文件对话框（comdlg32）
   window.rs    Direct2D + DirectWrite 原生窗口后端
 examples/
   bloomberg.rs CANVAT PRO 彭博终端风格演示
   bilingual.rs 中英文混排演示
   input.rs     交互式文本输入与过滤列表演示
   widgets.rs   控件画廊演示（按钮/复选框/开关/单选/滑块/进度/标签页）
+  roxy_like.rs ROXY-like 通信矩阵工作台 P0 验收示例
 assets/
   screenshot.png
   bilingual.png
   input.png
   widgets.png
+  roxy_like.png
+  roxy_like.ico
 ```
 
 ## 已知限制与注意事项
@@ -483,7 +518,9 @@ assets/
 - `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则和矢量图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则与矢量层）。
 - `Buffer::resize` 保留重叠区域的字符与规则；矢量图层保持绝对单元格坐标，由后端在渲染时裁剪。
 - 窗口后端仅在 Windows 上可用，需要系统存在 Consolas 及至少一个 CJK fallback 字体（缺失时按候选顺序回退）。
-- 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、列表/滚动条），布局与焦点顺序由应用组合。
+- 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、列表/滚动条、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
+- 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
+- `LayerStack` 的模态遮罩通过 `View::darken` 按比例压暗 RGB 颜色实现（不是逐像素 alpha 混合）；暗化后必须自行绘制模态层内容。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。
 
 ## 测试与开发

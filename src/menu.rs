@@ -1,0 +1,1299 @@
+//! Menus, menu bars and command palette primitives.
+//!
+//! [`MenuItem`] / [`MenuState`] drive both top menu bar dropdowns and
+//! right-click context menus; [`MenuBarState`] tracks the top bar's active
+//! title; [`CommandPaletteState`] combines a query [`TextInputState`] with a
+//! filtered command list. Popups are positioned with
+//! [`MenuState::layout`] and drawn inside overlay layers.
+
+use crate::app::{Key, KeyEvent, MouseEvent, MouseKind};
+use crate::buffer::{View, text_width};
+use crate::controls::PopupStyle;
+use crate::input::TextInputState;
+use crate::overlay::PopupPlacement;
+use crate::overlay::place_overlay;
+use crate::rect::Rect;
+use crate::widgets::{ControlStyle, ScrollState};
+
+/// One entry in a menu / context menu / command palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuItem {
+    /// Selectable action row.
+    Action {
+        /// Display label.
+        label: String,
+        /// Optional shortcut / hint shown right-aligned.
+        hint: Option<String>,
+        /// Disabled entries are skipped by keyboard and cannot activate.
+        disabled: bool,
+        /// Destructive / danger styling.
+        danger: bool,
+    },
+    /// Non-selectable horizontal separator.
+    Separator,
+}
+
+impl MenuItem {
+    /// Create an enabled action item.
+    pub fn action(label: impl Into<String>) -> Self {
+        Self::Action {
+            label: label.into(),
+            hint: None,
+            disabled: false,
+            danger: false,
+        }
+    }
+
+    /// Create a separator row.
+    pub const fn separator() -> Self {
+        Self::Separator
+    }
+
+    /// Add a right-aligned shortcut / hint.
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        if let Self::Action { hint: h, .. } = &mut self {
+            *h = Some(hint.into());
+        }
+        self
+    }
+
+    /// Mark this action as disabled.
+    pub fn disabled(mut self) -> Self {
+        if let Self::Action { disabled, .. } = &mut self {
+            *disabled = true;
+        }
+        self
+    }
+
+    /// Mark this action as destructive / danger-styled.
+    pub fn danger(mut self) -> Self {
+        if let Self::Action { danger, .. } = &mut self {
+            *danger = true;
+        }
+        self
+    }
+
+    /// Label of an action item.
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Self::Action { label, .. } => Some(label),
+            Self::Separator => None,
+        }
+    }
+
+    /// True for separators.
+    pub const fn is_separator(&self) -> bool {
+        matches!(self, Self::Separator)
+    }
+
+    /// True if this is an enabled action.
+    pub const fn is_action_enabled(&self) -> bool {
+        matches!(
+            self,
+            Self::Action {
+                disabled: false,
+                ..
+            }
+        )
+    }
+
+    /// True for danger items.
+    pub const fn is_danger(&self) -> bool {
+        matches!(self, Self::Action { danger: true, .. })
+    }
+}
+
+/// Result of a key or mouse interaction with [`MenuState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuOutcome {
+    /// Nothing changed / not handled.
+    Ignored,
+    /// Highlight or scroll changed; keep the menu open.
+    Changed,
+    /// Requested close via `Esc` (already closed in state).
+    Close,
+    /// Action at this item index was activated (menu closed in state).
+    Activate(usize),
+}
+
+/// State for a dropdown/popup/context menu (single-level).
+///
+/// The menu items and keyboard/mouse behavior are shared by top menu bar
+/// dropdowns and right-click context menus. Pair it with
+/// [`LayerStack`](crate::LayerStack) (popup policy closes on outside click,
+/// `Esc`, resize and blur).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuState {
+    items: Vec<MenuItem>,
+    highlighted: Option<usize>,
+    scroll: ScrollState,
+    open: bool,
+}
+
+impl Default for MenuState {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
+}
+
+impl MenuState {
+    /// Create a closed menu with `items`.
+    pub fn new(items: Vec<MenuItem>) -> Self {
+        let mut state = Self {
+            items,
+            highlighted: None,
+            scroll: ScrollState::new(),
+            open: false,
+        };
+        state.scroll.set_len(state.items.len());
+        state
+    }
+
+    /// Replace the items (resets highlight/scroll if closed).
+    pub fn set_items(&mut self, items: Vec<MenuItem>) {
+        self.items = items;
+        self.scroll.set_len(self.items.len());
+        if self.open {
+            if let Some(i) = self.highlighted
+                && i >= self.items.len()
+            {
+                self.highlighted = None;
+            }
+            if self.highlighted.is_none() {
+                self.highlighted = self.first_enabled();
+            }
+        } else {
+            self.highlighted = None;
+        }
+        self.scroll.set_len(self.items.len());
+    }
+
+    /// Menu items.
+    pub fn items(&self) -> &[MenuItem] {
+        &self.items
+    }
+
+    /// Number of items (including separators).
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// True if there are no items.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Whether the menu is open.
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Highlighted item index.
+    pub const fn highlighted(&self) -> Option<usize> {
+        self.highlighted
+    }
+
+    /// First visible item index.
+    pub const fn scroll_offset(&self) -> usize {
+        self.scroll.offset()
+    }
+
+    fn first_enabled(&self) -> Option<usize> {
+        self.items.iter().position(|item| item.is_action_enabled())
+    }
+
+    fn last_enabled(&self) -> Option<usize> {
+        self.items.iter().rposition(|item| item.is_action_enabled())
+    }
+
+    /// Open the menu, highlighting the first enabled action.
+    pub fn open(&mut self) -> bool {
+        if self.open {
+            return false;
+        }
+        self.open = true;
+        self.scroll.scroll_to(0);
+        self.highlighted = self.first_enabled();
+        if let Some(i) = self.highlighted {
+            self.scroll.ensure_visible(i);
+        }
+        true
+    }
+
+    /// Close the menu.
+    pub fn close(&mut self) -> bool {
+        if !self.open {
+            return false;
+        }
+        self.open = false;
+        self.highlighted = None;
+        self.scroll.scroll_to(0);
+        true
+    }
+
+    /// Toggle the menu open state.
+    pub fn toggle_open(&mut self) -> bool {
+        if self.open { self.close() } else { self.open() }
+    }
+
+    fn move_highlight(&mut self, delta: i32) -> bool {
+        let n = self.items.len();
+        if n == 0 {
+            return false;
+        }
+        let mut idx = match self.highlighted {
+            Some(i) => i as i32,
+            None if delta >= 0 => -1,
+            None => n as i32,
+        };
+        for _ in 0..n {
+            idx = (idx + delta).rem_euclid(n as i32);
+            let p = idx as usize;
+            if self.items[p].is_action_enabled() {
+                let changed = self.highlighted != Some(p);
+                self.highlighted = Some(p);
+                self.scroll.ensure_visible(p);
+                return changed;
+            }
+        }
+        false
+    }
+
+    fn move_highlight_saturating(&mut self, delta: i32) -> bool {
+        let n = self.items.len();
+        if n == 0 {
+            return false;
+        }
+        let target = self
+            .highlighted
+            .map(|i| i as i32 + delta)
+            .unwrap_or(if delta >= 0 { 0 } else { n as i32 - 1 })
+            .clamp(0, n as i32 - 1) as usize;
+        let iter: Box<dyn Iterator<Item = usize>> = if delta >= 0 {
+            Box::new(target..n)
+        } else {
+            Box::new((0..=target).rev())
+        };
+        for i in iter {
+            if self.items[i].is_action_enabled() {
+                let changed = self.highlighted != Some(i);
+                self.highlighted = Some(i);
+                self.scroll.ensure_visible(i);
+                return changed;
+            }
+        }
+        false
+    }
+
+    fn typeahead(&mut self, ch: char) -> bool {
+        if !ch.is_alphanumeric() {
+            return false;
+        }
+        let needle = ch.to_lowercase().next().unwrap_or(ch);
+        let start = self.highlighted.map(|i| i + 1).unwrap_or(0);
+        let n = self.items.len();
+        for step in 0..n {
+            let i = (start + step) % n;
+            if let MenuItem::Action {
+                label,
+                disabled: false,
+                ..
+            } = &self.items[i]
+                && label.to_lowercase().starts_with(needle)
+            {
+                let changed = self.highlighted != Some(i);
+                self.highlighted = Some(i);
+                self.scroll.ensure_visible(i);
+                return changed;
+            }
+        }
+        false
+    }
+
+    /// Handle a key while the menu is open.
+    pub fn handle_key(&mut self, key: Key) -> MenuOutcome {
+        if !self.open {
+            return MenuOutcome::Ignored;
+        }
+        match key {
+            Key::Esc => {
+                self.close();
+                MenuOutcome::Close
+            }
+            Key::Up => {
+                if self.move_highlight(-1) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::Down => {
+                if self.move_highlight(1) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::Home => {
+                let next = self.first_enabled();
+                if let Some(next) = next
+                    && self.highlighted != Some(next)
+                {
+                    self.highlighted = Some(next);
+                    self.scroll.ensure_visible(next);
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::End => {
+                let next = self.last_enabled();
+                if let Some(next) = next
+                    && self.highlighted != Some(next)
+                {
+                    self.highlighted = Some(next);
+                    self.scroll.ensure_visible(next);
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::PageUp => {
+                let step = self.scroll.viewport().max(1) as i32;
+                if self.move_highlight_saturating(-step) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::PageDown => {
+                let step = self.scroll.viewport().max(1) as i32;
+                if self.move_highlight_saturating(step) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::Enter | Key::Char(' ') => {
+                if let Some(i) = self.highlighted
+                    && i < self.items.len()
+                    && self.items[i].is_action_enabled()
+                {
+                    self.close();
+                    MenuOutcome::Activate(i)
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::Char(ch) => {
+                if self.typeahead(ch) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            _ => MenuOutcome::Ignored,
+        }
+    }
+
+    fn row_at(&self, rect: Rect, x: u16, y: u16) -> Option<usize> {
+        if !rect.contains(x, y) {
+            return None;
+        }
+        let row = (y - rect.y) as usize;
+        let idx = self.scroll.offset() + row;
+        (idx < self.items.len()).then_some(idx)
+    }
+
+    /// Handle a mouse event directed at the open menu.
+    pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> MenuOutcome {
+        if !self.open || !rect.contains(event.x, event.y) {
+            return MenuOutcome::Ignored;
+        }
+        match event.kind {
+            MouseKind::ScrollUp => {
+                if self.scroll.scroll_by(-1) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            MouseKind::ScrollDown => {
+                if self.scroll.scroll_by(1) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            MouseKind::Move => {
+                let Some(idx) = self.row_at(rect, event.x, event.y) else {
+                    return MenuOutcome::Ignored;
+                };
+                if self.items[idx].is_action_enabled() && self.highlighted != Some(idx) {
+                    self.highlighted = Some(idx);
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            MouseKind::Down(crate::app::MouseButton::Left) => {
+                let Some(idx) = self.row_at(rect, event.x, event.y) else {
+                    return MenuOutcome::Ignored;
+                };
+                if self.items[idx].is_action_enabled() {
+                    self.highlighted = Some(idx);
+                    self.close();
+                    MenuOutcome::Activate(idx)
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            _ => MenuOutcome::Ignored,
+        }
+    }
+
+    /// Compute the menu rectangle inside `bounds`, updating scroll viewport.
+    pub fn layout(
+        &mut self,
+        anchor: Rect,
+        bounds: Rect,
+        max_width: u16,
+        max_rows: u16,
+        placement: PopupPlacement,
+        gap: u16,
+    ) -> Rect {
+        let mut width = 12u16;
+        for item in &self.items {
+            match item {
+                MenuItem::Action { label, hint, .. } => {
+                    let mut w = text_width(label).saturating_add(4);
+                    if let Some(h) = hint {
+                        w = w.saturating_add(text_width(h)).saturating_add(2);
+                    }
+                    width = width.max(w);
+                }
+                MenuItem::Separator => {
+                    width = width.max(4);
+                }
+            }
+        }
+        let w = width.min(max_width.max(1)).min(bounds.w.max(1)).max(1);
+        let rows = self
+            .items
+            .len()
+            .max(1)
+            .min(max_rows.max(1) as usize)
+            .min(bounds.h.max(1) as usize) as u16;
+        let rect = place_overlay(anchor, (w, rows), bounds, placement, gap);
+        self.scroll.set_len(self.items.len());
+        self.scroll.set_viewport(rect.h);
+        if let Some(i) = self.highlighted {
+            self.scroll.ensure_visible(i);
+        }
+        rect
+    }
+
+    /// Render the open menu inside `rect`.
+    pub fn render(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
+        if rect.is_empty() {
+            return;
+        }
+        let mut field = view.region(rect);
+        field.fill_char(field.rect(), ' ', style.background);
+        field.outline(field.rect(), style.border);
+        if self.items.is_empty() {
+            field.print(1, 0, "(empty)", style.muted);
+            return;
+        }
+        for row in 0..rect.h {
+            let pos = self.scroll.offset() + row as usize;
+            let Some(item) = self.items.get(pos) else {
+                break;
+            };
+            match item {
+                MenuItem::Separator => {
+                    let line = "─".repeat(rect.w.saturating_sub(2) as usize);
+                    field.print_clipped(1, row, rect.w.saturating_sub(2), &line, style.muted);
+                }
+                MenuItem::Action {
+                    label,
+                    hint,
+                    disabled,
+                    danger,
+                } => {
+                    let highlighted = self.highlighted == Some(pos);
+                    let eff = if *disabled {
+                        style.disabled
+                    } else if highlighted {
+                        style.selected
+                    } else if *danger {
+                        style.danger
+                    } else {
+                        style.text
+                    };
+                    let w = rect.w;
+                    let hint_w = hint.as_ref().map(|h| text_width(h)).unwrap_or(0);
+                    let label_w = w
+                        .saturating_sub(4 + if hint_w > 0 { hint_w + 2 } else { 0 })
+                        .max(1);
+                    if w > 2 {
+                        field.print_clipped(1, row, label_w, label, eff);
+                    }
+                    if let Some(h) = hint
+                        && w >= hint_w + 3
+                    {
+                        field.print_clipped(w.saturating_sub(hint_w + 2), row, hint_w, h, eff);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Result of interacting with a [`MenuBarState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuBarOutcome {
+    /// No change.
+    Ignored,
+    /// Hover highlight changed.
+    Hover,
+    /// Menu title at this index should be opened.
+    Open(usize),
+    /// Another menu title became active while one was open.
+    Switch(usize),
+    /// The active menu was closed/toggled off.
+    Close,
+}
+
+/// State for a top menu bar (`File / Edit / View ...`) whose dropdown menus
+/// are [`MenuState`] instances positioned under the clicked title.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MenuBarState {
+    titles: Vec<String>,
+    active: Option<usize>,
+    hovered: Option<usize>,
+}
+
+impl MenuBarState {
+    /// Create a menu bar with the given titles.
+    pub fn new<I, S>(titles: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            titles: titles.into_iter().map(Into::into).collect(),
+            active: None,
+            hovered: None,
+        }
+    }
+
+    /// Titles.
+    pub fn titles(&self) -> &[String] {
+        &self.titles
+    }
+
+    /// Number of titles.
+    pub fn len(&self) -> usize {
+        self.titles.len()
+    }
+
+    /// True if there are no titles.
+    pub fn is_empty(&self) -> bool {
+        self.titles.is_empty()
+    }
+
+    /// Currently active/open title index.
+    pub const fn active(&self) -> Option<usize> {
+        self.active
+    }
+
+    /// Hovered title index.
+    pub const fn hovered(&self) -> Option<usize> {
+        self.hovered
+    }
+
+    /// Open the menu at `index`.
+    pub fn open(&mut self, index: usize) -> bool {
+        if index >= self.titles.len() {
+            return false;
+        }
+        self.active = Some(index);
+        true
+    }
+
+    /// Close any active menu.
+    pub fn close(&mut self) -> bool {
+        let had = self.active.is_some();
+        self.active = None;
+        had
+    }
+
+    fn spans(&self, rect: Rect) -> Vec<(u16, u16)> {
+        let mut out = Vec::with_capacity(self.titles.len());
+        let mut x = 0u16;
+        for title in &self.titles {
+            if x >= rect.w {
+                break;
+            }
+            let w = text_width(title).saturating_add(2);
+            out.push((x, w.min(rect.w - x)));
+            x = x.saturating_add(w);
+        }
+        out
+    }
+
+    /// Rectangle of title `index` inside the bar `rect`.
+    pub fn item_rect(&self, rect: Rect, index: usize) -> Option<Rect> {
+        let (x, w) = *self.spans(rect).get(index)?;
+        Some(Rect::new(rect.x + x, rect.y, w, 1))
+    }
+
+    /// Hit-test a title index inside `rect`.
+    pub fn hit(&self, rect: Rect, x: u16, y: u16) -> Option<usize> {
+        if y != rect.y || x < rect.x || x >= rect.right() {
+            return None;
+        }
+        let rel = x - rect.x;
+        for (i, (start, w)) in self.spans(rect).into_iter().enumerate() {
+            if rel >= start && rel < start.saturating_add(w) {
+                return Some(i);
+            }
+            if rel < start {
+                break;
+            }
+        }
+        None
+    }
+
+    /// Handle mouse hover/click on the menu bar.
+    pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> MenuBarOutcome {
+        let hit = self.hit(rect, event.x, event.y);
+        match event.kind {
+            MouseKind::Move => {
+                let changed = self.hovered != hit;
+                self.hovered = hit;
+                if let Some(active) = self.active {
+                    if let Some(h) = hit
+                        && h != active
+                    {
+                        self.active = Some(h);
+                        return MenuBarOutcome::Switch(h);
+                    }
+                    if changed {
+                        return MenuBarOutcome::Hover;
+                    }
+                } else if changed {
+                    return MenuBarOutcome::Hover;
+                }
+                MenuBarOutcome::Ignored
+            }
+            MouseKind::Down(crate::app::MouseButton::Left) => {
+                self.hovered = hit;
+                if let Some(h) = hit {
+                    if self.active == Some(h) {
+                        self.active = None;
+                        MenuBarOutcome::Close
+                    } else {
+                        self.active = Some(h);
+                        MenuBarOutcome::Open(h)
+                    }
+                } else if self.active.take().is_some() {
+                    MenuBarOutcome::Close
+                } else {
+                    MenuBarOutcome::Ignored
+                }
+            }
+            _ => MenuBarOutcome::Ignored,
+        }
+    }
+
+    /// Handle Left/Right/Esc while a title is active.
+    pub fn handle_key(&mut self, key: Key) -> MenuBarOutcome {
+        let Some(active) = self.active else {
+            return MenuBarOutcome::Ignored;
+        };
+        let n = self.titles.len();
+        if n == 0 {
+            return MenuBarOutcome::Close;
+        }
+        match key {
+            Key::Esc => {
+                self.active = None;
+                MenuBarOutcome::Close
+            }
+            Key::Left => {
+                let next = (active + n - 1) % n;
+                self.active = Some(next);
+                MenuBarOutcome::Switch(next)
+            }
+            Key::Right => {
+                let next = (active + 1) % n;
+                self.active = Some(next);
+                MenuBarOutcome::Switch(next)
+            }
+            _ => MenuBarOutcome::Ignored,
+        }
+    }
+
+    /// Render titles padded with one space each side.
+    pub fn render(&self, view: &mut View<'_>, rect: Rect, style: &ControlStyle) {
+        if rect.is_empty() || self.titles.is_empty() {
+            return;
+        }
+        let mut field = view.region(rect);
+        for (i, (start, w)) in self.spans(rect).into_iter().enumerate() {
+            if start >= field.width() || w == 0 {
+                break;
+            }
+            let eff = if self.active == Some(i) {
+                style.active
+            } else if self.hovered == Some(i) {
+                style.hover
+            } else {
+                style.normal
+            };
+            let text = format!(" {} ", self.titles[i]);
+            field.print_clipped(start, 0, w, &text, eff);
+        }
+    }
+}
+
+/// One entry in a [`CommandPaletteState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandItem {
+    /// Command label.
+    pub label: String,
+    /// Optional group / secondary text.
+    pub group: Option<String>,
+    /// Optional shortcut hint.
+    pub hint: Option<String>,
+    /// Disabled commands are shown muted and cannot activate.
+    pub disabled: bool,
+}
+
+impl CommandItem {
+    /// Create an enabled command.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            group: None,
+            hint: None,
+            disabled: false,
+        }
+    }
+
+    /// Set group / secondary text.
+    pub fn group(mut self, group: impl Into<String>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+
+    /// Set shortcut hint.
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// Mark disabled.
+    pub fn disabled(mut self) -> Self {
+        self.disabled = true;
+        self
+    }
+}
+
+/// Outcome of [`CommandPaletteState::handle_key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteOutcome {
+    /// Event ignored.
+    Ignored,
+    /// Query or highlighted result changed.
+    Changed,
+    /// Command at this index in the original items was activated.
+    Activate(usize),
+    /// `Esc` requested close.
+    Close,
+}
+
+/// Lightweight global command-palette state composed from
+/// [`TextInputState`] + filtered rows; render it inside an overlay layer.
+#[derive(Clone, Debug)]
+pub struct CommandPaletteState {
+    input: TextInputState,
+    items: Vec<CommandItem>,
+    filtered: Vec<usize>,
+    selected: usize,
+    scroll: ScrollState,
+}
+
+impl CommandPaletteState {
+    /// Create an empty-query palette over `items`.
+    pub fn new(items: Vec<CommandItem>) -> Self {
+        let filtered: Vec<usize> = (0..items.len()).collect();
+        let mut scroll = ScrollState::new();
+        scroll.set_len(filtered.len());
+        Self {
+            input: TextInputState::new(),
+            items,
+            filtered,
+            selected: 0,
+            scroll,
+        }
+    }
+
+    /// Underlying query input state.
+    pub fn input(&self) -> &TextInputState {
+        &self.input
+    }
+
+    /// Mutable query input state.
+    pub fn input_mut(&mut self) -> &mut TextInputState {
+        &mut self.input
+    }
+
+    /// Current query text.
+    pub fn query(&self) -> &str {
+        self.input.text()
+    }
+
+    /// All command items.
+    pub fn items(&self) -> &[CommandItem] {
+        &self.items
+    }
+
+    /// Filtered item indices in display order.
+    pub fn filtered(&self) -> &[usize] {
+        &self.filtered
+    }
+
+    /// Selected position within [`CommandPaletteState::filtered`].
+    pub const fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// Selected command index in the original items.
+    pub fn selected_item(&self) -> Option<usize> {
+        self.filtered.get(self.selected).copied()
+    }
+
+    /// First visible filtered position.
+    pub const fn scroll_offset(&self) -> usize {
+        self.scroll.offset()
+    }
+
+    /// Number of visible result rows.
+    pub const fn viewport(&self) -> u16 {
+        self.scroll.viewport()
+    }
+
+    /// Set visible result rows and keep the selection visible.
+    pub fn set_viewport(&mut self, rows: u16) {
+        self.scroll.set_viewport(rows);
+        self.scroll.ensure_visible(self.selected);
+    }
+
+    /// Replace query text, re-filter and select the first enabled result.
+    pub fn set_query(&mut self, query: &str) {
+        self.input.set_text(query);
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
+        let needle = self.input.text().trim().to_lowercase();
+        self.filtered.clear();
+        for (i, item) in self.items.iter().enumerate() {
+            if needle.is_empty()
+                || item.label.to_lowercase().contains(&needle)
+                || item
+                    .group
+                    .as_ref()
+                    .is_some_and(|g| g.to_lowercase().contains(&needle))
+            {
+                self.filtered.push(i);
+            }
+        }
+        self.selected = self.first_enabled().unwrap_or(0);
+        self.scroll.set_len(self.filtered.len());
+        self.scroll.scroll_to(0);
+        self.scroll.ensure_visible(self.selected);
+    }
+
+    fn first_enabled(&self) -> Option<usize> {
+        self.filtered.iter().position(|&i| !self.items[i].disabled)
+    }
+
+    fn move_selected(&mut self, delta: i32) -> bool {
+        let n = self.filtered.len();
+        if n == 0 {
+            return false;
+        }
+        let target = self
+            .selected
+            .saturating_add_signed(delta as isize)
+            .min(n - 1);
+        let iter: Box<dyn Iterator<Item = usize>> = if delta >= 0 {
+            Box::new(target..n)
+        } else {
+            Box::new((0..=target).rev())
+        };
+        let mut new_sel = None;
+        for i in iter {
+            if !self.items[self.filtered[i]].disabled {
+                new_sel = Some(i);
+                break;
+            }
+        }
+        if new_sel.is_none() {
+            let all = 0..n;
+            if delta >= 0 {
+                new_sel = all
+                    .clone()
+                    .find(|&i| !self.items[self.filtered[i]].disabled);
+            } else {
+                new_sel = all.rev().find(|&i| !self.items[self.filtered[i]].disabled);
+            }
+        }
+        if let Some(i) = new_sel {
+            let changed = i != self.selected;
+            self.selected = i;
+            self.scroll.ensure_visible(i);
+            changed
+        } else {
+            false
+        }
+    }
+
+    /// Handle a key event (`Esc` close, `Enter` activate, arrows navigate;
+    /// other editing keys go to the query input).
+    pub fn handle_key(&mut self, key: KeyEvent, ticks: u64) -> PaletteOutcome {
+        match key.key {
+            Key::Esc if !key.ctrl && !key.alt => PaletteOutcome::Close,
+            Key::Enter if !key.ctrl && !key.alt => {
+                if let Some(item) = self.selected_item()
+                    && !self.items[item].disabled
+                {
+                    PaletteOutcome::Activate(item)
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+            Key::Up if !key.ctrl && !key.alt => {
+                if self.move_selected(-1) {
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+            Key::Down if !key.ctrl && !key.alt => {
+                if self.move_selected(1) {
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+            Key::PageUp if !key.ctrl && !key.alt => {
+                let step = self.scroll.viewport().max(1) as i32;
+                if self.move_selected(-step) {
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+            Key::PageDown if !key.ctrl && !key.alt => {
+                let step = self.scroll.viewport().max(1) as i32;
+                if self.move_selected(step) {
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+            _ => {
+                let before = self.input.text().to_string();
+                if self.input.handle_key(key, ticks) && self.input.text() != before {
+                    self.refilter();
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+        }
+    }
+
+    /// Handle mouse hover/click over the result list `rect`.
+    pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> PaletteOutcome {
+        if !rect.contains(event.x, event.y) {
+            return PaletteOutcome::Ignored;
+        }
+        let row = (event.y - rect.y) as usize;
+        let pos = self.scroll.offset() + row;
+        if pos >= self.filtered.len() || row >= self.scroll.viewport() as usize {
+            return PaletteOutcome::Ignored;
+        }
+        match event.kind {
+            MouseKind::Move => {
+                if self.selected != pos && !self.items[self.filtered[pos]].disabled {
+                    self.selected = pos;
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                }
+            }
+            MouseKind::Down(crate::app::MouseButton::Left) => {
+                let item = self.filtered[pos];
+                if self.items[item].disabled {
+                    PaletteOutcome::Ignored
+                } else {
+                    self.selected = pos;
+                    PaletteOutcome::Activate(item)
+                }
+            }
+            _ => PaletteOutcome::Ignored,
+        }
+    }
+
+    /// Render the filtered command rows into `rect`.
+    pub fn render(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
+        if rect.is_empty() {
+            return;
+        }
+        let mut field = view.region(rect);
+        field.fill_char(field.rect(), ' ', style.background);
+        if self.filtered.is_empty() {
+            field.print(1, 0, "(no commands)", style.muted);
+            return;
+        }
+        for row in 0..rect.h {
+            let pos = self.scroll.offset() + row as usize;
+            let Some(&item_idx) = self.filtered.get(pos) else {
+                break;
+            };
+            let item = &self.items[item_idx];
+            let eff = if item.disabled {
+                style.disabled
+            } else if pos == self.selected {
+                style.selected
+            } else {
+                style.text
+            };
+            let mut text = String::new();
+            if let Some(group) = &item.group {
+                text.push_str(group);
+                text.push_str(" › ");
+            }
+            text.push_str(&item.label);
+            let hint_w = item.hint.as_ref().map(|h| text_width(h)).unwrap_or(0);
+            let text_w = rect
+                .w
+                .saturating_sub(3 + if hint_w > 0 { hint_w + 2 } else { 0 });
+            field.print_clipped(1, row, text_w.max(1), &text, eff);
+            if let Some(hint) = &item.hint
+                && rect.w >= hint_w + 2
+            {
+                field.print_clipped(rect.w - hint_w - 1, row, hint_w, hint, eff);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::MouseButton;
+    use crate::buffer::Buffer;
+
+    fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
+        MouseEvent {
+            x,
+            y,
+            kind,
+            clicks: match kind {
+                MouseKind::Down(_) => 1,
+                _ => 0,
+            },
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    fn sample_items() -> Vec<MenuItem> {
+        vec![
+            MenuItem::action("New").hint("Ctrl+N"),
+            MenuItem::separator(),
+            MenuItem::action("Delete").disabled(),
+            MenuItem::action("Remove").danger(),
+        ]
+    }
+
+    #[test]
+    fn menu_navigation_skips_separators_and_disabled() {
+        let mut menu = MenuState::new(sample_items());
+        assert!(!menu.is_open());
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Ignored);
+        assert!(menu.open());
+        assert_eq!(menu.highlighted(), Some(0));
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(0));
+        assert_eq!(menu.handle_key(Key::End), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(menu.handle_key(Key::Home), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(0));
+        assert_eq!(menu.handle_key(Key::Char('r')), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(menu.handle_key(Key::Enter), MenuOutcome::Activate(3));
+        assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn menu_mouse_layout_and_render() {
+        let mut menu = MenuState::new(sample_items());
+        menu.open();
+        let bounds = Rect::new(0, 0, 30, 8);
+        let anchor = Rect::new(25, 6, 3, 1);
+        let rect = menu.layout(anchor, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert!(rect.w <= 24 && rect.w >= 10);
+        assert!(rect.right() <= bounds.right());
+        assert!(rect.bottom() <= bounds.bottom());
+        assert!(rect.y < anchor.y); // flipped above near bottom
+
+        // Hover skips separator/disabled; click activates an enabled row.
+        let hover = menu.handle_mouse(rect, mouse(rect.x + 1, rect.y + 1, MouseKind::Move));
+        assert_eq!(hover, MenuOutcome::Ignored);
+        let hover = menu.handle_mouse(rect, mouse(rect.x + 1, rect.y + 3, MouseKind::Move));
+        assert_eq!(hover, MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(3));
+        let hover = menu.handle_mouse(rect, mouse(rect.x + 1, rect.y, MouseKind::Move));
+        assert_eq!(hover, MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(0));
+        let click = menu.handle_mouse(
+            rect,
+            mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Left)),
+        );
+        assert_eq!(click, MenuOutcome::Activate(0));
+        assert!(!menu.is_open());
+
+        menu.open();
+        let mut buf = Buffer::new(30, 8);
+        {
+            let mut v = buf.view();
+            menu.render(&mut v, rect, &PopupStyle::default());
+        }
+    }
+
+    #[test]
+    fn menu_bar_hover_click_and_switch() {
+        let mut bar = MenuBarState::new(["File", "Edit", "View"]);
+        let rect = Rect::new(0, 0, 30, 1);
+        assert_eq!(bar.item_rect(rect, 0), Some(Rect::new(0, 0, 6, 1)));
+        assert_eq!(bar.item_rect(rect, 1), Some(Rect::new(6, 0, 6, 1)));
+        assert_eq!(bar.hit(rect, 7, 0), Some(1));
+        assert_eq!(bar.hit(rect, 7, 1), None);
+        assert_eq!(
+            bar.handle_mouse(rect, mouse(2, 0, MouseKind::Move)),
+            MenuBarOutcome::Hover
+        );
+        assert_eq!(bar.hovered(), Some(0));
+        assert_eq!(
+            bar.handle_mouse(rect, mouse(2, 0, MouseKind::Down(MouseButton::Left))),
+            MenuBarOutcome::Open(0)
+        );
+        assert_eq!(bar.active(), Some(0));
+        assert_eq!(
+            bar.handle_mouse(rect, mouse(8, 0, MouseKind::Move)),
+            MenuBarOutcome::Switch(1)
+        );
+        assert_eq!(bar.active(), Some(1));
+        assert_eq!(bar.handle_key(Key::Right), MenuBarOutcome::Switch(2));
+        assert_eq!(bar.handle_key(Key::Left), MenuBarOutcome::Switch(1));
+        assert_eq!(bar.handle_key(Key::Esc), MenuBarOutcome::Close);
+        assert_eq!(bar.active(), None);
+
+        let mut buf = Buffer::new(30, 1);
+        {
+            let mut v = buf.view();
+            bar.render(&mut v, rect, &ControlStyle::default());
+        }
+    }
+
+    #[test]
+    fn command_palette_filters_navigates_and_activates() {
+        let items = vec![
+            CommandItem::new("New Project").group("File"),
+            CommandItem::new("Open Disabled").disabled(),
+            CommandItem::new("Save As")
+                .group("File")
+                .hint("Ctrl+Shift+S"),
+            CommandItem::new("Search Commands").group("Help"),
+        ];
+        let mut palette = CommandPaletteState::new(items);
+        palette.set_viewport(3);
+        assert_eq!(palette.filtered().len(), 4);
+        // Query filters to New/Save/Search; Down skips disabled Open.
+        assert_eq!(
+            palette.handle_key(
+                KeyEvent {
+                    key: Key::Char('s'),
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                },
+                0
+            ),
+            PaletteOutcome::Changed
+        );
+        assert!(palette.query() == "s");
+        assert_eq!(palette.filtered().len(), 3);
+        // First filtered entry (Open Disabled) is disabled, so the first
+        // enabled selection is Save As (position 1 / item 2).
+        assert_eq!(palette.selected(), 1);
+        assert_eq!(palette.selected_item(), Some(2));
+        let down = palette.handle_key(
+            KeyEvent {
+                key: Key::Down,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            },
+            0,
+        );
+        assert_eq!(down, PaletteOutcome::Changed);
+        assert_eq!(palette.selected_item(), Some(3));
+        assert_eq!(
+            palette.handle_key(
+                KeyEvent {
+                    key: Key::Enter,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                },
+                0
+            ),
+            PaletteOutcome::Activate(3)
+        );
+
+        let rect = Rect::new(0, 2, 30, 3);
+        assert_eq!(
+            palette.handle_mouse(rect, mouse(2, 3, MouseKind::Move)),
+            PaletteOutcome::Changed
+        );
+        let mut buf = Buffer::new(30, 5);
+        {
+            let mut v = buf.view();
+            palette.render(&mut v, rect, &PopupStyle::default());
+        }
+        assert_eq!(
+            palette.handle_key(
+                KeyEvent {
+                    key: Key::Esc,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                },
+                0
+            ),
+            PaletteOutcome::Close
+        );
+    }
+}

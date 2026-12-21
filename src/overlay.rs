@@ -1,0 +1,697 @@
+//! Lightweight overlay / popup / modal layer stack.
+//!
+//! Applications keep drawing their base UI as usual, then call
+//! [`LayerStack::paint`] to draw open overlays in z-order (with dimming for
+//! modal layers). Events are routed with [`LayerStack::route_key`] /
+//! [`LayerStack::route_mouse`]: the topmost layer gets them first, modal
+//! layers block the base UI, outside clicks and `Esc` dismiss layers according
+//! to their [`OverlayPolicy`], and closing a layer returns its saved
+//! `restore_focus` token so the application can restore keyboard focus.
+
+use crate::app::{Key, MouseEvent, MouseKind};
+use crate::buffer::View;
+use crate::rect::Rect;
+
+/// Unique identifier of an opened overlay layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LayerId(u64);
+
+impl LayerId {
+    /// Raw numeric id.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Role of an overlay layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OverlayKind {
+    /// Modal dialog: dims lower content and blocks all events to layers below.
+    Modal,
+    /// Popup, dropdown, menu or similar anchored floating panel.
+    Popup,
+    /// Tooltip / transient hint.
+    Tooltip,
+}
+
+/// Preferred placement relative to the anchor rectangle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PopupPlacement {
+    /// Below the anchor, flipping above when there is not enough room.
+    #[default]
+    Below,
+    /// Above the anchor, flipping below when there is not enough room.
+    Above,
+    /// To the right of the anchor, flipping left when there is not enough room.
+    Right,
+    /// To the left of the anchor, flipping right when there is not enough room.
+    Left,
+    /// Centered in the bounds (typical for modal dialogs).
+    Center,
+}
+
+/// Dismissal policy for an overlay layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OverlayPolicy {
+    /// Close when a mouse press/wheel/drag lands outside the layer rectangle.
+    pub close_on_outside: bool,
+    /// Close when `Esc` is routed to the layer.
+    pub close_on_escape: bool,
+    /// Close when the window is resized.
+    pub close_on_resize: bool,
+    /// Close when the window loses focus.
+    pub close_on_blur: bool,
+}
+
+impl OverlayPolicy {
+    /// Default policy for a modal dialog: blocks outside clicks, closes on
+    /// `Esc`, survives resize and blur so the task is not lost.
+    pub const fn modal() -> Self {
+        Self {
+            close_on_outside: false,
+            close_on_escape: true,
+            close_on_resize: false,
+            close_on_blur: false,
+        }
+    }
+
+    /// Default policy for a popup/menu: closes on outside click, `Esc`,
+    /// resize and blur.
+    pub const fn popup() -> Self {
+        Self {
+            close_on_outside: true,
+            close_on_escape: true,
+            close_on_resize: true,
+            close_on_blur: true,
+        }
+    }
+
+    /// Default policy for a tooltip: transient, closes on outside click,
+    /// `Esc`, resize and blur.
+    pub const fn tooltip() -> Self {
+        Self::popup()
+    }
+
+    /// Default policy for an overlay kind.
+    pub const fn for_kind(kind: OverlayKind) -> Self {
+        match kind {
+            OverlayKind::Modal => Self::modal(),
+            OverlayKind::Popup => Self::popup(),
+            OverlayKind::Tooltip => Self::tooltip(),
+        }
+    }
+
+    /// Set `close_on_outside`.
+    pub const fn close_on_outside(mut self, enabled: bool) -> Self {
+        self.close_on_outside = enabled;
+        self
+    }
+
+    /// Set `close_on_escape`.
+    pub const fn close_on_escape(mut self, enabled: bool) -> Self {
+        self.close_on_escape = enabled;
+        self
+    }
+
+    /// Set `close_on_resize`.
+    pub const fn close_on_resize(mut self, enabled: bool) -> Self {
+        self.close_on_resize = enabled;
+        self
+    }
+
+    /// Set `close_on_blur`.
+    pub const fn close_on_blur(mut self, enabled: bool) -> Self {
+        self.close_on_blur = enabled;
+        self
+    }
+}
+
+/// Specification used to open an overlay layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlaySpec {
+    /// Layer role.
+    pub kind: OverlayKind,
+    /// Anchor rectangle (for example the field or cell that opened a popup).
+    pub anchor: Rect,
+    /// Desired width/height in cells (clamped to the client bounds).
+    pub size: (u16, u16),
+    /// Preferred side relative to `anchor`.
+    pub placement: PopupPlacement,
+    /// Gap between anchor and popup in cells.
+    pub gap: u16,
+    /// Dismissal policy.
+    pub policy: OverlayPolicy,
+}
+
+impl OverlaySpec {
+    /// A centered modal dialog of `size` cells (clamped to the window).
+    pub const fn modal(size: (u16, u16)) -> Self {
+        Self {
+            kind: OverlayKind::Modal,
+            anchor: Rect::new(0, 0, 0, 0),
+            size,
+            placement: PopupPlacement::Center,
+            gap: 0,
+            policy: OverlayPolicy::modal(),
+        }
+    }
+
+    /// An anchored popup of `size` cells.
+    pub const fn popup(anchor: Rect, size: (u16, u16), placement: PopupPlacement) -> Self {
+        Self {
+            kind: OverlayKind::Popup,
+            anchor,
+            size,
+            placement,
+            gap: 0,
+            policy: OverlayPolicy::popup(),
+        }
+    }
+
+    /// An anchored tooltip of `size` cells.
+    pub const fn tooltip(anchor: Rect, size: (u16, u16), placement: PopupPlacement) -> Self {
+        Self {
+            kind: OverlayKind::Tooltip,
+            anchor,
+            size,
+            placement,
+            gap: 0,
+            policy: OverlayPolicy::tooltip(),
+        }
+    }
+
+    /// Set the dismissal policy.
+    pub const fn policy(mut self, policy: OverlayPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Set the anchor gap.
+    pub const fn gap(mut self, gap: u16) -> Self {
+        self.gap = gap;
+        self
+    }
+}
+
+/// An opened overlay layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayLayer<F = ()> {
+    /// Layer id.
+    pub id: LayerId,
+    /// Layer role.
+    pub kind: OverlayKind,
+    /// Resolved rectangle in screen cells (always clamped to the window).
+    pub rect: Rect,
+    /// Anchor rectangle used for repositioning.
+    pub anchor: Rect,
+    /// Preferred placement used for repositioning.
+    pub placement: PopupPlacement,
+    /// Gap from anchor in cells.
+    pub gap: u16,
+    /// Dismissal policy.
+    pub policy: OverlayPolicy,
+    /// Opaque focus token supplied when opening; returned when the layer closes.
+    pub restore_focus: Option<F>,
+}
+
+/// Information about a closed layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedLayer<F = ()> {
+    /// Closed layer id.
+    pub layer: LayerId,
+    /// Closed layer role.
+    pub kind: OverlayKind,
+    /// Last rectangle of the closed layer.
+    pub rect: Rect,
+    /// Focus token to restore, if any.
+    pub restore_focus: Option<F>,
+}
+
+/// Result of routing a key or mouse event through the layer stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayRoute<F = ()> {
+    /// No overlay intercepted: deliver to the base UI.
+    Base,
+    /// Deliver to the open layer with this id (it is the topmost overlay).
+    Layer(LayerId),
+    /// A modal or overlay consumed the event without changing layer state.
+    Consumed,
+    /// The top layer was dismissed by this event; restore focus if requested.
+    Closed(ClosedLayer<F>),
+}
+
+impl<F> OverlayRoute<F> {
+    /// True for [`OverlayRoute::Base`].
+    pub const fn is_base(&self) -> bool {
+        matches!(self, OverlayRoute::Base)
+    }
+
+    /// The layer id that should receive the event, if any.
+    pub const fn layer(&self) -> Option<LayerId> {
+        match self {
+            OverlayRoute::Layer(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// The closed-layer information, if this route dismissed a layer.
+    pub fn closed(&self) -> Option<&ClosedLayer<F>> {
+        match self {
+            OverlayRoute::Closed(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+/// Place an overlay of `size` cells relative to `anchor` inside `bounds`.
+///
+/// Flips to the opposite side when the preferred side lacks room, then clamps
+/// into `bounds`; the returned size never exceeds `bounds`.
+pub fn place_overlay(
+    anchor: Rect,
+    size: (u16, u16),
+    bounds: Rect,
+    preferred: PopupPlacement,
+    gap: u16,
+) -> Rect {
+    if bounds.is_empty() {
+        return Rect::new(bounds.x, bounds.y, 0, 0);
+    }
+    let w = size.0.min(bounds.w);
+    let h = size.1.min(bounds.h);
+    let bx0 = bounds.x as i32;
+    let by0 = bounds.y as i32;
+    let bx1 = bounds.right() as i32;
+    let by1 = bounds.bottom() as i32;
+    let clamp_x = |x: i32| x.clamp(bx0, (bx1 - w as i32).max(bx0)) as u16;
+    let clamp_y = |y: i32| y.clamp(by0, (by1 - h as i32).max(by0)) as u16;
+    let gap_i = gap as i32;
+    let ax = anchor.x as i32;
+    let ay = anchor.y as i32;
+    let ax1 = anchor.right() as i32;
+    let ay1 = anchor.bottom() as i32;
+
+    match preferred {
+        PopupPlacement::Center => {
+            let x = bounds.x + bounds.w.saturating_sub(w) / 2;
+            let y = bounds.y + bounds.h.saturating_sub(h) / 2;
+            Rect::new(clamp_x(x as i32), clamp_y(y as i32), w, h)
+        }
+        PopupPlacement::Below => {
+            let mut y = ay1 + gap_i;
+            if y + h as i32 > by1 && ay - gap_i - h as i32 >= by0 {
+                y = ay - gap_i - h as i32;
+            }
+            Rect::new(clamp_x(ax), clamp_y(y), w, h)
+        }
+        PopupPlacement::Above => {
+            let mut y = ay - gap_i - h as i32;
+            if y < by0 && ay1 + gap_i + h as i32 <= by1 {
+                y = ay1 + gap_i;
+            }
+            Rect::new(clamp_x(ax), clamp_y(y), w, h)
+        }
+        PopupPlacement::Right => {
+            let mut x = ax1 + gap_i;
+            if x + w as i32 > bx1 && ax - gap_i - w as i32 >= bx0 {
+                x = ax - gap_i - w as i32;
+            }
+            Rect::new(clamp_x(x), clamp_y(ay), w, h)
+        }
+        PopupPlacement::Left => {
+            let mut x = ax - gap_i - w as i32;
+            if x < bx0 && ax1 + gap_i + w as i32 <= bx1 {
+                x = ax1 + gap_i;
+            }
+            Rect::new(clamp_x(x), clamp_y(ay), w, h)
+        }
+    }
+}
+
+/// Stack of open overlay layers, ordered bottom to top.
+///
+/// `F` is an application-defined focus token (for example a focus handle or
+/// enum) saved per layer and returned when the layer closes.
+#[derive(Clone, Debug)]
+pub struct LayerStack<F = ()> {
+    layers: Vec<OverlayLayer<F>>,
+    next_id: u64,
+}
+
+impl<F> Default for LayerStack<F> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<F> LayerStack<F> {
+    /// Create an empty stack.
+    pub const fn new() -> Self {
+        Self {
+            layers: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    /// Number of open layers.
+    pub fn len(&self) -> usize {
+        self.layers.len()
+    }
+
+    /// True if no layers are open.
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+
+    /// Layers in z-order, bottom first.
+    pub fn layers(&self) -> &[OverlayLayer<F>] {
+        &self.layers
+    }
+
+    /// Topmost layer, if any.
+    pub fn top(&self) -> Option<&OverlayLayer<F>> {
+        self.layers.last()
+    }
+
+    /// Mutable topmost layer, if any.
+    pub fn top_mut(&mut self) -> Option<&mut OverlayLayer<F>> {
+        self.layers.last_mut()
+    }
+
+    /// Look up a layer by id.
+    pub fn get(&self, id: LayerId) -> Option<&OverlayLayer<F>> {
+        self.layers.iter().find(|l| l.id == id)
+    }
+
+    /// Look up a layer by id mutably.
+    pub fn get_mut(&mut self, id: LayerId) -> Option<&mut OverlayLayer<F>> {
+        self.layers.iter_mut().find(|l| l.id == id)
+    }
+
+    /// True if any open modal layer blocks the base UI.
+    pub fn has_modal(&self) -> bool {
+        self.layers.iter().any(|l| l.kind == OverlayKind::Modal)
+    }
+
+    /// Open a new layer on top, resolving its rectangle inside `bounds`.
+    pub fn open(&mut self, bounds: Rect, spec: OverlaySpec, restore_focus: Option<F>) -> LayerId {
+        let id = LayerId(self.next_id);
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let rect = place_overlay(spec.anchor, spec.size, bounds, spec.placement, spec.gap);
+        self.layers.push(OverlayLayer {
+            id,
+            kind: spec.kind,
+            rect,
+            anchor: spec.anchor,
+            placement: spec.placement,
+            gap: spec.gap,
+            policy: spec.policy,
+            restore_focus,
+        });
+        id
+    }
+
+    fn remove_at(&mut self, index: usize) -> ClosedLayer<F> {
+        let layer = self.layers.remove(index);
+        ClosedLayer {
+            layer: layer.id,
+            kind: layer.kind,
+            rect: layer.rect,
+            restore_focus: layer.restore_focus,
+        }
+    }
+
+    /// Close a specific layer by id, returning its restore-focus information.
+    pub fn close(&mut self, id: LayerId) -> Option<ClosedLayer<F>> {
+        let index = self.layers.iter().position(|l| l.id == id)?;
+        Some(self.remove_at(index))
+    }
+
+    /// Close the topmost layer.
+    pub fn close_top(&mut self) -> Option<ClosedLayer<F>> {
+        if self.layers.is_empty() {
+            None
+        } else {
+            Some(self.remove_at(self.layers.len() - 1))
+        }
+    }
+
+    /// Close all layers (bottom to top order returned as closed info).
+    pub fn clear(&mut self) -> Vec<ClosedLayer<F>> {
+        let mut out = Vec::with_capacity(self.layers.len());
+        while let Some(c) = self.close_top() {
+            out.push(c);
+        }
+        out
+    }
+
+    /// Route a key. `Esc` closes the top layer when its policy allows it;
+    /// otherwise the event is directed to the top layer. With no layers the
+    /// event goes to the base UI.
+    pub fn route_key(&mut self, key: Key) -> OverlayRoute<F> {
+        let Some(top) = self.layers.last() else {
+            return OverlayRoute::Base;
+        };
+        if matches!(key, Key::Esc) && top.policy.close_on_escape {
+            let closed = self.close_top().expect("top layer exists");
+            return OverlayRoute::Closed(closed);
+        }
+        OverlayRoute::Layer(top.id)
+    }
+
+    /// Route a mouse event. The top layer receives events inside its rect;
+    /// a non-move event outside dismisses it when `close_on_outside` is set or
+    /// is consumed when a modal is open.
+    pub fn route_mouse(&mut self, event: MouseEvent) -> OverlayRoute<F> {
+        let Some(top) = self.layers.last() else {
+            return OverlayRoute::Base;
+        };
+        if top.rect.contains(event.x, event.y) {
+            return OverlayRoute::Layer(top.id);
+        }
+        if matches!(event.kind, MouseKind::Move) {
+            return if self.has_modal() {
+                OverlayRoute::Consumed
+            } else {
+                OverlayRoute::Base
+            };
+        }
+        let dismissing_kind = matches!(
+            event.kind,
+            MouseKind::Down(_) | MouseKind::ScrollUp | MouseKind::ScrollDown
+        );
+        if dismissing_kind && top.policy.close_on_outside {
+            let closed = self.close_top().expect("top layer exists");
+            return OverlayRoute::Closed(closed);
+        }
+        if self.has_modal() {
+            OverlayRoute::Consumed
+        } else {
+            OverlayRoute::Base
+        }
+    }
+
+    /// Handle a window resize: close layers whose policy says so and
+    /// reposition remaining layers inside `bounds`. Returns closed layers.
+    pub fn on_resize(&mut self, bounds: Rect) -> Vec<ClosedLayer<F>> {
+        let mut closed = Vec::new();
+        let mut i = self.layers.len();
+        while i > 0 {
+            i -= 1;
+            if self.layers[i].policy.close_on_resize {
+                closed.push(self.remove_at(i));
+            } else {
+                let layer = &mut self.layers[i];
+                let size = (layer.rect.w, layer.rect.h);
+                layer.rect = place_overlay(layer.anchor, size, bounds, layer.placement, layer.gap);
+            }
+        }
+        closed
+    }
+
+    /// Handle window focus loss: close layers whose policy says so.
+    pub fn on_blur(&mut self) -> Vec<ClosedLayer<F>> {
+        let mut closed = Vec::new();
+        let mut i = self.layers.len();
+        while i > 0 {
+            i -= 1;
+            if self.layers[i].policy.close_on_blur {
+                closed.push(self.remove_at(i));
+            }
+        }
+        closed
+    }
+
+    /// Paint layers bottom to top. Before each modal layer the base content
+    /// in `bounds` is darkened by `mask_alpha` (`0.0` = no dim, `1.0` = black)
+    /// and `draw` is invoked for every layer to render its content on top.
+    pub fn paint(
+        &self,
+        view: &mut View<'_>,
+        bounds: Rect,
+        mask_alpha: f32,
+        mut draw: impl FnMut(&OverlayLayer<F>, &mut View<'_>),
+    ) {
+        let factor = 1.0 - mask_alpha.clamp(0.0, 1.0);
+        for layer in &self.layers {
+            if layer.kind == OverlayKind::Modal {
+                view.darken(bounds, factor);
+            }
+            draw(layer, view);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::MouseButton;
+    use crate::buffer::Buffer;
+    use crate::color::Color;
+    use crate::style::Style;
+
+    fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
+        MouseEvent {
+            x,
+            y,
+            kind,
+            clicks: match kind {
+                MouseKind::Down(_) => 1,
+                _ => 0,
+            },
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    #[test]
+    fn place_overlay_flips_and_clamps() {
+        let bounds = Rect::new(0, 0, 40, 12);
+        let anchor = Rect::new(10, 9, 8, 2);
+        let below = place_overlay(anchor, (12, 5), bounds, PopupPlacement::Below, 1);
+        // Not enough room below -> flips above.
+        assert!(below.y + below.h < anchor.y);
+        assert!(bounds.contains(below.x, below.y));
+        assert!(below.right() <= bounds.right());
+        assert!(below.bottom() <= bounds.bottom());
+
+        let near_right = Rect::new(35, 4, 4, 1);
+        let right = place_overlay(near_right, (12, 4), bounds, PopupPlacement::Right, 1);
+        assert!(right.x < near_right.x);
+
+        let huge = place_overlay(anchor, (100, 100), bounds, PopupPlacement::Below, 1);
+        assert_eq!((huge.w, huge.h), (40, 12));
+        assert_eq!((huge.x, huge.y), (0, 0));
+
+        let centered = place_overlay(Rect::default(), (20, 6), bounds, PopupPlacement::Center, 0);
+        assert_eq!((centered.x, centered.y), (10, 3));
+    }
+
+    #[test]
+    fn layer_stack_routes_and_restores_focus() {
+        let bounds = Rect::new(0, 0, 50, 20);
+        let mut stack: LayerStack<u32> = LayerStack::new();
+        let modal = stack.open(bounds, OverlaySpec::modal((20, 8)), Some(1));
+        let field = Rect::new(2, 2, 10, 1);
+        let popup = stack.open(
+            bounds,
+            OverlaySpec::popup(field, (12, 4), PopupPlacement::Below).gap(1),
+            Some(2),
+        );
+        assert!(stack.has_modal());
+        assert_eq!(stack.len(), 2);
+        let popup_rect = stack.get(popup).unwrap().rect;
+
+        // Inside popup -> Layer(popup).
+        let inside = mouse(popup_rect.x, popup_rect.y, MouseKind::Move);
+        assert_eq!(stack.route_mouse(inside), OverlayRoute::Layer(popup));
+
+        // An outside Up (for example the release of the press that opened the
+        // popup) must not dismiss it; presses/wheel do. A modal underneath
+        // blocks it instead of passing it to the base UI.
+        let up_outside = mouse(0, 0, MouseKind::Up(MouseButton::Left));
+        assert_eq!(stack.route_mouse(up_outside), OverlayRoute::Consumed);
+        assert_eq!(stack.len(), 2);
+
+        // Outside click closes popup and returns its restore token.
+        let outside = mouse(0, 0, MouseKind::Down(MouseButton::Left));
+        match stack.route_mouse(outside) {
+            OverlayRoute::Closed(c) => {
+                assert_eq!(c.layer, popup);
+                assert_eq!(c.restore_focus, Some(2));
+            }
+            other => panic!("unexpected route: {other:?}"),
+        }
+        assert_eq!(stack.top().unwrap().id, modal);
+
+        // Modal blocks outside clicks and keys are delivered to it.
+        assert_eq!(stack.route_mouse(outside), OverlayRoute::Consumed);
+        assert_eq!(stack.route_key(Key::Down), OverlayRoute::Layer(modal));
+        match stack.route_key(Key::Esc) {
+            OverlayRoute::Closed(c) => {
+                assert_eq!(c.layer, modal);
+                assert_eq!(c.restore_focus, Some(1));
+            }
+            other => panic!("unexpected route: {other:?}"),
+        }
+        assert!(stack.is_empty());
+        assert_eq!(stack.route_key(Key::Enter), OverlayRoute::Base);
+    }
+
+    #[test]
+    fn resize_and_blur_apply_policies() {
+        let bounds = Rect::new(0, 0, 50, 20);
+        let mut stack: LayerStack<()> = LayerStack::new();
+        let modal = stack.open(bounds, OverlaySpec::modal((20, 8)), None);
+        let popup = stack.open(
+            bounds,
+            OverlaySpec::popup(Rect::new(5, 15, 8, 1), (10, 4), PopupPlacement::Below),
+            None,
+        );
+        let closed = stack.on_resize(Rect::new(0, 0, 30, 10));
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].layer, popup);
+        assert_eq!(stack.top().unwrap().id, modal);
+        // Modal stays and is re-centered into the smaller bounds.
+        let r = stack.top().unwrap().rect;
+        assert_eq!((r.x, r.y), (5, 1));
+
+        stack.open(
+            Rect::new(0, 0, 30, 10),
+            OverlaySpec::tooltip(Rect::new(1, 1, 2, 1), (8, 2), PopupPlacement::Below),
+            None,
+        );
+        let closed = stack.on_blur();
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].kind, OverlayKind::Tooltip);
+        assert_eq!(stack.len(), 1);
+    }
+
+    #[test]
+    fn paint_darkens_base_before_modal() {
+        let bounds = Rect::new(0, 0, 10, 3);
+        let mut buf = Buffer::new(10, 3);
+        {
+            let mut v = buf.view();
+            v.fill_bg(bounds, Color::rgb(100, 200, 100));
+            v.print(0, 0, "BASE", Style::new().fg(Color::rgb(200, 200, 200)));
+        }
+        let mut stack: LayerStack<()> = LayerStack::new();
+        stack.open(bounds, OverlaySpec::modal((2, 1)), None);
+        {
+            let mut v = buf.view();
+            stack.paint(&mut v, bounds, 0.5, |layer, view| {
+                let mut f = view.region(layer.rect);
+                f.fill_char(f.rect(), ' ', Style::new().bg(Color::rgb(10, 20, 30)));
+                f.print(0, 0, "M", Style::new());
+            });
+        }
+        // Base background halved (100,200,100 -> 50,100,50), text fg halved too.
+        assert_eq!(buf.cell(0, 2).style.bg, Color::rgb(50, 100, 50));
+        assert_eq!(buf.cell(0, 0).style.fg, Color::rgb(100, 100, 100));
+        // Modal content is drawn on top at the centered rect x=4,y=1.
+        assert_eq!(buf.cell(4, 1).ch, 'M');
+        assert_eq!(buf.cell(4, 1).style.bg, Color::rgb(10, 20, 30));
+    }
+}

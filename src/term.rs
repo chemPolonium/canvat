@@ -8,7 +8,9 @@
 
 use std::fmt::Write as _;
 use std::io::{self, Write, stdout};
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crossterm::cursor;
 use crossterm::event::{
@@ -19,8 +21,8 @@ use crossterm::event::{
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 
 use crate::app::{
-    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, RuntimeConfig,
-    tick_interval,
+    App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, RepaintHandle,
+    RuntimeConfig, tick_interval,
 };
 use crate::buffer::{Buffer, Cell};
 use crate::color::Color;
@@ -63,6 +65,12 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
     let (mut w, mut h) = (cw.max(1), ch.max(1));
     let mut buf = Buffer::new(w, h);
     let mut ctx = Context::new(w, h);
+    let wake_flag = Arc::new(AtomicBool::new(false));
+    ctx.set_repaint_handle(RepaintHandle::new({
+        let flag = Arc::clone(&wake_flag);
+        move || flag.store(true, Ordering::Release)
+    }));
+    let mut last_click: Option<(Instant, MouseButton, u16, u16)> = None;
 
     let tick = tick_interval(config.tick_rate);
     let mut next_tick = Instant::now() + tick;
@@ -84,7 +92,9 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
             dirty = false;
         }
 
-        let timeout = next_tick.saturating_duration_since(Instant::now());
+        let timeout = next_tick
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(20));
         if event::poll(timeout)? {
             match event::read()? {
                 CtEvent::Key(key)
@@ -102,8 +112,21 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
                 }
                 CtEvent::Mouse(m) => {
                     if config.mouse
-                        && let Some(m) = convert_mouse(m)
+                        && let Some(mut m) = convert_mouse(m)
                     {
+                        if let MouseKind::Down(button) = m.kind {
+                            let now = Instant::now();
+                            let double = last_click.is_some_and(|(t, b, x, y)| {
+                                b == button
+                                    && x == m.x
+                                    && y == m.y
+                                    && now.duration_since(t) <= Duration::from_millis(400)
+                            });
+                            m.clicks = if double { 2 } else { 1 };
+                            last_click = Some((now, button, m.x, m.y));
+                        } else {
+                            m.clicks = 0;
+                        }
                         app.update(&mut ctx, Event::Mouse(m));
                         flush_clipboard(&mut out, &mut ctx)?;
                         dirty = true;
@@ -127,6 +150,12 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
                 _ => {}
             }
             continue;
+        }
+
+        if wake_flag.swap(false, Ordering::AcqRel) {
+            app.update(&mut ctx, Event::Wake);
+            flush_clipboard(&mut out, &mut ctx)?;
+            dirty = true;
         }
 
         if Instant::now() >= next_tick {
@@ -410,6 +439,10 @@ fn convert_mouse(m: CtMouseEvent) -> Option<MouseEvent> {
     Some(MouseEvent {
         x: m.column,
         y: m.row,
+        clicks: match kind {
+            MouseKind::Down(_) => 1,
+            _ => 0,
+        },
         kind,
         ctrl: m.modifiers.contains(KeyModifiers::CONTROL),
         alt: m.modifiers.contains(KeyModifiers::ALT),

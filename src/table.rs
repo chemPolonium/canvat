@@ -1,0 +1,1522 @@
+//! Virtualized data table geometry, scrolling, selection and hit-testing.
+//!
+//! [`TableState`] owns column definitions, row count, vertical/horizontal
+//! scroll, row/cell selection and sort state. Content remains application
+//! drawn: use [`TableState::layout`], [`TableState::visible_rows`],
+//! [`TableState::cell_rect`] / [`TableState::row_rect`] and the provided
+//! [`TableState::render_header`] / [`TableState::render_scrollbars`] helpers
+//! to draw only visible rows and columns (10,000+ rows are fine).
+
+use std::ops::Range;
+
+use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
+use crate::buffer::{View, text_width};
+use crate::rect::{Align, Rect};
+use crate::style::Style;
+use crate::widgets::ScrollState;
+
+/// One table column definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableColumn {
+    /// Header label.
+    pub title: String,
+    /// Current width in cells.
+    pub width: u16,
+    /// Minimum width when resizing.
+    pub min_width: u16,
+    /// Maximum width when resizing.
+    pub max_width: u16,
+    /// Cell content / header alignment.
+    pub align: Align,
+    /// Whether clicking the header sorts/toggles this column.
+    pub sortable: bool,
+    /// Whether the column can be resized by dragging its header edge.
+    pub resizable: bool,
+}
+
+impl TableColumn {
+    /// Create a left-aligned, sortable, resizable column with `width` cells.
+    pub fn new(title: impl Into<String>, width: u16) -> Self {
+        let width = width.max(1);
+        Self {
+            title: title.into(),
+            width,
+            min_width: 3.min(width),
+            max_width: u16::MAX,
+            align: Align::Left,
+            sortable: true,
+            resizable: true,
+        }
+    }
+
+    /// Set alignment.
+    pub const fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// Right-align content.
+    pub const fn right(self) -> Self {
+        self.align(Align::Right)
+    }
+
+    /// Set whether the column is sortable.
+    pub const fn sortable(mut self, sortable: bool) -> Self {
+        self.sortable = sortable;
+        self
+    }
+
+    /// Set whether the column is resizable.
+    pub const fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
+    }
+
+    /// Set minimum resize width.
+    pub const fn min_width(mut self, width: u16) -> Self {
+        self.min_width = if width == 0 { 1 } else { width };
+        self
+    }
+
+    /// Set maximum resize width.
+    pub const fn max_width(mut self, width: u16) -> Self {
+        self.max_width = if width == 0 { 1 } else { width };
+        self
+    }
+}
+
+/// Current sort column/direction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SortState {
+    /// Sorted column index.
+    pub col: usize,
+    /// `true` ascending, `false` descending.
+    pub ascending: bool,
+}
+
+/// Which part of a table a cell position hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableHit {
+    /// Header cell of column `col`.
+    HeaderCell {
+        /// Column index.
+        col: usize,
+    },
+    /// Resize handle on the right edge of a resizable header cell.
+    HeaderResize {
+        /// Column index.
+        col: usize,
+    },
+    /// Data cell at filtered row `row` and column `col`.
+    Cell {
+        /// Row index in the current (filtered) row set.
+        row: usize,
+        /// Column index.
+        col: usize,
+    },
+    /// Vertical scrollbar lane.
+    VScrollbar,
+    /// Horizontal scrollbar lane.
+    HScrollbar,
+}
+
+/// Event produced by [`TableState::handle_key`] / [`TableState::handle_mouse`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableEvent {
+    /// Selection moved to / clicked on `(row, col)`.
+    SelectCell {
+        /// Row index.
+        row: usize,
+        /// Column index.
+        col: usize,
+    },
+    /// Double-click or `Enter` on `(row, col)`.
+    ActivateCell {
+        /// Row index.
+        row: usize,
+        /// Column index.
+        col: usize,
+    },
+    /// Right-click context menu request on `(row, col)`.
+    ContextMenu {
+        /// Row index.
+        row: usize,
+        /// Column index.
+        col: usize,
+    },
+    /// Header cell clicked on a non-sortable column.
+    HeaderClick {
+        /// Column index.
+        col: usize,
+    },
+    /// Sort state changed for `col`.
+    SortChanged {
+        /// Column index.
+        col: usize,
+        /// New ascending flag.
+        ascending: bool,
+    },
+    /// Column width changed by resizing.
+    ColumnResized {
+        /// Column index.
+        col: usize,
+        /// New width in cells.
+        width: u16,
+    },
+    /// Vertical or horizontal scroll position changed.
+    Scrolled,
+    /// `Esc` pressed while table focused.
+    Cancel,
+}
+
+/// Resolved table geometry for an area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableLayout {
+    /// Full table area passed to [`TableState::layout`].
+    pub area: Rect,
+    /// Fixed header row (`h == 1` when shown).
+    pub header: Rect,
+    /// Data body excluding header and scrollbar lanes.
+    pub body: Rect,
+    /// Vertical scrollbar lane (may be empty).
+    pub vbar: Rect,
+    /// Horizontal scrollbar lane (may be empty).
+    pub hbar: Rect,
+    /// Width occupied by visible fixed columns inside the body.
+    pub fixed_width: u16,
+}
+
+/// Visual styles used by built-in table helpers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableStyle {
+    /// Header background and normal header text.
+    pub header_style: Style,
+    /// Header style for the currently sorted column.
+    pub header_sort_style: Style,
+    /// Background/highlight for selected rows.
+    pub selected_row_style: Style,
+    /// Style for the selected cell.
+    pub selected_cell_style: Style,
+    /// Scrollbar track style.
+    pub scrollbar_track_style: Style,
+    /// Scrollbar thumb style.
+    pub scrollbar_thumb_style: Style,
+}
+
+impl Default for TableStyle {
+    fn default() -> Self {
+        Self {
+            header_style: Style::new().reversed().bold(),
+            header_sort_style: Style::new().reversed().bold().underline(),
+            selected_row_style: Style::new().reversed(),
+            selected_cell_style: Style::new().bold().underline(),
+            scrollbar_track_style: Style::new().dim(),
+            scrollbar_thumb_style: Style::new().bold(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drag {
+    ColumnResize {
+        col: usize,
+        start_x: u16,
+        start_width: u16,
+    },
+    VScroll,
+    HScroll,
+}
+
+/// Virtualized table state: columns, rows, selection, sorting, scrolling and
+/// hit-testing/events; cell contents are drawn by the application.
+#[derive(Clone, Debug)]
+pub struct TableState {
+    columns: Vec<TableColumn>,
+    rows_len: usize,
+    selected_row: Option<usize>,
+    selected_col: usize,
+    sort: Option<SortState>,
+    scroll: ScrollState,
+    h_col: usize,
+    row_height: u16,
+    fixed_columns: usize,
+    show_header: bool,
+    reserve_scrollbars: bool,
+    last_layout: TableLayout,
+    drag: Option<Drag>,
+}
+
+impl TableState {
+    /// Create an empty table with `columns` (header shown, scrollbar lanes reserved).
+    pub fn new(columns: Vec<TableColumn>) -> Self {
+        let mut scroll = ScrollState::new();
+        scroll.set_len(0);
+        Self {
+            columns,
+            rows_len: 0,
+            selected_row: None,
+            selected_col: 0,
+            sort: None,
+            scroll,
+            h_col: 0,
+            row_height: 1,
+            fixed_columns: 0,
+            show_header: true,
+            reserve_scrollbars: true,
+            last_layout: TableLayout::default(),
+            drag: None,
+        }
+    }
+
+    /// Set row height in cells (default 1; allows 2-line rows).
+    pub fn set_row_height(&mut self, height: u16) {
+        self.row_height = height.max(1);
+    }
+
+    /// Builder variant of [`TableState::set_row_height`].
+    pub fn row_height(mut self, height: u16) -> Self {
+        self.set_row_height(height);
+        self
+    }
+
+    /// Show or hide the fixed header row.
+    pub fn set_show_header(&mut self, show: bool) {
+        self.show_header = show;
+    }
+
+    /// Builder variant of [`TableState::set_show_header`].
+    pub fn show_header(mut self, show: bool) -> Self {
+        self.set_show_header(show);
+        self
+    }
+
+    /// Reserve scrollbar lanes when enough space is available.
+    pub fn set_reserve_scrollbars(&mut self, reserve: bool) {
+        self.reserve_scrollbars = reserve;
+    }
+
+    /// Number of leading columns kept fixed (not horizontally scrolled).
+    pub fn set_fixed_columns(&mut self, count: usize) {
+        self.fixed_columns = count.min(self.columns.len());
+    }
+
+    /// Number of fixed leading columns.
+    pub const fn fixed_columns(&self) -> usize {
+        self.fixed_columns
+    }
+
+    /// Columns.
+    pub fn columns(&self) -> &[TableColumn] {
+        &self.columns
+    }
+
+    /// Mutable columns.
+    pub fn columns_mut(&mut self) -> &mut [TableColumn] {
+        &mut self.columns
+    }
+
+    /// Number of columns.
+    pub fn column_count(&self) -> usize {
+        self.columns.len()
+    }
+
+    /// Replace columns (selection column and horizontal scroll are clamped).
+    pub fn set_columns(&mut self, columns: Vec<TableColumn>) {
+        self.columns = columns;
+        self.fixed_columns = self.fixed_columns.min(self.columns.len());
+        if self.columns.is_empty() {
+            self.selected_col = 0;
+            self.h_col = 0;
+        } else if self.selected_col >= self.columns.len() {
+            self.selected_col = self.columns.len() - 1;
+        }
+        self.clamp_h_col();
+    }
+
+    /// Number of data rows in the current filtered row set.
+    pub const fn row_count(&self) -> usize {
+        self.rows_len
+    }
+
+    /// Replace the row count (for example after filtering), clamping
+    /// selection and scroll offset.
+    pub fn set_row_count(&mut self, len: usize) {
+        self.rows_len = len;
+        self.scroll.set_len(len);
+        if len == 0 {
+            self.selected_row = None;
+        } else if self.selected_row.is_some_and(|r| r >= len) {
+            self.selected_row = Some(len - 1);
+        }
+        if let Some(r) = self.selected_row {
+            self.scroll.ensure_visible(r);
+        }
+    }
+
+    /// Visible row range (vertical virtualization).
+    pub fn visible_rows(&self) -> Range<usize> {
+        let start = self.scroll.offset().min(self.rows_len);
+        let end = start
+            .saturating_add(self.scroll.viewport() as usize)
+            .min(self.rows_len);
+        start..end
+    }
+
+    /// Vertical scroll offset (first visible row index).
+    pub const fn row_offset(&self) -> usize {
+        self.scroll.offset()
+    }
+
+    /// Vertical scroll state.
+    pub const fn scroll(&self) -> &ScrollState {
+        &self.scroll
+    }
+
+    /// Current selection `(row, col)`.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        self.selected_row.map(|r| (r, self.selected_col))
+    }
+
+    /// Selected row index.
+    pub const fn selected_row(&self) -> Option<usize> {
+        self.selected_row
+    }
+
+    /// Selected/focused column index.
+    pub const fn selected_col(&self) -> usize {
+        self.selected_col
+    }
+
+    /// True if `row` is the selected row.
+    pub fn is_row_selected(&self, row: usize) -> bool {
+        self.selected_row == Some(row)
+    }
+
+    /// True if `(row, col)` is the selected cell.
+    pub fn is_cell_selected(&self, row: usize, col: usize) -> bool {
+        self.selected_row == Some(row) && self.selected_col == col
+    }
+
+    /// Select a row (clamped to `0..row_count`). Returns `true` if selection changed.
+    pub fn select_row(&mut self, row: usize) -> bool {
+        if self.rows_len == 0 {
+            return false;
+        }
+        let next = row.min(self.rows_len - 1);
+        let changed = self.selected_row != Some(next);
+        self.selected_row = Some(next);
+        self.scroll.ensure_visible(next);
+        changed
+    }
+
+    /// Select cell `(row, col)` (both clamped). Returns `true` if changed.
+    pub fn select_cell(&mut self, row: usize, col: usize) -> bool {
+        let row_changed = self.select_row(row);
+        let col_changed = self.select_col(col);
+        row_changed || col_changed
+    }
+
+    fn select_col(&mut self, col: usize) -> bool {
+        if self.columns.is_empty() {
+            return false;
+        }
+        let next = col.min(self.columns.len() - 1);
+        let changed = next != self.selected_col;
+        self.selected_col = next;
+        self.ensure_col_visible(next);
+        changed
+    }
+
+    /// Clear row selection.
+    pub fn clear_selection(&mut self) -> bool {
+        self.selected_row.take().is_some()
+    }
+
+    /// Ensure the selected row is inside the viewport.
+    pub fn ensure_selection_visible(&mut self) {
+        if let Some(row) = self.selected_row {
+            self.scroll.ensure_visible(row);
+        }
+        let col = self.selected_col;
+        self.ensure_col_visible(col);
+    }
+
+    /// Current sort state.
+    pub const fn sort(&self) -> Option<SortState> {
+        self.sort
+    }
+
+    /// Set or clear sort state explicitly.
+    pub fn set_sort(&mut self, sort: Option<SortState>) {
+        self.sort = sort.filter(|s| s.col < self.columns.len());
+    }
+
+    /// Toggle sort on `col` (ascending, then descending, ...). Returns the new
+    /// state or `None` if the column is not sortable.
+    pub fn toggle_sort(&mut self, col: usize) -> Option<SortState> {
+        let column = self.columns.get(col)?;
+        if !column.sortable {
+            return None;
+        }
+        let ascending = match self.sort {
+            Some(s) if s.col == col => !s.ascending,
+            _ => true,
+        };
+        let state = SortState { col, ascending };
+        self.sort = Some(state);
+        Some(state)
+    }
+
+    /// Set a column width (clamped to its min/max). Returns `true` if changed.
+    pub fn set_column_width(&mut self, col: usize, width: u16) -> bool {
+        let Some(column) = self.columns.get_mut(col) else {
+            return false;
+        };
+        let max_w = column.max_width.max(column.min_width.max(1));
+        let next = width.clamp(column.min_width.max(1), max_w);
+        let changed = next != column.width;
+        column.width = next;
+        if changed {
+            self.clamp_h_col();
+        }
+        changed
+    }
+
+    /// Horizontal scroll offset in cells (column-aligned).
+    pub fn h_scroll(&self) -> u16 {
+        self.scroll_prefix(self.h_col)
+    }
+
+    /// First visible scrollable column count (number of non-fixed columns
+    /// scrolled off to the left).
+    pub const fn h_scroll_columns(&self) -> usize {
+        self.h_col
+    }
+
+    /// Maximum horizontal scroll offset in cells.
+    pub fn h_scroll_max(&self) -> u16 {
+        let (prefixes, view_w, scrollable) = self.h_metrics();
+        if scrollable == 0 || view_w == 0 {
+            return 0;
+        }
+        let total = *prefixes.last().unwrap_or(&0);
+        if total <= view_w as u32 {
+            0
+        } else {
+            prefixes[scrollable.saturating_sub(1)].min(u16::MAX as u32) as u16
+        }
+    }
+
+    fn h_metrics(&self) -> (Vec<u32>, u16, usize) {
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        let body_w = self.last_layout.body.w.max(self.last_layout.header.w);
+        let fixed_total: u32 = self.columns[..fixed_n].iter().map(|c| c.width as u32).sum();
+        let fixed_vis = fixed_total.min(body_w as u32) as u16;
+        let view_w = body_w.saturating_sub(fixed_vis);
+        let mut prefixes = Vec::with_capacity(self.columns.len() - fixed_n + 1);
+        let mut acc = 0u32;
+        prefixes.push(0);
+        for col in &self.columns[fixed_n..] {
+            acc += col.width as u32;
+            prefixes.push(acc);
+        }
+        let scrollable = self.columns.len() - fixed_n;
+        (prefixes, view_w, scrollable)
+    }
+
+    fn scroll_prefix(&self, k: usize) -> u16 {
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        let mut sum = 0u32;
+        for col in self.columns[fixed_n..]
+            .iter()
+            .take(k.min(self.columns.len().saturating_sub(fixed_n)))
+        {
+            sum = sum.saturating_add(col.width as u32);
+        }
+        sum.min(u16::MAX as u32) as u16
+    }
+
+    fn max_h_col(&self) -> usize {
+        let (prefixes, view_w, scrollable) = self.h_metrics();
+        if scrollable == 0 || view_w == 0 {
+            return 0;
+        }
+        let total = *prefixes.last().unwrap_or(&0);
+        if total <= view_w as u32 {
+            0
+        } else {
+            scrollable.saturating_sub(1)
+        }
+    }
+
+    fn clamp_h_col(&mut self) {
+        let max_k = self.max_h_col();
+        self.h_col = self.h_col.min(max_k);
+    }
+
+    /// Scroll horizontally by `delta` columns (positive reveals columns to the
+    /// right). Returns `true` if the offset changed.
+    pub fn scroll_h_columns(&mut self, delta: i32) -> bool {
+        if self.columns.is_empty() {
+            return false;
+        }
+        let max_k = self.max_h_col();
+        let next = (self.h_col as i64 + delta as i64).clamp(0, max_k as i64) as usize;
+        let changed = next != self.h_col;
+        self.h_col = next;
+        changed
+    }
+
+    /// Scroll horizontally by an approximate cell delta, snapping to columns.
+    pub fn scroll_h_by(&mut self, delta_cells: i32) -> bool {
+        if delta_cells == 0 {
+            return false;
+        }
+        let step = delta_cells.signum();
+        self.scroll_h_columns(step)
+    }
+
+    /// Scroll horizontal offset directly to a column-aligned cell offset.
+    pub fn scroll_h_to(&mut self, cells: u16) -> bool {
+        let (prefixes, _, scrollable) = self.h_metrics();
+        if scrollable == 0 {
+            return false;
+        }
+        let max_k = self.max_h_col();
+        let mut best = 0usize;
+        for (k, p) in prefixes.iter().enumerate().take(max_k + 1) {
+            if *p <= cells as u32 {
+                best = k;
+            } else {
+                break;
+            }
+        }
+        let changed = best != self.h_col;
+        self.h_col = best;
+        changed
+    }
+
+    /// Scroll vertically by `delta` rows.
+    pub fn scroll_rows_by(&mut self, delta: i32) -> bool {
+        self.scroll.scroll_by(delta)
+    }
+
+    /// Scroll vertically to a row offset.
+    pub fn scroll_rows_to(&mut self, offset: usize) -> bool {
+        self.scroll.scroll_to(offset)
+    }
+
+    fn ensure_col_visible(&mut self, col: usize) {
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        if col >= self.columns.len() || col < fixed_n {
+            return;
+        }
+        let k = col - fixed_n;
+        let (prefixes, view_w, scrollable) = self.h_metrics();
+        if scrollable == 0 || view_w == 0 {
+            return;
+        }
+        let total = *prefixes.last().unwrap_or(&0);
+        if total <= view_w as u32 {
+            self.h_col = 0;
+            return;
+        }
+        let width = self.columns[col].width as u32;
+        let start = prefixes[k];
+        let max_k = self.max_h_col();
+        let cur = self.h_col.min(max_k);
+        let cur_start = prefixes[cur];
+        if start >= cur_start && start + width <= cur_start + view_w as u32 {
+            self.h_col = cur;
+            return;
+        }
+        let mut target = k.min(max_k);
+        if width <= view_w as u32 {
+            for j in (0..=k.min(max_k)).rev() {
+                if prefixes[j] + view_w as u32 >= start + width {
+                    target = j;
+                } else {
+                    break;
+                }
+            }
+            if target > cur && prefixes[target] <= start {
+                // keep the smallest j that still shows the whole column
+            }
+        }
+        self.h_col = target.min(max_k);
+    }
+
+    /// Compute resolved table geometry for `area`, clamping scroll positions
+    /// and updating the vertical viewport. Call before drawing or handling
+    /// keyboard navigation.
+    pub fn layout(&mut self, area: Rect) -> TableLayout {
+        if area.is_empty() {
+            let layout = TableLayout {
+                area,
+                ..TableLayout::default()
+            };
+            self.last_layout = layout;
+            return layout;
+        }
+        let header_h = u16::from(self.show_header && area.h >= 1);
+        let vbar_w = u16::from(self.reserve_scrollbars && area.w >= 4);
+        let hbar_h = u16::from(
+            self.reserve_scrollbars && area.h >= header_h.saturating_add(2) && area.w >= 2,
+        );
+        let body_w = area.w.saturating_sub(vbar_w);
+        let body_h = area.h.saturating_sub(header_h).saturating_sub(hbar_h);
+        let header = if header_h > 0 {
+            Rect::new(area.x, area.y, body_w, 1)
+        } else {
+            Rect::new(area.x, area.y, body_w, 0)
+        };
+        let body = Rect::new(area.x, area.y + header_h, body_w, body_h);
+        let vbar = if vbar_w > 0 && body_h > 0 {
+            Rect::new(area.right() - 1, body.y, 1, body_h)
+        } else {
+            Rect::new(area.right(), body.y, 0, 0)
+        };
+        let hbar = if hbar_h > 0 && body_w > 0 {
+            Rect::new(area.x, area.bottom() - 1, body_w, 1)
+        } else {
+            Rect::new(area.x, area.bottom(), body_w, 0)
+        };
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        let fixed_total: u32 = self.columns[..fixed_n].iter().map(|c| c.width as u32).sum();
+        let fixed_width = fixed_total.min(body_w as u32) as u16;
+
+        self.last_layout = TableLayout {
+            area,
+            header,
+            body,
+            vbar,
+            hbar,
+            fixed_width,
+        };
+        let rows_vp = body_h / self.row_height.max(1);
+        self.scroll.set_viewport(rows_vp);
+        self.scroll.set_len(self.rows_len);
+        if let Some(row) = self.selected_row {
+            self.scroll.ensure_visible(row);
+        }
+        self.clamp_h_col();
+        self.last_layout
+    }
+
+    /// Last layout computed by [`TableState::layout`].
+    pub const fn last_layout(&self) -> &TableLayout {
+        &self.last_layout
+    }
+
+    fn column_span(&self, layout: &TableLayout, col: usize) -> Option<(u16, u16)> {
+        if col >= self.columns.len() {
+            return None;
+        }
+        let body_w = layout.body.w.max(layout.header.w);
+        if body_w == 0 {
+            return None;
+        }
+        let body_x = layout.body.x;
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        if col < fixed_n {
+            let start: u32 = self.columns[..col].iter().map(|c| c.width as u32).sum();
+            let fixed_vis = layout.fixed_width as u32;
+            if start >= fixed_vis {
+                return None;
+            }
+            let end = (start + self.columns[col].width as u32).min(fixed_vis);
+            let w = end.saturating_sub(start) as u16;
+            return (w > 0).then(|| (body_x + start as u16, w));
+        }
+        let k = col - fixed_n;
+        if k < self.h_col {
+            return None;
+        }
+        let scrollable_view_w = body_w.saturating_sub(layout.fixed_width);
+        if scrollable_view_w == 0 {
+            return None;
+        }
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        let start: u32 = self.columns[fixed_n..col]
+            .iter()
+            .map(|c| c.width as u32)
+            .sum();
+        let scroll_off = self.scroll_prefix(self.h_col) as u32;
+        if start < scroll_off {
+            return None;
+        }
+        let rel = start - scroll_off;
+        if rel >= scrollable_view_w as u32 {
+            return None;
+        }
+        let w = (self.columns[col].width as u32).min(scrollable_view_w as u32 - rel) as u16;
+        (w > 0).then(|| (body_x + layout.fixed_width + rel as u16, w))
+    }
+
+    /// Visible rectangle of column `col` in the body (width clipped at the
+    /// viewport edges), or `None` if hidden/scrolled out.
+    pub fn column_rect(&self, layout: &TableLayout, col: usize) -> Option<Rect> {
+        let (x, w) = self.column_span(layout, col)?;
+        Some(Rect::new(x, layout.body.y, w, layout.body.h))
+    }
+
+    /// Visible rectangle of header cell `col`.
+    pub fn header_cell_rect(&self, layout: &TableLayout, col: usize) -> Option<Rect> {
+        if layout.header.is_empty() {
+            return None;
+        }
+        let (x, w) = self.column_span(layout, col)?;
+        Some(Rect::new(x, layout.header.y, w, 1))
+    }
+
+    /// Row rectangle across the visible body width for a visible data row.
+    pub fn row_rect(&self, layout: &TableLayout, row: usize) -> Option<Rect> {
+        if !self.visible_rows().contains(&row) || layout.body.is_empty() {
+            return None;
+        }
+        let rh = self.row_height.max(1);
+        let y = layout.body.y + (row - self.scroll.offset()) as u16 * rh;
+        let h = rh.min(layout.body.bottom().saturating_sub(y));
+        (h > 0).then(|| Rect::new(layout.body.x, y, layout.body.w, h))
+    }
+
+    /// Visible rectangle of data cell `(row, col)` (clipped at the body and
+    /// horizontal viewport edges), or `None` if row/column is not visible.
+    pub fn cell_rect(&self, layout: &TableLayout, row: usize, col: usize) -> Option<Rect> {
+        let row_r = self.row_rect(layout, row)?;
+        let (x, w) = self.column_span(layout, col)?;
+        Some(Rect::new(x, row_r.y, w, row_r.h))
+    }
+
+    /// Indices of currently visible columns.
+    pub fn visible_columns(&self, layout: &TableLayout) -> Vec<usize> {
+        (0..self.columns.len())
+            .filter(|&c| self.column_span(layout, c).is_some())
+            .collect()
+    }
+
+    /// Resolve which column covers body x coordinate `x`.
+    pub fn column_at(&self, layout: &TableLayout, x: u16) -> Option<usize> {
+        for col in 0..self.columns.len() {
+            if let Some((cx, cw)) = self.column_span(layout, col)
+                && x >= cx
+                && x < cx.saturating_add(cw)
+            {
+                return Some(col);
+            }
+        }
+        None
+    }
+
+    /// Resolve which visible row covers body y coordinate `y`.
+    pub fn row_at(&self, layout: &TableLayout, y: u16) -> Option<usize> {
+        if layout.body.is_empty() || !layout.body.contains(layout.body.x, y) {
+            return None;
+        }
+        let row = self.scroll.offset() + ((y - layout.body.y) / self.row_height.max(1)) as usize;
+        (row < self.rows_len && layout.body.contains(layout.body.x, y)).then_some(row)
+    }
+
+    /// Hit-test `(x, y)` inside `layout`.
+    pub fn hit(&self, layout: &TableLayout, x: u16, y: u16) -> Option<TableHit> {
+        if layout.area.is_empty() || !layout.area.contains(x, y) {
+            return None;
+        }
+        if !layout.vbar.is_empty() && layout.vbar.contains(x, y) && self.scroll.can_scroll() {
+            return Some(TableHit::VScrollbar);
+        }
+        if !layout.hbar.is_empty() && layout.hbar.contains(x, y) && self.can_h_scroll() {
+            return Some(TableHit::HScrollbar);
+        }
+        if !layout.header.is_empty() && layout.header.contains(x, y) {
+            let col = self.column_at(layout, x)?;
+            let rect = self.header_cell_rect(layout, col)?;
+            let col_def = &self.columns[col];
+            let full_width_visible = rect.w == col_def.width;
+            if col_def.resizable && full_width_visible && rect.w >= 2 && x == rect.right() - 1 {
+                return Some(TableHit::HeaderResize { col });
+            }
+            return Some(TableHit::HeaderCell { col });
+        }
+        if !layout.body.is_empty() && layout.body.contains(x, y) {
+            let col = self.column_at(layout, x)?;
+            let row = self.row_at(layout, y)?;
+            return Some(TableHit::Cell { row, col });
+        }
+        None
+    }
+
+    fn can_h_scroll(&self) -> bool {
+        self.h_scroll_max() > 0
+    }
+
+    fn apply_vscroll_drag(&mut self, layout: &TableLayout, y: u16) -> bool {
+        if layout.vbar.is_empty() {
+            return false;
+        }
+        let max_off = self.scroll.max_offset();
+        if max_off == 0 || layout.vbar.h <= 1 {
+            return false;
+        }
+        let rel = y.saturating_sub(layout.vbar.y).min(layout.vbar.h - 1);
+        let target = ((rel as f64 / (layout.vbar.h - 1) as f64) * max_off as f64).round() as usize;
+        self.scroll.scroll_to(target)
+    }
+
+    fn apply_hscroll_drag(&mut self, layout: &TableLayout, x: u16) -> bool {
+        if layout.hbar.is_empty() {
+            return false;
+        }
+        let (prefixes, _, scrollable) = self.h_metrics();
+        if scrollable == 0 {
+            return false;
+        }
+        let max_k = self.max_h_col();
+        if max_k == 0 || layout.hbar.w <= 1 {
+            return false;
+        }
+        let rel = x.saturating_sub(layout.hbar.x).min(layout.hbar.w - 1);
+        let target = ((rel as f64 / (layout.hbar.w - 1) as f64) * max_k as f64).round() as usize;
+        let target = target.min(max_k);
+        let changed = target != self.h_col;
+        self.h_col = target;
+        let _ = prefixes;
+        changed
+    }
+
+    /// Handle a mouse event against `area` (layout is computed internally).
+    pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<TableEvent> {
+        let layout = self.layout(area);
+
+        // Continue an in-progress column resize or scrollbar drag.
+        if let Some(drag) = self.drag {
+            match drag {
+                Drag::ColumnResize {
+                    col,
+                    start_x,
+                    start_width,
+                } => match event.kind {
+                    MouseKind::Drag(MouseButton::Left) => {
+                        let delta = event.x as i32 - start_x as i32;
+                        let width = (start_width as i32 + delta).max(1) as u16;
+                        if self.set_column_width(col, width) {
+                            return Some(TableEvent::ColumnResized {
+                                col,
+                                width: self.columns[col].width,
+                            });
+                        }
+                        return None;
+                    }
+                    MouseKind::Up(MouseButton::Left) => {
+                        self.drag = None;
+                        return None;
+                    }
+                    _ => {}
+                },
+                Drag::VScroll | Drag::HScroll => {}
+            }
+        }
+        if matches!(self.drag, Some(Drag::VScroll)) {
+            match event.kind {
+                MouseKind::Drag(MouseButton::Left) => {
+                    return self
+                        .apply_vscroll_drag(&layout, event.y)
+                        .then_some(TableEvent::Scrolled);
+                }
+                MouseKind::Up(MouseButton::Left) => {
+                    self.drag = None;
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        if matches!(self.drag, Some(Drag::HScroll)) {
+            match event.kind {
+                MouseKind::Drag(MouseButton::Left) => {
+                    return self
+                        .apply_hscroll_drag(&layout, event.x)
+                        .then_some(TableEvent::Scrolled);
+                }
+                MouseKind::Up(MouseButton::Left) => {
+                    self.drag = None;
+                    return None;
+                }
+                _ => {}
+            }
+        }
+
+        // Wheel scrolling anywhere inside the table.
+        if layout.area.contains(event.x, event.y) {
+            match event.kind {
+                MouseKind::ScrollUp => {
+                    let changed = if event.shift {
+                        self.scroll_h_columns(-1)
+                    } else {
+                        self.scroll.scroll_by(-1)
+                    };
+                    return changed.then_some(TableEvent::Scrolled);
+                }
+                MouseKind::ScrollDown => {
+                    let changed = if event.shift {
+                        self.scroll_h_columns(1)
+                    } else {
+                        self.scroll.scroll_by(1)
+                    };
+                    return changed.then_some(TableEvent::Scrolled);
+                }
+                _ => {}
+            }
+        }
+
+        let hit = self.hit(&layout, event.x, event.y)?;
+        match hit {
+            TableHit::VScrollbar => match event.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    self.drag = Some(Drag::VScroll);
+                    self.apply_vscroll_drag(&layout, event.y)
+                        .then_some(TableEvent::Scrolled)
+                }
+                _ => None,
+            },
+            TableHit::HScrollbar => match event.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    self.drag = Some(Drag::HScroll);
+                    self.apply_hscroll_drag(&layout, event.x)
+                        .then_some(TableEvent::Scrolled)
+                }
+                _ => None,
+            },
+            TableHit::HeaderResize { col } => {
+                if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
+                    self.drag = Some(Drag::ColumnResize {
+                        col,
+                        start_x: event.x,
+                        start_width: self.columns[col].width,
+                    });
+                }
+                None
+            }
+            TableHit::HeaderCell { col } => {
+                if !matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
+                    return None;
+                }
+                if self.columns[col].sortable {
+                    let sort = self.toggle_sort(col)?;
+                    Some(TableEvent::SortChanged {
+                        col: sort.col,
+                        ascending: sort.ascending,
+                    })
+                } else {
+                    Some(TableEvent::HeaderClick { col })
+                }
+            }
+            TableHit::Cell { row, col } => match event.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    self.selected_row = Some(row);
+                    self.selected_col = col;
+                    self.scroll.ensure_visible(row);
+                    self.ensure_col_visible(col);
+                    if event.clicks >= 2 {
+                        Some(TableEvent::ActivateCell { row, col })
+                    } else {
+                        Some(TableEvent::SelectCell { row, col })
+                    }
+                }
+                MouseKind::Down(MouseButton::Right) => {
+                    self.selected_row = Some(row);
+                    self.selected_col = col;
+                    self.scroll.ensure_visible(row);
+                    self.ensure_col_visible(col);
+                    Some(TableEvent::ContextMenu { row, col })
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// Handle a navigation key for a focused table. Call [`TableState::layout`]
+    /// first so the viewport dimensions are known.
+    pub fn handle_key(&mut self, key: Key) -> Option<TableEvent> {
+        let col_count = self.columns.len();
+        match key {
+            Key::Esc => Some(TableEvent::Cancel),
+            Key::Enter => {
+                let row = self
+                    .selected_row
+                    .or_else(|| (self.rows_len > 0).then_some(0))?;
+                if self.selected_row.is_none() {
+                    self.select_row(row);
+                }
+                Some(TableEvent::ActivateCell {
+                    row,
+                    col: self.selected_col.min(col_count.saturating_sub(1)),
+                })
+            }
+            Key::Up | Key::Down => {
+                if self.rows_len == 0 {
+                    return None;
+                }
+                let up = matches!(key, Key::Up);
+                let next = match self.selected_row {
+                    Some(r) if up => r.saturating_sub(1),
+                    Some(r) => (r + 1).min(self.rows_len - 1),
+                    None if up => self.rows_len - 1,
+                    None => 0,
+                };
+                if self.selected_row == Some(next) && self.selected_row.is_some() {
+                    return None;
+                }
+                self.selected_row = Some(next);
+                self.scroll.ensure_visible(next);
+                Some(TableEvent::SelectCell {
+                    row: next,
+                    col: self.selected_col,
+                })
+            }
+            Key::PageUp | Key::PageDown => {
+                if self.rows_len == 0 {
+                    return None;
+                }
+                let step = self.scroll.viewport().max(1) as i64;
+                let delta = if matches!(key, Key::PageUp) {
+                    -step
+                } else {
+                    step
+                };
+                let current = match self.selected_row {
+                    Some(r) => r as i64,
+                    None if delta > 0 => -1,
+                    None => self.rows_len as i64,
+                };
+                let next = (current + delta).clamp(0, self.rows_len as i64 - 1) as usize;
+                if self.selected_row == Some(next) {
+                    return None;
+                }
+                self.selected_row = Some(next);
+                self.scroll.ensure_visible(next);
+                Some(TableEvent::SelectCell {
+                    row: next,
+                    col: self.selected_col,
+                })
+            }
+            Key::Home | Key::End => {
+                if self.rows_len == 0 {
+                    return None;
+                }
+                let next = if matches!(key, Key::Home) {
+                    0
+                } else {
+                    self.rows_len - 1
+                };
+                if self.selected_row == Some(next) {
+                    return None;
+                }
+                self.selected_row = Some(next);
+                self.scroll.ensure_visible(next);
+                Some(TableEvent::SelectCell {
+                    row: next,
+                    col: self.selected_col,
+                })
+            }
+            Key::Left | Key::Right => {
+                if col_count == 0 {
+                    return None;
+                }
+                let delta = if matches!(key, Key::Left) { -1i32 } else { 1 };
+                let next =
+                    (self.selected_col as i32 + delta).clamp(0, col_count as i32 - 1) as usize;
+                let col_changed = next != self.selected_col;
+                if col_changed {
+                    self.selected_col = next;
+                    self.ensure_col_visible(next);
+                }
+                if let Some(row) = self.selected_row {
+                    Some(TableEvent::SelectCell { row, col: next })
+                } else if col_changed || self.h_scroll() > 0 {
+                    Some(TableEvent::Scrolled)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Render the fixed header row with column titles, alignment and sort
+    /// indicators (` ^` / ` v`).
+    pub fn render_header(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
+        if layout.header.is_empty() {
+            return;
+        }
+        let mut header = view.region(layout.header);
+        header.fill_char(header.rect(), ' ', style.header_style);
+        for col in 0..self.columns.len() {
+            let Some(rect) = self.header_cell_rect(layout, col) else {
+                continue;
+            };
+            let col_def = &self.columns[col];
+            let sorted = self.sort.is_some_and(|s| s.col == col);
+            let mut title = col_def.title.clone();
+            if sorted {
+                let arrow = if self.sort.is_some_and(|s| s.ascending) {
+                    " ^"
+                } else {
+                    " v"
+                };
+                title.push_str(arrow);
+            }
+            let eff = if sorted {
+                style.header_sort_style
+            } else {
+                style.header_style
+            };
+            let lx = rect.x.saturating_sub(layout.header.x);
+            header.print_aligned(lx, 0, rect.w, &title, col_def.align, eff);
+        }
+    }
+
+    /// Render vertical and horizontal scrollbar lanes when content overflows.
+    pub fn render_scrollbars(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
+        if !layout.vbar.is_empty() && self.scroll.can_scroll() {
+            self.scroll.draw_scrollbar(
+                view,
+                layout.vbar,
+                style.scrollbar_track_style,
+                style.scrollbar_thumb_style,
+            );
+        }
+        if layout.hbar.is_empty() || !self.can_h_scroll() {
+            return;
+        }
+        let (prefixes, view_w, _) = self.h_metrics();
+        let total = *prefixes.last().unwrap_or(&0);
+        let bar_w = layout.hbar.w as usize;
+        if bar_w == 0 || total == 0 {
+            return;
+        }
+        let thumb_w = ((view_w as u64 * bar_w as u64) / total as u64).max(1) as usize;
+        let thumb_w = thumb_w.min(bar_w);
+        let max_k = self.max_h_col().max(1);
+        let travel = bar_w - thumb_w;
+        let start = (self.h_col.min(max_k) * travel) / max_k;
+        let track = "─";
+        let thumb = "█";
+        let mut bar = view.region(layout.hbar);
+        for x in 0..layout.hbar.w {
+            let xi = x as usize;
+            let (ch, st) = if xi >= start && xi < start + thumb_w {
+                (thumb, style.scrollbar_thumb_style)
+            } else {
+                (track, style.scrollbar_track_style)
+            };
+            bar.print(x, 0, ch, st);
+        }
+    }
+
+    /// Convenience: overlay the selected-row/cell style modifiers over `base`
+    /// for custom cell renderers.
+    pub fn cell_style(&self, row: usize, col: usize, base: Style, style: &TableStyle) -> Style {
+        if self.selected_row == Some(row) {
+            let base_mods = base.mods;
+            if self.selected_col == col {
+                let mut s = style.selected_cell_style;
+                s.mods = s.mods.union(base_mods);
+                s
+            } else {
+                let mut s = style.selected_row_style;
+                s.mods = s.mods.union(base_mods);
+                s
+            }
+        } else {
+            base
+        }
+    }
+
+    /// Truncate text to fit a cell width for custom cell renderers.
+    pub fn clip_text(text: &str, width: u16) -> String {
+        let mut out = String::new();
+        let mut used = 0u16;
+        for ch in text.chars() {
+            let w = crate::buffer::char_width(ch);
+            if used.saturating_add(w) > width {
+                break;
+            }
+            out.push(ch);
+            used += w;
+        }
+        out
+    }
+
+    /// Width of a text prefix capped to `width`.
+    pub fn text_fit(text: &str, width: u16) -> u16 {
+        text_width(text).min(width)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buffer::Buffer;
+    use crate::style::Mods;
+
+    fn mouse_click(x: u16, y: u16, right: bool, clicks: u8) -> MouseEvent {
+        MouseEvent {
+            x,
+            y,
+            kind: MouseKind::Down(if right {
+                MouseButton::Right
+            } else {
+                MouseButton::Left
+            }),
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    #[test]
+    fn table_virtualizes_10000_rows_and_20_columns() {
+        let columns: Vec<TableColumn> = (0..20)
+            .map(|i| TableColumn::new(format!("C{i:02}"), 8))
+            .collect();
+        let mut table = TableState::new(columns);
+        table.set_fixed_columns(1);
+        table.set_row_count(10_000);
+        let area = Rect::new(0, 0, 60, 20);
+        let layout = table.layout(area);
+        assert_eq!(layout.header.y, 0);
+        assert_eq!(layout.body.y, 1);
+        assert_eq!(layout.vbar.w, 1);
+        assert_eq!(layout.hbar.h, 1);
+        assert_eq!(table.visible_rows(), 0..18);
+        assert!(table.h_scroll_max() > 0);
+
+        // Fixed column 0 stays at the left; scrollable columns follow it.
+        assert_eq!(table.column_rect(&layout, 0), Some(Rect::new(0, 1, 8, 18)));
+        assert_eq!(table.column_rect(&layout, 1), Some(Rect::new(8, 1, 8, 18)));
+        // Column 7 is clipped at the body's right edge; columns beyond are hidden.
+        assert_eq!(table.column_rect(&layout, 7), Some(Rect::new(56, 1, 3, 18)));
+        assert_eq!(table.column_rect(&layout, 8), None);
+        assert_eq!(table.visible_rows().len(), 18);
+        assert!(table.cell_rect(&layout, 17, 1).is_some());
+        assert!(table.cell_rect(&layout, 18, 1).is_none());
+        assert!(table.cell_rect(&layout, 9_999, 1).is_none());
+
+        // Horizontal scrolling by columns keeps header and rows aligned.
+        assert!(table.scroll_h_columns(1));
+        let layout2 = table.layout(area);
+        assert_eq!(table.column_rect(&layout2, 1), None);
+        let c2 = table.column_rect(&layout2, 2).unwrap();
+        let h2 = table.header_cell_rect(&layout2, 2).unwrap();
+        let cell = table.cell_rect(&layout2, 0, 2).unwrap();
+        assert_eq!(c2.x, 8);
+        assert_eq!(h2.x, cell.x);
+        assert_eq!(h2.w, cell.w);
+    }
+
+    #[test]
+    fn table_keyboard_selection_and_filter_recount() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("ID", 6),
+            TableColumn::new("Name", 10),
+        ]);
+        table.set_row_count(10_000);
+        let area = Rect::new(0, 0, 40, 10);
+        table.layout(area);
+        assert_eq!(
+            table.handle_key(Key::Down),
+            Some(TableEvent::SelectCell { row: 0, col: 0 })
+        );
+        assert_eq!(
+            table.handle_key(Key::Down),
+            Some(TableEvent::SelectCell { row: 1, col: 0 })
+        );
+        assert_eq!(
+            table.handle_key(Key::PageDown),
+            Some(TableEvent::SelectCell {
+                row: 1 + table.scroll.viewport() as usize,
+                col: 0
+            })
+        );
+        assert_eq!(
+            table.handle_key(Key::End),
+            Some(TableEvent::SelectCell { row: 9_999, col: 0 })
+        );
+        let visible = table.visible_rows();
+        assert!(visible.contains(&9_999));
+        assert_eq!(visible.end, 10_000);
+        assert_eq!(
+            table.handle_key(Key::Enter),
+            Some(TableEvent::ActivateCell { row: 9_999, col: 0 })
+        );
+        assert_eq!(
+            table.handle_key(Key::Home),
+            Some(TableEvent::SelectCell { row: 0, col: 0 })
+        );
+        assert_eq!(
+            table.handle_key(Key::Right),
+            Some(TableEvent::SelectCell { row: 0, col: 1 })
+        );
+        assert_eq!(table.handle_key(Key::Esc), Some(TableEvent::Cancel));
+
+        // Filtering recomputes row count and clamps selection/scroll.
+        table.select_row(500);
+        table.set_row_count(5);
+        assert_eq!(table.selected_row(), Some(4));
+        let layout = table.layout(area);
+        assert!(table.visible_rows().end <= 5);
+        assert!(table.cell_rect(&layout, 4, 0).is_some());
+        assert!(table.cell_rect(&layout, 5, 0).is_none());
+    }
+
+    #[test]
+    fn table_mouse_click_double_right_header_sort_and_resize() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("ID", 6),
+            TableColumn::new("Name", 12).sortable(false),
+            TableColumn::new("Value", 10).right(),
+        ]);
+        table.set_row_count(100);
+        let area = Rect::new(0, 0, 40, 12);
+        let layout = table.layout(area);
+        let cell = table.cell_rect(&layout, 2, 1).unwrap();
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(cell.x + 1, cell.y, false, 1)),
+            Some(TableEvent::SelectCell { row: 2, col: 1 })
+        );
+        assert!(table.is_cell_selected(2, 1));
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(cell.x + 1, cell.y, false, 2)),
+            Some(TableEvent::ActivateCell { row: 2, col: 1 })
+        );
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(cell.x + 1, cell.y, true, 1)),
+            Some(TableEvent::ContextMenu { row: 2, col: 1 })
+        );
+
+        // Header sort toggles asc/desc and non-sortable headers emit HeaderClick.
+        let h0 = table.header_cell_rect(&layout, 0).unwrap();
+        let h1 = table.header_cell_rect(&layout, 1).unwrap();
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(h0.x + 1, h0.y, false, 1)),
+            Some(TableEvent::SortChanged {
+                col: 0,
+                ascending: true
+            })
+        );
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(h0.x + 1, h0.y, false, 1)),
+            Some(TableEvent::SortChanged {
+                col: 0,
+                ascending: false
+            })
+        );
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(h1.x + 1, h1.y, false, 1)),
+            Some(TableEvent::HeaderClick { col: 1 })
+        );
+
+        // Resize handle on the right edge of header col 0; drag grows width.
+        let resize_x = h0.right() - 1;
+        assert_eq!(
+            table.hit(&layout, resize_x, h0.y),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.handle_mouse(area, mouse_click(resize_x, h0.y, false, 1)),
+            None
+        );
+        let drag = MouseEvent {
+            x: resize_x + 3,
+            y: h0.y,
+            kind: MouseKind::Drag(MouseButton::Left),
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        assert_eq!(
+            table.handle_mouse(area, drag),
+            Some(TableEvent::ColumnResized { col: 0, width: 9 })
+        );
+        assert_eq!(table.columns()[0].width, 9);
+        assert!(table.set_column_width(0, 5000));
+        assert_eq!(table.columns()[0].width, 5000);
+        assert!(table.set_column_width(0, 1));
+        assert_eq!(table.columns()[0].width, table.columns()[0].min_width);
+    }
+
+    #[test]
+    fn table_scrollbars_wheel_shift_wheel_and_header_render() {
+        let columns: Vec<TableColumn> = (0..8)
+            .map(|i| TableColumn::new(format!("Col{i}"), 8))
+            .collect();
+        let mut table = TableState::new(columns);
+        table.set_row_count(100);
+        let area = Rect::new(0, 0, 24, 8);
+        let layout = table.layout(area);
+        assert!(!layout.vbar.is_empty());
+        assert!(!layout.hbar.is_empty());
+        assert!(table.h_scroll_max() > 0);
+
+        // Vertical wheel scrolls rows.
+        let wheel = MouseEvent {
+            x: 2,
+            y: 3,
+            kind: MouseKind::ScrollDown,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        assert_eq!(table.handle_mouse(area, wheel), Some(TableEvent::Scrolled));
+        assert_eq!(table.row_offset(), 1);
+
+        // Shift+wheel scrolls columns.
+        let shift_wheel = MouseEvent {
+            shift: true,
+            ..wheel
+        };
+        assert_eq!(
+            table.handle_mouse(area, shift_wheel),
+            Some(TableEvent::Scrolled)
+        );
+        assert_eq!(table.h_scroll_columns(), 1);
+
+        // Scrollbar click jumps and drag updates.
+        let vclick = mouse_click(layout.vbar.x, layout.vbar.bottom() - 1, false, 1);
+        assert_eq!(table.handle_mouse(area, vclick), Some(TableEvent::Scrolled));
+        assert!(table.row_offset() > 1);
+        let hclick = mouse_click(layout.hbar.right() - 1, layout.hbar.y, false, 1);
+        let _ = table.handle_mouse(area, hclick);
+        assert!(table.h_scroll_columns() > 0);
+
+        // Render header, scrollbars and selected-row styling.
+        table.set_row_count(100);
+        table.select_cell(0, 0);
+        let layout = table.layout(area);
+        let mut buf = Buffer::new(24, 8);
+        {
+            let mut v = buf.view();
+            let style = TableStyle::default();
+            table.render_header(&mut v, &layout, &style);
+            table.render_scrollbars(&mut v, &layout, &style);
+        }
+        let header_row: String = (0..8).map(|x| buf.cell(x, 0).ch).collect();
+        assert!(header_row.contains("Col"));
+        assert!(buf.cell(0, 0).style.mods.contains(Mods::REVERSED));
+        let vb = buf.cell(layout.vbar.x, layout.vbar.y).ch;
+        assert!(vb == '│' || vb == '█');
+        let hb = buf.cell(layout.hbar.x, layout.hbar.y).ch;
+        assert!(hb == '─' || hb == '█');
+
+        let style = TableStyle::default();
+        let plain = Style::new().fg(crate::Color::rgb(1, 2, 3));
+        let sel = table.cell_style(0, 0, plain, &style);
+        assert!(sel.mods.contains(Mods::BOLD));
+        assert!(sel.mods.contains(Mods::UNDERLINE));
+        let other = table.cell_style(0, 1, plain, &style);
+        assert!(other.mods.contains(Mods::REVERSED));
+    }
+}

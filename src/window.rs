@@ -57,12 +57,25 @@
 //! process (for example a console-subsystem executable started from Explorer),
 //! so no command-line window steals focus; a console shared with a parent
 //! terminal is left intact.
+//!
+//! Window lifecycle and events: `Context::set_title` updates the native title
+//! bar; `WM_CLOSE` delivers [`Event::CloseRequested`] unless
+//! `Context::cancel_close` keeps the window open; `WindowConfig::icon_path` /
+//! [`WindowConfig::icon_resource`] load the window/taskbar icon;
+//! `WM_DROPFILES` delivers [`Event::FilesDropped`]; `WM_*DBLCLK` sets
+//! `MouseEvent::clicks = 2` and button presses capture the mouse until
+//! release; `Context::repaint_handle()` posts a coalesced wake message that
+//! dispatches [`Event::Wake`] and schedules a repaint from any thread.
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::{ManuallyDrop, size_of};
+use std::os::windows::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{FALSE, HWND as D2DHWND};
@@ -117,7 +130,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
-    tick_interval,
+    RepaintHandle, tick_interval,
 };
 use crate::buffer::{Buffer, Cell, char_width};
 use crate::lines::Line;
@@ -163,6 +176,26 @@ unsafe extern "system" {
     fn GetMonitorInfoW(monitor: *mut core::ffi::c_void, info: *mut MonitorInfo) -> i32;
     fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
+    // Window title, icon and mouse capture.
+    fn SetWindowTextW(hwnd: HWND, text: *const u16) -> i32;
+    fn LoadImageW(
+        hinst: HINSTANCE,
+        name: *const u16,
+        ty: u32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> *mut core::ffi::c_void;
+    fn DestroyIcon(icon: *mut core::ffi::c_void) -> i32;
+    fn SetCapture(hwnd: HWND) -> HWND;
+    fn ReleaseCapture() -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn DragAcceptFiles(hwnd: HWND, accept: i32);
+    fn DragQueryFileW(hdrop: *mut core::ffi::c_void, file: u32, buf: *mut u16, cch: u32) -> u32;
+    fn DragFinish(hdrop: *mut core::ffi::c_void);
 }
 
 #[repr(C)]
@@ -224,6 +257,17 @@ const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
 const WM_IME_COMPOSITION: u32 = 0x010F;
 const WM_IME_SETCONTEXT: u32 = 0x0281;
 const WM_UNICHAR: u32 = 0x0109;
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_RBUTTONDBLCLK: u32 = 0x0206;
+const WM_MBUTTONDBLCLK: u32 = 0x0209;
+const WM_DROPFILES: u32 = 0x0233;
+const WM_ACTIVATE: u32 = 0x0006;
+const WM_CANVAT_WAKE: u32 = 0x8001;
+const WA_INACTIVE: u32 = 0;
+const CS_DBLCLKS: u32 = 0x0008;
+const IMAGE_ICON: u32 = 1;
+const LR_LOADFROMFILE: u32 = 0x0010;
+const LR_DEFAULTSIZE: u32 = 0x0040;
 const CFS_POINT: u32 = 0x0002;
 const CFS_EXCLUDE: u32 = 0x0080;
 const GCS_COMPSTR: u32 = 0x0008;
@@ -304,6 +348,10 @@ pub struct WindowConfig {
     pub borderless: bool,
     /// Start in borderless fullscreen mode on the primary monitor.
     pub fullscreen: bool,
+    /// Optional `.ico` file path used as the window/taskbar icon.
+    pub icon_path: Option<PathBuf>,
+    /// Optional embedded icon resource id (`LoadImageW` / `LoadIconW` name).
+    pub icon_resource: Option<u16>,
     /// Tick interval for [`Event::Tick`]. Default: 100 ms; a zero duration is
     /// treated as the default.
     pub tick_rate: Duration,
@@ -337,6 +385,8 @@ impl WindowConfig {
             min_rows: 1,
             borderless: false,
             fullscreen: false,
+            icon_path: None,
+            icon_resource: None,
             tick_rate: Duration::from_millis(100),
             dpi_aware: true,
         }
@@ -382,6 +432,18 @@ impl WindowConfig {
     /// Start in borderless fullscreen mode.
     pub fn fullscreen(mut self, fullscreen: bool) -> Self {
         self.fullscreen = fullscreen;
+        self
+    }
+
+    /// Use an `.ico` file as the window / taskbar icon.
+    pub fn icon_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.icon_path = Some(path.into());
+        self
+    }
+
+    /// Use an embedded icon resource id as the window / taskbar icon.
+    pub fn icon_resource(mut self, id: u16) -> Self {
+        self.icon_resource = Some(id);
         self
     }
 
@@ -482,9 +544,67 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         .as_millis()
         .clamp(1, u32::MAX as u128) as u32;
 
+    let window_icon = if let Some(path) = &config.icon_path {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let h = unsafe {
+            LoadImageW(
+                ptr::null_mut(),
+                wide.as_ptr(),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_LOADFROMFILE | LR_DEFAULTSIZE,
+            )
+        };
+        if h.is_null() {
+            return Err(format!("failed to load window icon: {}", path.display()).into());
+        }
+        h
+    } else if let Some(id) = config.icon_resource {
+        let h = unsafe {
+            LoadImageW(
+                hinstance,
+                id as usize as *const u16,
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE,
+            )
+        };
+        if h.is_null() {
+            return Err(format!("failed to load icon resource {id}").into());
+        }
+        h
+    } else {
+        ptr::null_mut()
+    };
+
+    let wake_hwnd = Arc::new(AtomicUsize::new(0));
+    let wake_pending = Arc::new(AtomicBool::new(false));
+    let waker = {
+        let slot = Arc::clone(&wake_hwnd);
+        let pending = Arc::clone(&wake_pending);
+        RepaintHandle::new(move || {
+            if !pending.swap(true, Ordering::AcqRel) {
+                let h = slot.load(Ordering::Acquire);
+                if h != 0 {
+                    unsafe {
+                        PostMessageW(h as HWND, WM_CANVAT_WAKE, 0, 0);
+                    }
+                }
+            }
+        })
+    };
+    let mut initial_ctx = Context::new(cols, rows);
+    initial_ctx.set_repaint_handle(waker);
+
     let mut state = Box::new(WindowState::<A> {
         app,
-        ctx: Context::new(cols, rows),
+        ctx: initial_ctx,
         hwnd: ptr::null_mut(),
         cols,
         rows,
@@ -505,24 +625,32 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         windowed_style: 0,
         windowed_rect: RECT::default(),
         ime_pos: None,
+        wake_pending,
+        wake_hwnd,
+        skip_close_request: false,
     });
 
     let wc = WndClassExW {
         cb_size: size_of::<WndClassExW>() as u32,
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfn_wnd_proc: Some(wndproc::<A>),
         cb_cls_extra: 0,
         cb_wnd_extra: 0,
         h_instance: hinstance,
-        h_icon: ptr::null_mut(),
+        h_icon: window_icon,
         h_cursor: unsafe { LoadCursorW(ptr::null_mut(), IDC_ARROW) },
         hbr_background: ptr::null_mut(),
         lpsz_menu_name: ptr::null(),
         lpsz_class_name: class_name.as_ptr(),
-        h_icon_sm: ptr::null_mut(),
+        h_icon_sm: window_icon,
     };
     let atom = unsafe { RegisterClassExW(&wc) };
     if atom == 0 {
+        if !window_icon.is_null() {
+            unsafe {
+                DestroyIcon(window_icon);
+            }
+        }
         return Err("RegisterClassExW failed".into());
     }
 
@@ -558,11 +686,17 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         ACTIVE.with(|c| c.set(ptr::null_mut()));
         unsafe {
             UnregisterClassW(class_name.as_ptr(), hinstance);
+            if !window_icon.is_null() {
+                DestroyIcon(window_icon);
+            }
         }
         return Err("CreateWindowExW failed".into());
     }
     state.hwnd = hwnd;
+    state.wake_hwnd.store(hwnd as usize, Ordering::Release);
+    state.ctx.set_window_handle(Some(hwnd as usize));
     unsafe {
+        DragAcceptFiles(hwnd, 1);
         ShowWindow(hwnd, SW_SHOW);
         if start_fullscreen {
             state.set_fullscreen_mode(hwnd, true);
@@ -586,6 +720,9 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     ACTIVE.with(|c| c.set(ptr::null_mut()));
     unsafe {
         UnregisterClassW(class_name.as_ptr(), hinstance);
+        if !window_icon.is_null() {
+            DestroyIcon(window_icon);
+        }
     }
     drop(state);
     Ok(())
@@ -2425,6 +2562,13 @@ struct WindowState<A: App> {
     windowed_rect: RECT,
     /// Last IME anchor cell reported by the frame.
     ime_pos: Option<(u16, u16)>,
+    /// Coalesces background wake requests.
+    wake_pending: Arc<AtomicBool>,
+    /// Window handle shared with background wake callbacks (0 when closed).
+    wake_hwnd: Arc<AtomicUsize>,
+    /// True when `WM_CLOSE` was posted by `ctx.quit()` rather than the user,
+    /// so it should close immediately without `Event::CloseRequested`.
+    skip_close_request: bool,
 }
 
 impl<A: App> WindowState<A> {
@@ -2451,11 +2595,8 @@ impl<A: App> WindowState<A> {
         }
     }
 
-    fn dispatch(&mut self, event: Event) {
-        if !self.ctx.running {
-            return;
-        }
-        self.app.update(&mut self.ctx, event);
+    /// Apply backend commands queued on `ctx` during `update`.
+    fn flush_commands(&mut self) {
         if let Some(text) = self.ctx.take_clipboard()
             && !self.hwnd.is_null()
         {
@@ -2474,8 +2615,25 @@ impl<A: App> WindowState<A> {
         {
             unsafe { self.set_fullscreen_mode(self.hwnd, enabled) };
         }
+        if let Some(title) = self.ctx.take_title()
+            && !self.hwnd.is_null()
+        {
+            let wide = to_wide(&title);
+            unsafe {
+                let _ = SetWindowTextW(self.hwnd, wide.as_ptr());
+            }
+        }
+    }
+
+    fn dispatch(&mut self, event: Event) {
+        if !self.ctx.running {
+            return;
+        }
+        self.app.update(&mut self.ctx, event);
+        self.flush_commands();
         if !self.ctx.running {
             if !self.hwnd.is_null() {
+                self.skip_close_request = true;
                 unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) };
             }
             return;
@@ -2755,6 +2913,42 @@ impl<A: App> WindowState<A> {
                 }
                 0
             }
+            WM_ACTIVATE => {
+                if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
+                    self.dispatch(Event::Blur);
+                }
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            WM_CANVAT_WAKE => {
+                self.wake_pending.store(false, Ordering::Release);
+                self.dispatch(Event::Wake);
+                0
+            }
+            WM_DROPFILES => {
+                let hdrop = wparam as *mut core::ffi::c_void;
+                if !hdrop.is_null() {
+                    let count = unsafe { DragQueryFileW(hdrop, u32::MAX, ptr::null_mut(), 0) };
+                    let mut paths = Vec::with_capacity(count as usize);
+                    for i in 0..count {
+                        let len = unsafe { DragQueryFileW(hdrop, i, ptr::null_mut(), 0) };
+                        if len == 0 {
+                            continue;
+                        }
+                        let mut buf = vec![0u16; len as usize + 1];
+                        let copied =
+                            unsafe { DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32) };
+                        if copied > 0 {
+                            let s = String::from_utf16_lossy(&buf[..copied as usize]);
+                            paths.push(PathBuf::from(s));
+                        }
+                    }
+                    unsafe { DragFinish(hdrop) };
+                    if !paths.is_empty() {
+                        self.dispatch(Event::FilesDropped(paths));
+                    }
+                }
+                0
+            }
             WM_DPICHANGED => {
                 // Moving to a monitor with a different DPI: rebuild text
                 // formats and cell metrics for the new DPI, then adopt the
@@ -2889,8 +3083,9 @@ impl<A: App> WindowState<A> {
                     0
                 }
             }
-            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN
-            | WM_MBUTTONUP | WM_MOUSEMOVE => {
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP
+            | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK
+            | WM_MOUSEMOVE => {
                 let (px, py) = lparam_point(lparam);
                 let cell_w = self.gfx.fonts.cell_w;
                 let cell_h = self.gfx.fonts.cell_h;
@@ -2898,11 +3093,11 @@ impl<A: App> WindowState<A> {
                 let y = (py / cell_h).clamp(0, self.rows as i32 - 1) as u16;
                 let (ctrl, alt, shift) = modifier_state();
                 let kind = match msg {
-                    WM_LBUTTONDOWN => MouseKind::Down(MouseButton::Left),
+                    WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => MouseKind::Down(MouseButton::Left),
                     WM_LBUTTONUP => MouseKind::Up(MouseButton::Left),
-                    WM_RBUTTONDOWN => MouseKind::Down(MouseButton::Right),
+                    WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => MouseKind::Down(MouseButton::Right),
                     WM_RBUTTONUP => MouseKind::Up(MouseButton::Right),
-                    WM_MBUTTONDOWN => MouseKind::Down(MouseButton::Middle),
+                    WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => MouseKind::Down(MouseButton::Middle),
                     WM_MBUTTONUP => MouseKind::Up(MouseButton::Middle),
                     _ => {
                         if wparam & 0x0001 != 0 {
@@ -2916,10 +3111,25 @@ impl<A: App> WindowState<A> {
                         }
                     }
                 };
+                let clicks = match msg {
+                    WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK | WM_MBUTTONDBLCLK => 2,
+                    WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => 1,
+                    _ => 0,
+                };
+                match kind {
+                    MouseKind::Down(_) => unsafe {
+                        SetCapture(hwnd);
+                    },
+                    MouseKind::Up(_) => unsafe {
+                        ReleaseCapture();
+                    },
+                    _ => {}
+                }
                 self.dispatch(Event::Mouse(MouseEvent {
                     x,
                     y,
                     kind,
+                    clicks,
                     ctrl,
                     alt,
                     shift,
@@ -2946,6 +3156,7 @@ impl<A: App> WindowState<A> {
                         x,
                         y,
                         kind,
+                        clicks: 0,
                         ctrl,
                         alt,
                         shift,
@@ -2954,10 +3165,27 @@ impl<A: App> WindowState<A> {
                 0
             }
             WM_CLOSE => {
+                if self.skip_close_request {
+                    self.skip_close_request = false;
+                    unsafe { DestroyWindow(hwnd) };
+                    return 0;
+                }
+                self.ctx.close_cancelled = false;
+                if self.ctx.running {
+                    self.app.update(&mut self.ctx, Event::CloseRequested);
+                    self.flush_commands();
+                }
+                if self.ctx.close_cancelled {
+                    self.ctx.running = true;
+                    self.ctx.close_cancelled = false;
+                    self.mark_dirty();
+                    return 0;
+                }
                 unsafe { DestroyWindow(hwnd) };
                 0
             }
             WM_DESTROY => {
+                self.wake_hwnd.store(0, Ordering::Release);
                 unsafe { PostQuitMessage(0) };
                 0
             }
@@ -3289,13 +3517,20 @@ mod tests {
             .cjk_sizing(CjkSizing::Center)
             .min_size(40, 12)
             .borderless(true)
-            .fullscreen(true);
+            .fullscreen(true)
+            .icon_path("app.ico")
+            .icon_resource(7);
         assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
         assert_eq!(cfg.cjk_font_family.as_deref(), Some("SimHei"));
         assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
         assert_eq!((cfg.min_cols, cfg.min_rows), (40, 12));
         assert!(cfg.borderless);
         assert!(cfg.fullscreen);
+        assert_eq!(
+            cfg.icon_path.as_deref(),
+            Some(std::path::Path::new("app.ico"))
+        );
+        assert_eq!(cfg.icon_resource, Some(7));
         assert_eq!(CjkSizing::default(), CjkSizing::Fill);
         let defaults = WindowConfig::new("Test", 80, 24);
         assert!(defaults.font_family.is_none());
@@ -3303,6 +3538,8 @@ mod tests {
         assert_eq!((defaults.min_cols, defaults.min_rows), (1, 1));
         assert!(!defaults.borderless);
         assert!(!defaults.fullscreen);
+        assert!(defaults.icon_path.is_none());
+        assert!(defaults.icon_resource.is_none());
     }
 
     #[test]

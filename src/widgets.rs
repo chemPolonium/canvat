@@ -1659,6 +1659,10 @@ mod tests {
             x,
             y,
             kind,
+            clicks: match kind {
+                MouseKind::Down(_) => 1,
+                _ => 0,
+            },
             ctrl: false,
             alt: false,
             shift: false,

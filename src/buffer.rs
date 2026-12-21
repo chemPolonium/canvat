@@ -742,6 +742,42 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Multiply the RGB colors of every cell in `rect` by `factor`
+    /// (`0.0` black, `1.0` unchanged), keeping characters and modifiers.
+    ///
+    /// Useful for modal backdrop masks: dim the base frame, then draw the
+    /// modal layer above it. `Color::Reset` resolves to the framework default
+    /// foreground/background before scaling so default-styled content dims too.
+    pub fn darken(&mut self, rect: Rect, factor: f32) {
+        if !factor.is_finite() {
+            return;
+        }
+        let f = factor.clamp(0.0, 1.0);
+        if (f - 1.0).abs() < f32::EPSILON {
+            return;
+        }
+        let r = rect.intersect(self.rect());
+        if r.is_empty() {
+            return;
+        }
+        let scale = |color: Color, fallback: (u8, u8, u8)| -> Color {
+            let (cr, cg, cb) = color.resolve(fallback);
+            Color::rgb(
+                (cr as f32 * f).round() as u8,
+                (cg as f32 * f).round() as u8,
+                (cb as f32 * f).round() as u8,
+            )
+        };
+        let stride = self.buf.width as usize;
+        for ly in r.y..r.bottom() {
+            let base = (self.area.y + ly) as usize * stride + (self.area.x + r.x) as usize;
+            for cell in &mut self.buf.cells[base..base + r.w as usize] {
+                cell.style.fg = scale(cell.style.fg, (226, 228, 232));
+                cell.style.bg = scale(cell.style.bg, (11, 13, 17));
+            }
+        }
+    }
+
     /// Fill `rect` using a callback that produces a cell for each position.
     ///
     /// The callback receives view-local `(x, y)` coordinates. This is the

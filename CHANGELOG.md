@@ -3,6 +3,52 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **Overlay / layer stack** (`overlay.rs`): `LayerStack<F>`,
+  `OverlaySpec` (`modal` / `popup` / `tooltip`), `OverlayPolicy`
+  (outside click, `Esc`, resize, blur), `OverlayLayer`,
+  `OverlayRoute::{Base, Layer, Consumed, Closed}`, `ClosedLayer`,
+  `PopupPlacement` including automatic flip/clamp via `place_overlay`,
+  `on_resize` / `on_blur` dismissal, `restore_focus` tokens, and
+  `View::darken` for modal modal-dimming masks. Presses/wheel outside dismiss
+  popups; the matching button release does not.
+- **Selectors** (`controls.rs`): `PopupStyle`, `SelectState` (searchable
+  single-select with 100+ option filtering, keyboard navigation, mouse
+  commit, column/row layout flipping near edges) and `MultiSelectState`
+  (searchable checklist, `[x]`/`[ ]`, checked summary, stays open on toggle).
+- **Menus & palette** (`menu.rs`): `MenuItem` (label, hint, separator,
+  disabled, danger), `MenuState` (shared dropdown + context menu interaction,
+  edge layout, keyboard/mouse/typeahead), `MenuBarState` (top bar hit/hover/
+  click/switch), `CommandPaletteState` + `CommandItem` (query input, filtered
+  command list, keyboard/mouse activation) and `PaletteOutcome`.
+- **Virtualized table** (`table.rs`): `TableColumn` (width, min/max,
+  alignment, sortable, resizable), `TableStyle`, `TableLayout`, `TableHit`,
+  `TableEvent`, `TableState` with 10,000-row virtualization, fixed header and
+  fixed leading columns, horizontal (column-snapped) + vertical scrolling and
+  scrollbar rendering, row/cell selection, sort state/toggle, mouse click,
+  double-click, right-click, wheel/Shift+wheel, scrollbar drag, header column
+  resize drag, keyboard navigation and app-drawn cell styles.
+- **File dialogs & drag-drop**: `OpenFileDialog` / `SaveFileDialog` /
+  `FileDialogFilter` (Windows `comdlg32`, modal owned dialogs, multi-select,
+  filters, initial dir/file, default extension, overwrite prompt, cancel
+  returns `Ok(None)`); `Event::FilesDropped(Vec<PathBuf>)` via
+  `WM_DROPFILES` + `DragAcceptFiles`.
+- **Window lifecycle**: `Context::set_title` / `Event::CloseRequested` +
+  `Context::cancel_close`; `WindowConfig::icon_path` / `icon_resource`;
+  `Context::raw_window_handle`; `MouseEvent::clicks` with `WM_*DBLCLK` and
+  terminal double-click synthesis; mouse capture on button down/up.
+- **Background wake**: `RepaintHandle` / `Context::repaint_handle` /
+  `request_repaint` and `Event::Wake` (coalesced `PostMessage` on the window
+  backend; bounded poll on the terminal backend) plus `Event::Blur` on window
+  deactivation.
+- **Demo**: `examples/roxy_like.rs` ROXY-like AUTOSAR workbench P0 acceptance
+  demo (menus, context menu, palette, selectors, virtual table, modal editor
+  with nested popups, tooltip, file dialogs, drop, dirty title, close
+  confirmation, icon, background wake) + `assets/roxy_like.png` and
+  `assets/roxy_like.ico`; README/README.en documentation for all new APIs.
+
 ## v0.2.0-alpha.6
 
 ### Added

@@ -18,6 +18,9 @@
 - **Real vector regions**: `View::vector(rect)` gives a vector canvas with lines, polylines, dashed lines, polygons, rectangles, rounded rectangles, circles, ellipses and custom Bézier `Path`s, rendered natively by Direct2D path geometries.
 - **Images & braille**: `Image` rendered to cells in half-block, ASCII or braille modes; `BrailleCanvas` for 2×4-dot cell graphics.
 - **State primitives & controls**: `ScrollState` and `ListState` for selection, scrolling, viewport ranges, mouse hit testing and scrollbar drawing; `ButtonState`, `CheckboxState`, `SwitchState`, `RadioGroupState`, `SliderState`, `ProgressState` + `ProgressOptions` and `TabsState` for hover/click/drag, keyboard editing, hit testing and cell rendering, styled uniformly with `ControlStyle` (normal / hover / active / focused / disabled).
+- **Overlays, menus & selectors**: `LayerStack<F>` / `OverlaySpec` / `OverlayPolicy` manage modal, popup and tooltip z-order, topmost key/mouse routing, outside-click and `Esc` dismissal, anchor flip/clamp placement, modal darkening mask and restore-focus tokens (`on_resize` / `on_blur` policies, `place_overlay`, `View::darken`); `SelectState` (searchable single-select), `MultiSelectState` (searchable checklist with summary), `MenuState` / `MenuItem` (dropdowns and context menus with hints, separators, disabled/danger items), `MenuBarState` and `CommandPaletteState`.
+- **Virtualized tables**: `TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` for column definitions (width/alignment/min/max/sortable/resizable), visible-row virtualization, fixed header and fixed leading columns, vertical/horizontal scrolling with scrollbars, row/cell selection, sort state, click/double-click/right-click, wheel / Shift+wheel, header column resize drag and keyboard navigation; cell contents are app-drawn via `cell_rect`.
+- **Native dialogs, drag-drop, lifecycle & wakeups**: `OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter` (Windows modal open/save dialogs, multi-select, filters, default extension, overwrite prompt); `Event::FilesDropped`; `Context::set_title`, `Event::CloseRequested` + `Context::cancel_close`, `WindowConfig::{icon_path, icon_resource}`; `Context::repaint_handle()` / `RepaintHandle::request_repaint()` (thread-safe wake + repaint as `Event::Wake`); `MouseEvent::clicks` (double-click) and mouse capture; `Event::Blur`.
 - **Layout**: `Rect`, `Align`, `Constraint`, `layout_h`, `layout_v`.
 - **Errors**: fallible APIs return `canvat::Result<T>` with `canvat::Error::{Io, Message}`.
 
@@ -70,6 +73,11 @@ cargo run --example widgets
 cargo run --example widgets -- --terminal
 cargo run --example widgets -- --dump --size=100x30
 
+# ROXY-like AUTOSAR matrix workbench (P0 acceptance demo)
+cargo run --example roxy_like
+cargo run --example roxy_like -- --terminal
+cargo run --example roxy_like -- --dump --size=120x34
+
 # Common flags: --window / --terminal / --dump / --size=WxH
 ```
 
@@ -79,6 +87,7 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
 - **Bilingual typesetting** (`examples/bilingual.rs`, default 112×32, minimum 90×26): mixed-width alignment, boundary-rule table, CJK/Latin word wrapping, term list + bilingual detail box, style samples, width examples and refresh meter. Keys: `↑/↓`/`J/K` select, `P` pause, `Q`/`Esc` quit; clicking a list row selects it.
 - **Interactive input** (`examples/input.rs`, default 96×22, minimum 72×18): editable search field with Chinese/English/emoji editing, cursor blink, selection and horizontal scrolling; live filtering of a bilingual command list; keyboard/mouse navigation, scrolling and scrollbar; clipboard paste (`Ctrl+V` / `WM_PASTE` or terminal bracketed paste), copy/cut (`Ctrl+C`/`Ctrl+X`), pointer shape switching on hover, `F11` fullscreen and `Enter` to run the selected command. Keys: type to filter, `↑/↓`/`PageUp`/`PageDown` select, `Enter` run, `Ctrl+U` clear, `Esc` clear or quit.
 - **Widget gallery** (`examples/widgets.rs`, default 100×30, minimum 84×26): buttons (enabled/disabled), checkboxes, on/off switch, vertical radio group, slider, progress bars, tabs and a text input with mouse hover/click/drag, `Tab`/`Shift+Tab` focus cycling, `Enter`/`Space` activation, arrow/`Home`/`End`/`PageUp`/`PageDown` adjustment and pointer-shape switching.
+- **ROXY-like workbench** (`examples/roxy_like.rs`, default 120×34, minimum 90×26): P0 acceptance demo with top menu bar + dropdowns, right-click context menu, `Ctrl+K` command palette, searchable select and multi-select checklist, virtualized 2,500-row table (fixed first column, column resize, sorting, live filter, h/v scrollbars), modal row editor with nested popups, tooltip, native open/save file dialogs, file drop, dynamic title with dirty marker, close confirmation (Save / Discard / Cancel), window icon, and a 2-second background task updating progress via `RepaintHandle`/`Event::Wake` (long tick; no polling ticker).
 
 ## Backends
 
@@ -132,7 +141,9 @@ canvat = { path = "...", default-features = false, features = ["window"] }
 - `View::clear` clears cells only; `Buffer::clear` clears cells, rules and vector layers; `Buffer::fill` replaces the whole buffer (cells, rules, vectors).
 - `Buffer::resize` keeps overlapping cells/rules; vector layers keep absolute cell coordinates and are clipped by the backend.
 - The window backend is Windows-only and expects Consolas plus one of the CJK fallback families to be installed (otherwise it falls back through the candidate lists).
-- No retained widget tree/DOM: the framework provides lightweight control states and render helpers (button, checkbox, switch, radio group, slider, progress bar, tabs, text input, list/scrollbar); the application composes layout and focus order.
+- No retained widget tree/DOM: the framework provides lightweight control/state primitives and render helpers (button, checkbox, switch, radio group, slider, progress bar, tabs, text input, list/scrollbar, overlay layer stack, searchable select/multi-select, menus/menu bar/command palette, virtualized table); the application composes layout and focus order.
+- Native file dialogs, embedded/path window icons, file drop, IME inline composition and mouse capture/double-click are native-window features; the terminal backend ignores or approximates them (double-click is synthesized from timing).
+- Modal masks use `View::darken` (scaled RGB colors rather than per-pixel alpha blending); draw the modal content yourself after darkening.
 - The window backend may defer/coalesce `App::draw` to `WM_PAINT` and skip unchanged frames.
 
 ## Development

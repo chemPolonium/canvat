@@ -1,6 +1,9 @@
 //! Application model: backend-independent events, the `App` trait and the
 //! runtime configuration shared by the terminal and window backends.
 
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::buffer::View;
@@ -150,6 +153,9 @@ pub struct MouseEvent {
     pub y: u16,
     /// What happened.
     pub kind: MouseKind,
+    /// Number of clicks for a press event (`1` single, `2` double); `0` for
+    /// movement, drags and wheel events.
+    pub clicks: u8,
     /// Control pressed.
     pub ctrl: bool,
     /// Alt pressed.
@@ -173,6 +179,23 @@ pub enum Event {
     /// draw the preedit inline (for example with
     /// [`TextInputState::set_composition`](crate::TextInputState::set_composition)).
     Composition(Option<String>),
+    /// Files were dropped onto the native window (Windows `WM_DROPFILES`).
+    FilesDropped(Vec<PathBuf>),
+    /// The native window lost activation/focus (for example the user switched
+    /// to another application). Use this to dismiss transient overlays or
+    /// commit pending edits.
+    Blur,
+    /// The user asked to close the native window (`WM_CLOSE`).
+    ///
+    /// Call [`Context::cancel_close`] while handling this event to keep the
+    /// window open (for example after showing an unsaved-changes confirmation);
+    /// otherwise the window closes after `update` returns.
+    CloseRequested,
+    /// A [`RepaintHandle::request_repaint`] call from any thread was received.
+    ///
+    /// Applications can use this to drain a background result channel and
+    /// update their state; the backend also schedules a repaint for this frame.
+    Wake,
     /// The character grid was resized to `(cols, rows)`.
     Resize(u16, u16),
     /// A periodic tick (see [`RuntimeConfig::tick_rate`]).
@@ -197,6 +220,52 @@ pub enum PointerShape {
     Hidden,
 }
 
+/// A cloneable, thread-safe handle that wakes the backend event loop and
+/// requests a repaint.
+///
+/// Obtain one with [`Context::repaint_handle`] and move clones to background
+/// threads. Each request causes the backend to deliver [`Event::Wake`] and
+/// schedule a frame; requests are coalesced while one is already pending. No
+/// periodic [`Event::Tick`] is required to see background progress.
+#[derive(Clone)]
+pub struct RepaintHandle {
+    request: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl RepaintHandle {
+    /// Create a handle backed by an arbitrary wake callback.
+    pub fn new<F>(request: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        Self {
+            request: Arc::new(request),
+        }
+    }
+
+    /// Create a no-op handle (used by contexts without an event loop).
+    pub fn noop() -> Self {
+        Self::new(|| {})
+    }
+
+    /// Wake the event loop and request a repaint. Safe to call from any thread.
+    pub fn request_repaint(&self) {
+        (self.request)();
+    }
+}
+
+impl Default for RepaintHandle {
+    fn default() -> Self {
+        Self::noop()
+    }
+}
+
+impl fmt::Debug for RepaintHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RepaintHandle")
+    }
+}
+
 /// Mutable runtime state handed to [`App::update`].
 #[derive(Clone, Debug)]
 pub struct Context {
@@ -214,6 +283,14 @@ pub struct Context {
     pub(crate) cursor: Option<PointerShape>,
     /// Pending fullscreen toggle requested by the application.
     pub(crate) fullscreen: Option<bool>,
+    /// Pending window title change requested by the application.
+    pub(crate) title: Option<String>,
+    /// Set by [`Context::cancel_close`] during [`Event::CloseRequested`].
+    pub(crate) close_cancelled: bool,
+    /// Backend wake/repaint callback.
+    pub(crate) repaint: RepaintHandle,
+    /// Raw native window handle (`HWND` as `usize`) when available.
+    pub(crate) window_handle: Option<usize>,
 }
 
 impl Context {
@@ -227,6 +304,10 @@ impl Context {
             clipboard: None,
             cursor: None,
             fullscreen: None,
+            title: None,
+            close_cancelled: false,
+            repaint: RepaintHandle::noop(),
+            window_handle: None,
         }
     }
 
@@ -263,6 +344,48 @@ impl Context {
     #[allow(dead_code)]
     pub(crate) fn take_fullscreen(&mut self) -> Option<bool> {
         self.fullscreen.take()
+    }
+
+    /// Request a native window title change (window backend; terminal may
+    /// ignore it).
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = Some(title.into());
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn take_title(&mut self) -> Option<String> {
+        self.title.take()
+    }
+
+    /// Keep the window open in response to [`Event::CloseRequested`].
+    ///
+    /// Without this call the window closes after `update` returns.
+    pub fn cancel_close(&mut self) {
+        self.close_cancelled = true;
+    }
+
+    /// Obtain a thread-safe handle that wakes the event loop and requests a
+    /// repaint, delivering [`Event::Wake`].
+    pub fn repaint_handle(&self) -> RepaintHandle {
+        self.repaint.clone()
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_repaint_handle(&mut self, handle: RepaintHandle) {
+        self.repaint = handle;
+    }
+
+    /// Raw native window handle (`HWND` as `usize`) when running in the
+    /// Windows window backend (`None` in the terminal or on other platforms).
+    ///
+    /// Useful for parenting native modal dialogs or other Win32 APIs.
+    pub fn raw_window_handle(&self) -> Option<usize> {
+        self.window_handle
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_window_handle(&mut self, handle: Option<usize>) {
+        self.window_handle = handle;
     }
 
     /// Current grid size as `(width, height)` in cells.
