@@ -2220,7 +2220,10 @@ fn draw_ui(app: &mut RoxyLikeApp, view: &mut View<'_>) {
     let bounds = Rect::new(0, 0, w, h);
     let layers: Vec<_> = app.layers.layers().to_vec();
     for layer in &layers {
-        layer.policy.backdrop.apply(view, bounds);
+        layer
+            .policy
+            .backdrop
+            .apply_for_layer(view, bounds, layer.rect);
         draw_overlay_layer(
             app,
             view,

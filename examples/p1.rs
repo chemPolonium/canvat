@@ -1220,7 +1220,10 @@ fn draw_ui(app: &mut P1App, view: &mut View<'_>) {
             .focused(st(BRIGHT).bg(Color::hex(0x7A2630)).bold().underline()),
     };
     for layer in &layers {
-        layer.policy.backdrop.apply(view, geo.bounds);
+        layer
+            .policy
+            .backdrop
+            .apply_for_layer(view, geo.bounds, layer.rect);
         if app.dialog_layer == Some(layer.id) {
             if let Some(dialog) = app.dialog.as_mut() {
                 dialog.render(view, layer.rect, &dialog_style);

@@ -3,6 +3,22 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **Window geometry & startup state**: `WindowConfig::maximized(bool)`,
+  `WindowConfig::placement(WindowPlacement)` and
+  `WindowConfig::state_path(path)`; `WindowPlacement` stores screen x/y,
+  whole-cell cols/rows and maximized state with `parse` / `Display` /
+  `load` / `save` helpers. Saved placements are clamped into the primary work
+  area on startup, and the last normal geometry + maximized state are saved on
+  exit (moving/resizing updates the saved normal rect; fullscreen/minimized
+  states do not overwrite it).
+- **Layer-local opaque backdrop**: `Backdrop::OpaqueLocal(Style)` and
+  `Backdrop::local()` cover only the overlay layer's own rectangle, leaving
+  the surrounding base UI untouched; `Backdrop::apply_for_layer(view, bounds,
+  layer_rect)` and `LayerStack::paint` use it.
+
 ## v0.5.0
 
 ### Added

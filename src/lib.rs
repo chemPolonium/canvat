@@ -53,19 +53,23 @@
 //! * **Overlays, menus & selectors** — [`LayerStack`] / [`OverlaySpec`] /
 //!   [`OverlayPolicy`] for modal/popup/tooltip z-order, topmost routing,
 //!   outside-click/Esc dismissal, anchor flip/clamp, per-layer backdrops
-//!   ([`Backdrop`] none/dim/opaque, [`View::cover`]) and focus restoration;
+//!   ([`Backdrop`] none/dim/opaque/full or layer-local opaque,
+//!   [`View::cover`]) and focus restoration;
 //!   [`SelectState`] / [`MultiSelectState`] searchable
 //!   dropdown/checklist; [`MenuState`], [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
 //!   [`TableStyle`] for column geometry, fixed header/leading columns,
-//!   horizontal/vertical scrollbars, selection/sorting, hit-testing and
-//!   mouse/keyboard events while the application draws cell contents.
+//!   continuous cell-based horizontal scrolling and vertical scrollbars,
+//!   selection/sorting, hit-testing and mouse/keyboard events while the
+//!   application draws cell contents.
 //! * **Dialogs, drag-drop & lifecycle** — `OpenFileDialog` /
 //!   `SaveFileDialog` on the native Windows backend, [`Event::FilesDropped`],
 //!   dynamic titles (`Context::set_title`), close interception
 //!   (`Event::CloseRequested` + `Context::cancel_close`), window icons,
-//!   thread-safe wake/repaint handles ([`RepaintHandle`] / `Event::Wake`) and
+//!   startup maximized / geometry persistence ([`WindowPlacement`],
+//!   `WindowConfig::{maximized, placement, state_path}`),
+//!   thread-safe wake/repaint handles ([`RepaintHandle`] / [`Event::Wake`]) and
 //!   double-click click counts (`MouseEvent::clicks`).
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
@@ -220,4 +224,6 @@ pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
 #[cfg(feature = "term")]
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
-pub use window::{CjkSizing, WindowConfig, run_window, run_window_with};
+pub use window::{
+    CjkSizing, WindowConfig, WindowPlacement, run_window, run_window_with,
+};

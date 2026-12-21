@@ -61,7 +61,10 @@
 //!
 //! Window lifecycle and events: `Context::set_title` updates the native title
 //! bar; `WM_CLOSE` delivers [`Event::CloseRequested`] unless
-//! `Context::cancel_close` keeps the window open; `WindowConfig::icon_path` /
+//! `Context::cancel_close` keeps the window open; `WindowConfig::maximized`
+//! starts maximized, while `WindowConfig::placement` / `WindowConfig::state_path`
+//! restore and persist [`WindowPlacement`] (position, whole-cell size and
+//! maximized state); `WindowConfig::icon_path` /
 //! [`WindowConfig::icon_resource`] load the window/taskbar icon;
 //! `WM_DROPFILES` delivers [`Event::FilesDropped`]; `WM_*DBLCLK` sets
 //! `MouseEvent::clicks = 2` and button presses capture the mouse until
@@ -71,6 +74,7 @@
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::fmt;
 use std::mem::{ManuallyDrop, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -119,15 +123,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCLIENT,
-    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT, IsZoomed,
-    LoadCursorW, MINMAXINFO, MSG,
-    PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT,
-    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT, IsIconic,
+    IsZoomed, LoadCursorW, MINMAXINFO, MSG,
+    PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_SHOW, SW_SHOWMAXIMIZED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT,
+    WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::app::{
@@ -323,6 +327,91 @@ pub enum CjkSizing {
     Natural,
 }
 
+/// Saved window geometry and startup state for [`WindowConfig::state_path`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPlacement {
+    /// Outer window left coordinate in screen pixels.
+    pub x: i32,
+    /// Outer window top coordinate in screen pixels.
+    pub y: i32,
+    /// Client width in character cells.
+    pub cols: u16,
+    /// Client height in character rows.
+    pub rows: u16,
+    /// Whether the window was maximized.
+    pub maximized: bool,
+}
+
+impl WindowPlacement {
+    /// Load a placement from a simple `key=value` text file. Returns `None`
+    /// if the file is missing, unreadable or malformed.
+    pub fn load(path: impl AsRef<std::path::Path>) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        Self::parse(&text)
+    }
+
+    /// Parse a placement from `key=value` lines (`x`, `y`, `cols`, `rows`,
+    /// `maximized`).
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut x = None;
+        let mut y = None;
+        let mut cols = None;
+        let mut rows = None;
+        let mut maximized = false;
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim() {
+                "x" => x = value.parse().ok(),
+                "y" => y = value.parse().ok(),
+                "cols" => cols = value.parse().ok(),
+                "rows" => rows = value.parse().ok(),
+                "maximized" => {
+                    maximized = matches!(value, "1" | "true" | "TRUE" | "yes");
+                }
+                _ => {}
+            }
+        }
+        let cols: u16 = cols?;
+        let rows: u16 = rows?;
+        if cols == 0 || rows == 0 {
+            return None;
+        }
+        Some(Self {
+            x: x?,
+            y: y?,
+            cols,
+            rows,
+            maximized,
+        })
+    }
+
+    /// Save the placement as `key=value` text, creating parent directories if
+    /// needed.
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> crate::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, self.to_string())?;
+        Ok(())
+    }
+}
+
+impl fmt::Display for WindowPlacement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "x={}", self.x)?;
+        writeln!(f, "y={}", self.y)?;
+        writeln!(f, "cols={}", self.cols)?;
+        writeln!(f, "rows={}", self.rows)?;
+        writeln!(f, "maximized={}", u8::from(self.maximized))
+    }
+}
+
 /// Options for the native Direct2D window backend.
 #[derive(Clone, Debug)]
 pub struct WindowConfig {
@@ -358,6 +447,16 @@ pub struct WindowConfig {
     pub borderless: bool,
     /// Start in borderless fullscreen mode on the primary monitor.
     pub fullscreen: bool,
+    /// Start maximized (ignored when a saved/restored placement is used and
+    /// overrides it, and when `fullscreen` is true).
+    pub maximized: bool,
+    /// Explicit initial window placement; overrides `cols`, `rows`, `x/y` and
+    /// `maximized` when set.
+    pub placement: Option<WindowPlacement>,
+    /// Optional file path used to load a [`WindowPlacement`] on startup (when
+    /// `placement` is `None`) and save the current normal geometry/maximized
+    /// state when the window closes.
+    pub state_path: Option<PathBuf>,
     /// Optional `.ico` file path used as the window/taskbar icon.
     pub icon_path: Option<PathBuf>,
     /// Optional embedded icon resource id (`LoadImageW` / `LoadIconW` name).
@@ -395,6 +494,9 @@ impl WindowConfig {
             min_rows: 1,
             borderless: false,
             fullscreen: false,
+            maximized: false,
+            placement: None,
+            state_path: None,
             icon_path: None,
             icon_resource: None,
             tick_rate: Duration::from_millis(100),
@@ -442,6 +544,26 @@ impl WindowConfig {
     /// Start in borderless fullscreen mode.
     pub fn fullscreen(mut self, fullscreen: bool) -> Self {
         self.fullscreen = fullscreen;
+        self
+    }
+
+    /// Start maximized.
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.maximized = maximized;
+        self
+    }
+
+    /// Use an explicit initial window placement (overrides `cols`/`rows` and
+    /// `maximized`).
+    pub fn placement(mut self, placement: WindowPlacement) -> Self {
+        self.placement = Some(placement);
+        self
+    }
+
+    /// Load the window placement from `path` on startup (if present) and save
+    /// the current normal geometry and maximized state on exit.
+    pub fn state_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.state_path = Some(path.into());
         self
     }
 
@@ -512,10 +634,25 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     } else {
         WS_OVERLAPPEDWINDOW
     };
+    let saved_placement = config.placement.or_else(|| {
+        config
+            .state_path
+            .as_deref()
+            .and_then(WindowPlacement::load)
+    });
     let mut cols = config.cols.max(1);
     let mut rows = config.rows.max(1);
+    let mut start_maximized = config.maximized;
+    let mut start_pos: Option<(i32, i32)> = None;
+    if let Some(p) = saved_placement {
+        cols = p.cols.max(1);
+        rows = p.rows.max(1);
+        start_maximized = p.maximized;
+        start_pos = Some((p.x, p.y));
+    }
     // Keep the initial whole-cell window inside the primary work area so a
     // DPI-scaled window never starts (partly) off-screen.
+    let mut work_area: Option<RECT> = None;
     {
         let mut wa = RECT::default();
         let ok = unsafe {
@@ -527,6 +664,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
             )
         };
         if ok != 0 && wa.right > wa.left && wa.bottom > wa.top {
+            work_area = Some(wa);
             let mut adj = RECT {
                 left: 0,
                 top: 0,
@@ -634,6 +772,11 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         fullscreen: false,
         windowed_style: 0,
         windowed_rect: RECT::default(),
+        last_normal_rect: RECT::default(),
+        last_normal_cols: cols,
+        last_normal_rows: rows,
+        last_maximized: start_maximized && !start_fullscreen,
+        state_path: config.state_path.clone(),
         ime_pos: None,
         wake_pending,
         wake_hwnd,
@@ -673,6 +816,18 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     unsafe { AdjustWindowRectEx(&mut wr, base_style, 0, 0) };
     let win_w = (wr.right - wr.left).max(64);
     let win_h = (wr.bottom - wr.top).max(64);
+    let (create_x, create_y) = match start_pos {
+        Some((x, y)) => {
+            if let Some(wa) = work_area {
+                let max_x = (wa.right - win_w).max(wa.left);
+                let max_y = (wa.bottom - win_h).max(wa.top);
+                (x.clamp(wa.left, max_x), y.clamp(wa.top, max_y))
+            } else {
+                (x, y)
+            }
+        }
+        None => (CW_USEDEFAULT, CW_USEDEFAULT),
+    };
 
     ACTIVE.with(|c| c.set(&mut *state as *mut WindowState<A> as *mut ()));
 
@@ -682,8 +837,8 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
             class_name.as_ptr(),
             title.as_ptr(),
             base_style | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            create_x,
+            create_y,
             win_w,
             win_h,
             ptr::null_mut(),
@@ -706,8 +861,19 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     state.wake_hwnd.store(hwnd as usize, Ordering::Release);
     state.ctx.set_window_handle(Some(hwnd as usize));
     unsafe {
+        let mut initial_rect = RECT::default();
+        GetWindowRect(hwnd, &mut initial_rect);
+        state.last_normal_rect = initial_rect;
+        state.last_normal_cols = cols;
+        state.last_normal_rows = rows;
+        state.last_maximized = start_maximized && !start_fullscreen;
         DragAcceptFiles(hwnd, 1);
-        ShowWindow(hwnd, SW_SHOW);
+        let show_cmd = if start_maximized && !start_fullscreen {
+            SW_SHOWMAXIMIZED
+        } else {
+            SW_SHOW
+        };
+        ShowWindow(hwnd, show_cmd);
         if start_fullscreen {
             state.set_fullscreen_mode(hwnd, true);
         }
@@ -727,6 +893,16 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         }
     }
 
+    if let Some(path) = &state.state_path {
+        let placement = WindowPlacement {
+            x: state.last_normal_rect.left,
+            y: state.last_normal_rect.top,
+            cols: state.last_normal_cols.max(1),
+            rows: state.last_normal_rows.max(1),
+            maximized: state.last_maximized,
+        };
+        let _ = placement.save(path);
+    }
     ACTIVE.with(|c| c.set(ptr::null_mut()));
     unsafe {
         UnregisterClassW(class_name.as_ptr(), hinstance);
@@ -2570,6 +2746,15 @@ struct WindowState<A: App> {
     fullscreen: bool,
     windowed_style: isize,
     windowed_rect: RECT,
+    /// Last normal (non-maximized, non-fullscreen) outer window rectangle.
+    last_normal_rect: RECT,
+    /// Client cell size of the last normal window state.
+    last_normal_cols: u16,
+    last_normal_rows: u16,
+    /// Whether the last non-fullscreen state was maximized.
+    last_maximized: bool,
+    /// Optional placement persistence path.
+    state_path: Option<PathBuf>,
     /// Last IME anchor cell reported by the frame.
     ime_pos: Option<(u16, u16)>,
     /// Coalesces background wake requests.
@@ -2745,8 +2930,11 @@ impl<A: App> WindowState<A> {
         // drags; this also catches off-grid sizes from Windows Snap / Aero /
         // programmatic SetWindowPos. Maximized (full-screen) windows are
         // exempt and simply show as many whole cells as fit.
-        let maximized =
-            wparam as u32 == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd) != 0 } || self.fullscreen;
+        let zoomed = wparam as u32 == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd) != 0 };
+        let maximized = zoomed || self.fullscreen;
+        if !self.fullscreen {
+            self.last_maximized = zoomed;
+        }
         if !maximized {
             let cols = nearest_cells(cw, cell_w).max(self.min_cols as i32);
             let rows = nearest_cells(ch, cell_h).max(self.min_rows as i32);
@@ -2782,6 +2970,15 @@ impl<A: App> WindowState<A> {
         self.client_px = (cw, ch);
         let new_cols = (cw / cell_w).max(self.min_cols as i32).min(u16::MAX as i32) as u16;
         let new_rows = (ch / cell_h).max(self.min_rows as i32).min(u16::MAX as i32) as u16;
+        if !maximized {
+            self.last_normal_cols = new_cols;
+            self.last_normal_rows = new_rows;
+            let mut wr = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut wr) };
+            if wr.right > wr.left && wr.bottom > wr.top {
+                self.last_normal_rect = wr;
+            }
+        }
         if new_cols != self.cols || new_rows != self.rows {
             self.cols = new_cols;
             self.rows = new_rows;
@@ -2894,6 +3091,18 @@ impl<A: App> WindowState<A> {
             }
             WM_SIZE => {
                 unsafe { self.on_resize(hwnd, wparam) };
+                0
+            }
+            WM_MOVE => {
+                if !self.fullscreen
+                    && unsafe { IsZoomed(hwnd) == 0 && IsIconic(hwnd) == 0 }
+                {
+                    let mut wr = RECT::default();
+                    unsafe { GetWindowRect(hwnd, &mut wr) };
+                    if wr.right > wr.left && wr.bottom > wr.top {
+                        self.last_normal_rect = wr;
+                    }
+                }
                 0
             }
             WM_PAINT => {
@@ -3543,7 +3752,9 @@ fn is_cjk_char(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{CjkSizing, WindowConfig, is_cjk_char, nearest_cells, scaled_font_height};
+    use super::{
+        CjkSizing, WindowConfig, WindowPlacement, is_cjk_char, nearest_cells, scaled_font_height,
+    };
 
     #[test]
     fn window_config_font_options() {
@@ -3557,6 +3768,15 @@ mod tests {
             .min_size(40, 12)
             .borderless(true)
             .fullscreen(true)
+            .maximized(true)
+            .placement(WindowPlacement {
+                x: 10,
+                y: 20,
+                cols: 100,
+                rows: 30,
+                maximized: false,
+            })
+            .state_path("window.state")
             .icon_path("app.ico")
             .icon_resource(7);
         assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
@@ -3565,6 +3785,12 @@ mod tests {
         assert_eq!((cfg.min_cols, cfg.min_rows), (40, 12));
         assert!(cfg.borderless);
         assert!(cfg.fullscreen);
+        assert!(cfg.maximized);
+        assert_eq!(cfg.placement.map(|p| (p.x, p.y, p.cols, p.rows)), Some((10, 20, 100, 30)));
+        assert_eq!(
+            cfg.state_path.as_deref(),
+            Some(std::path::Path::new("window.state"))
+        );
         assert_eq!(
             cfg.icon_path.as_deref(),
             Some(std::path::Path::new("app.ico"))
@@ -3577,8 +3803,36 @@ mod tests {
         assert_eq!((defaults.min_cols, defaults.min_rows), (1, 1));
         assert!(!defaults.borderless);
         assert!(!defaults.fullscreen);
+        assert!(!defaults.maximized);
+        assert!(defaults.placement.is_none());
+        assert!(defaults.state_path.is_none());
         assert!(defaults.icon_path.is_none());
         assert!(defaults.icon_resource.is_none());
+    }
+
+    #[test]
+    fn window_placement_parse_display_and_file_roundtrip() {
+        let placement = WindowPlacement {
+            x: -120,
+            y: 40,
+            cols: 120,
+            rows: 34,
+            maximized: true,
+        };
+        let text = placement.to_string();
+        assert_eq!(WindowPlacement::parse(&text), Some(placement));
+        assert_eq!(
+            WindowPlacement::parse("x=1\ny=2\ncols=0\nrows=4\n"),
+            None
+        );
+        assert_eq!(WindowPlacement::parse("garbage"), None);
+        let path = std::env::temp_dir().join(format!(
+            "canvat-window-placement-{}.txt",
+            std::process::id()
+        ));
+        placement.save(&path).unwrap();
+        assert_eq!(WindowPlacement::load(&path), Some(placement));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

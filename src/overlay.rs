@@ -65,11 +65,30 @@ pub enum Backdrop {
     /// the layer, erasing/clearing underlying cells, boundary rules and vector
     /// portions (see [`View::cover`]).
     Opaque(Style),
+    /// Like [`Backdrop::Opaque`], but only covers the overlay layer's own
+    /// rectangle (`layer.rect`); surrounding base UI remains unchanged.
+    OpaqueLocal(Style),
 }
 
 impl Backdrop {
-    /// Apply this backdrop to `bounds` of `view` before drawing an overlay.
+    /// Convert an opaque full-bounds backdrop into a layer-local opaque
+    /// backdrop (`OpaqueLocal`); other variants are returned unchanged.
+    pub const fn local(self) -> Self {
+        match self {
+            Backdrop::Opaque(style) => Backdrop::OpaqueLocal(style),
+            other => other,
+        }
+    }
+
+    /// Apply this backdrop to `bounds` of `view` (treating `bounds` as the
+    /// layer rectangle for [`Backdrop::OpaqueLocal`]).
     pub fn apply(self, view: &mut View<'_>, bounds: Rect) {
+        self.apply_for_layer(view, bounds, bounds);
+    }
+
+    /// Apply this backdrop for a layer whose rectangle is `layer_rect` inside
+    /// `bounds`.
+    pub fn apply_for_layer(self, view: &mut View<'_>, bounds: Rect, layer_rect: Rect) {
         match self {
             Backdrop::None => {}
             Backdrop::Dim(alpha) => {
@@ -78,6 +97,7 @@ impl Backdrop {
                 }
             }
             Backdrop::Opaque(style) => view.cover(bounds, style),
+            Backdrop::OpaqueLocal(style) => view.cover(layer_rect, style),
         }
     }
 }
@@ -618,7 +638,10 @@ impl<F> LayerStack<F> {
         mut draw: impl FnMut(&OverlayLayer<F>, &mut View<'_>),
     ) {
         for layer in &self.layers {
-            layer.policy.backdrop.apply(view, bounds);
+            layer
+                .policy
+                .backdrop
+                .apply_for_layer(view, bounds, layer.rect);
             draw(layer, view);
         }
     }
@@ -954,5 +977,36 @@ mod tests {
             VectorOp::Fill { fill, .. } => assert_eq!(fill.color, modal_color),
             other => panic!("unexpected op: {other:?}"),
         }
+    }
+
+    #[test]
+    fn local_opaque_backdrop_only_covers_layer_rect() {
+        let bounds = Rect::new(0, 0, 10, 5);
+        let mut buf = Buffer::new(10, 5);
+        {
+            let mut v = buf.view();
+            v.fill_char(bounds, 'x', Style::new().bg(Color::rgb(100, 200, 100)));
+            v.outline(bounds, Line::thin(Color::rgb(1, 2, 3)));
+        }
+        let mut stack: LayerStack<()> = LayerStack::new();
+        stack.open(
+            bounds,
+            OverlaySpec::modal((4, 2)).policy(
+                OverlayPolicy::modal()
+                    .backdrop(Backdrop::Opaque(Style::new().bg(Color::rgb(5, 9, 16))).local()),
+            ),
+            None,
+        );
+        {
+            let mut v = buf.view();
+            stack.paint(&mut v, bounds, |_layer, _view| {});
+        }
+        // Modal rect is centered at (3, 1, 4, 2): inside covered, outside kept.
+        assert_eq!(buf.cell(3, 1).ch, ' ');
+        assert_eq!(buf.cell(3, 1).style.bg, Color::rgb(5, 9, 16));
+        assert_eq!(buf.cell(0, 0).ch, 'x');
+        assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(100, 200, 100));
+        // Outline on the left edge (boundary x=0) survives.
+        assert!(buf.vertical_rule(0, 0).is_some());
     }
 }
