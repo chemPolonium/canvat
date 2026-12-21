@@ -266,7 +266,12 @@ struct ScrollAreaDrag {
     grab: f32,
 }
 
-fn scroll_thumb(total: u32, viewport: u16, offset: u32, track_len: usize) -> Option<(usize, usize)> {
+fn scroll_thumb(
+    total: u32,
+    viewport: u16,
+    offset: u32,
+    track_len: usize,
+) -> Option<(usize, usize)> {
     let total = total as usize;
     let vp = viewport as usize;
     if vp == 0 || track_len == 0 || total <= vp {
@@ -276,7 +281,9 @@ fn scroll_thumb(total: u32, viewport: u16, offset: u32, track_len: usize) -> Opt
     let thumb = thumb.min(track_len);
     let travel = track_len - thumb;
     let max_off = total - vp;
-    let start = ((offset as usize).min(max_off) * travel).checked_div(max_off).unwrap_or(0);
+    let start = ((offset as usize).min(max_off) * travel)
+        .checked_div(max_off)
+        .unwrap_or(0);
     Some((start, thumb))
 }
 
@@ -452,13 +459,19 @@ impl ScrollAreaState {
     /// Visible content X range `offset_x..offset_x + viewport_w`.
     pub fn visible_x_range(&self) -> Range<u32> {
         let start = self.offset_x.min(self.content_w);
-        start..start.saturating_add(self.viewport_w as u32).min(self.content_w)
+        start
+            ..start
+                .saturating_add(self.viewport_w as u32)
+                .min(self.content_w)
     }
 
     /// Visible content Y range `offset_y..offset_y + viewport_h`.
     pub fn visible_y_range(&self) -> Range<u32> {
         let start = self.offset_y.min(self.content_h);
-        start..start.saturating_add(self.viewport_h as u32).min(self.content_h)
+        start
+            ..start
+                .saturating_add(self.viewport_h as u32)
+                .min(self.content_h)
     }
 
     /// Adjust offsets so the content rectangle `(x, y, w, h)` becomes visible.
@@ -716,11 +729,7 @@ impl ScrollAreaState {
         }
     }
 
-    fn axis_drag_metrics(
-        &self,
-        axis: ScrollAreaAxis,
-        area: Rect,
-    ) -> (Rect, u32, f32, u32) {
+    fn axis_drag_metrics(&self, axis: ScrollAreaAxis, area: Rect) -> (Rect, u32, f32, u32) {
         match axis {
             ScrollAreaAxis::Vertical => {
                 let rect = self.v_scrollbar_rect(area);
@@ -739,13 +748,7 @@ impl ScrollAreaState {
         }
     }
 
-    fn begin_drag(
-        &mut self,
-        area: Rect,
-        axis: ScrollAreaAxis,
-        fx: f32,
-        fy: f32,
-    ) -> bool {
+    fn begin_drag(&mut self, area: Rect, axis: ScrollAreaAxis, fx: f32, fy: f32) -> bool {
         let (rect, max, thumb_frac, offset) = self.axis_drag_metrics(axis, area);
         let lane = match axis {
             ScrollAreaAxis::Vertical => rect.h,
@@ -774,14 +777,7 @@ impl ScrollAreaState {
         self.drag_to(area, axis, grab, fx, fy)
     }
 
-    fn drag_to(
-        &mut self,
-        area: Rect,
-        axis: ScrollAreaAxis,
-        grab: f32,
-        fx: f32,
-        fy: f32,
-    ) -> bool {
+    fn drag_to(&mut self, area: Rect, axis: ScrollAreaAxis, grab: f32, fx: f32, fy: f32) -> bool {
         let (rect, max, thumb_frac, _) = self.axis_drag_metrics(axis, area);
         let lane = match axis {
             ScrollAreaAxis::Vertical => rect.h,
@@ -798,7 +794,9 @@ impl ScrollAreaState {
         let travel = (1.0 - thumb_frac).max(0.0);
         let start = (pointer - grab).clamp(0.0, travel);
         let target = if travel > 0.0 && max > 0 {
-            ((start / travel) * max as f32).round().clamp(0.0, max as f32) as u32
+            ((start / travel) * max as f32)
+                .round()
+                .clamp(0.0, max as f32) as u32
         } else {
             0
         };
@@ -854,12 +852,7 @@ impl ScrollAreaState {
             }
             if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
                 if self.can_scroll_y() && self.v_scrollbar_rect(area).contains(event.x, event.y) {
-                    return self.begin_drag(
-                        area,
-                        ScrollAreaAxis::Vertical,
-                        event.fx(),
-                        event.fy(),
-                    );
+                    return self.begin_drag(area, ScrollAreaAxis::Vertical, event.fx(), event.fy());
                 }
                 if self.can_scroll_x() && self.h_scrollbar_rect(area).contains(event.x, event.y) {
                     return self.begin_drag(
@@ -1068,8 +1061,7 @@ impl ListState {
         track: Style,
         thumb: Style,
     ) {
-        self.scroll
-            .draw_scrollbar_chars(view, rect, track, thumb);
+        self.scroll.draw_scrollbar_chars(view, rect, track, thumb);
     }
 
     /// Access the underlying scroll state.
@@ -2869,15 +2861,9 @@ mod tests {
 
         // Drag the vertical scrollbar: grabbing the thumb preserves the grab
         // offset and moving to the top clamps the scroll to 0.
-        assert!(!s.handle_mouse(
-            area,
-            mouse(19, 3, MouseKind::Down(MouseButton::Left))
-        ));
+        assert!(!s.handle_mouse(area, mouse(19, 3, MouseKind::Down(MouseButton::Left))));
         assert_eq!(s.offset_y(), 10);
-        assert!(s.handle_mouse(
-            area,
-            mouse(19, 0, MouseKind::Drag(MouseButton::Left))
-        ));
+        assert!(s.handle_mouse(area, mouse(19, 0, MouseKind::Drag(MouseButton::Left))));
         assert_eq!(s.offset_y(), 0);
         assert!(!s.handle_mouse(area, mouse(0, 0, MouseKind::Up(MouseButton::Left))));
 
@@ -2896,10 +2882,7 @@ mod tests {
         assert!(!s.handle_mouse(area, mouse(19, 1, MouseKind::Up(MouseButton::Left))));
 
         // Horizontal scrollbar click/drag to the end.
-        assert!(s.handle_mouse(
-            area,
-            mouse(18, 4, MouseKind::Down(MouseButton::Left))
-        ));
+        assert!(s.handle_mouse(area, mouse(18, 4, MouseKind::Down(MouseButton::Left))));
         assert_eq!(s.offset_x(), 60);
         assert!(!s.handle_mouse(area, mouse(0, 0, MouseKind::Up(MouseButton::Left))));
     }

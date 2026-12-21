@@ -12,8 +12,10 @@
 //!   per cell for a high-resolution 1-bit look.
 //!
 //! Raw [`Image`]s can be built procedurally (`from_fn`, `from_rgba`). Loading
-//! PNG / JPEG / GIF files is available through the optional `image` feature
-//! ([`Image::open`], [`Image::decode`]).
+//! PNG / JPEG / GIF files and encoding/saving PNG files is available through
+//! the optional `image` feature ([`Image::open`], [`Image::decode`],
+//! [`Image::encode_png`], [`Image::save_png`]). [`Image::to_rgba`] always
+//! exposes raw non-premultiplied RGBA bytes.
 
 use crate::buffer::View;
 use crate::color::Color;
@@ -97,6 +99,39 @@ impl Image {
         } else {
             [0, 0, 0, 0]
         }
+    }
+
+    /// Non-premultiplied RGBA bytes (`width * height * 4`, row-major).
+    pub fn to_rgba(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.pixels.len() * 4);
+        for p in &self.pixels {
+            out.extend_from_slice(p);
+        }
+        out
+    }
+
+    /// Encode the image as PNG bytes (requires the optional `image` feature).
+    #[cfg(feature = "image")]
+    pub fn encode_png(&self) -> Result<Vec<u8>> {
+        use ::image::{ExtendedColorType, ImageEncoder};
+        let mut out = Vec::new();
+        ::image::codecs::png::PngEncoder::new(&mut out)
+            .write_image(
+                &self.to_rgba(),
+                self.width,
+                self.height,
+                ExtendedColorType::Rgba8,
+            )
+            .map_err(|e| crate::Error::message(e.to_string()))?;
+        Ok(out)
+    }
+
+    /// Encode and write the image as a PNG file (requires the optional `image`
+    /// feature).
+    #[cfg(feature = "image")]
+    pub fn save_png(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
+        std::fs::write(path, self.encode_png()?)?;
+        Ok(())
     }
 
     /// Load an image file (PNG / JPEG / GIF) using the optional `image`

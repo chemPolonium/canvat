@@ -829,10 +829,7 @@ impl NumericFieldState {
                     return changed;
                 }
                 Key::Char(ch)
-                    if ch >= ' '
-                        && ch != '\x7f'
-                        && self.filter_input
-                        && !self.allowed_char(ch) =>
+                    if ch >= ' ' && ch != '\x7f' && self.filter_input && !self.allowed_char(ch) =>
                 {
                     return false;
                 }
@@ -864,11 +861,7 @@ impl NumericFieldState {
 
 fn clean_float(value: f64) -> f64 {
     let rounded = (value * 1e9).round() / 1e9;
-    if rounded == 0.0 {
-        0.0
-    } else {
-        rounded
-    }
+    if rounded == 0.0 { 0.0 } else { rounded }
 }
 
 fn format_number(value: f64) -> String {
@@ -915,7 +908,10 @@ mod tests {
         assert_eq!(layout.input, Rect::new(1, 3, 20, 1));
         assert_eq!(buf.cell(1, 4).ch, 'b');
         // Label focused uses bold; error text uses red.
-        assert_eq!(buf.cell(1, 2).style.mods.bits(), style.label_focused.mods.bits());
+        assert_eq!(
+            buf.cell(1, 2).style.mods.bits(),
+            style.label_focused.mods.bits()
+        );
         assert_eq!(buf.cell(1, 4).style.fg, style.error.fg);
 
         field.set_enabled(false);

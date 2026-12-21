@@ -74,11 +74,17 @@
 //! horizontal `ScrollLeft` / `ScrollRight` events;
 //! `Context::repaint_handle()` posts a coalesced wake message that
 //! dispatches [`Event::Wake`] and schedules a repaint from any thread.
+//!
+//! The same Direct2D + DirectWrite drawing path can be used without a window:
+//! [`render_buffer`] renders a [`Buffer`] into an RGBA [`crate::Image`] using
+//! [`RenderOptions`], and with the `image` feature [`render_buffer_png`] /
+//! [`save_buffer_png`] encode and write PNG files. This is intended for
+//! screenshots and exports from headless/CLI contexts.
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::{ManuallyDrop, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -101,7 +107,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS, D2D1_QUADRATIC_BEZIER_SEGMENT,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_DEFAULT, D2D1CreateFactory, ID2D1Brush,
-    ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
@@ -112,9 +119,14 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteFontCollection, IDWriteFontFace, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::HDC as D2dHdc;
 use windows::core::{HSTRING, PCWSTR};
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
@@ -129,15 +141,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCLIENT,
     IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT, IsIconic,
-    IsZoomed, LoadCursorW, MINMAXINFO, MSG,
-    PostMessageW, PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_SHOW, SW_SHOWMAXIMIZED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT,
-    WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT,
-    WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    IsZoomed, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, SIZE_MAXIMIZED,
+    SPI_GETWORKAREA, SW_SHOW, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SetCursor, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT,
+    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::app::{
@@ -146,9 +157,11 @@ use crate::app::{
 };
 use crate::big_text::{BigTextFit, BigTextLayer};
 use crate::buffer::{Buffer, Cell, char_width};
+use crate::image::Image;
 use crate::lines::Line;
 use crate::rect::{Align, Rect, VAlign};
 use crate::style::{Mods, Style};
+use crate::text_layer::TextLayer;
 use crate::vector::{Path, PathCmd, VectorLayer, VectorOp};
 
 // Minimal window-class registration without disabling GDI-only bindings.
@@ -617,6 +630,301 @@ impl WindowConfig {
     }
 }
 
+/// Options for off-screen rendering of a [`Buffer`] to an [`Image`].
+///
+/// These mirror the font/DPI settings of [`WindowConfig`] so an off-screen
+/// export can match the on-screen look. The buffer's cell styles already carry
+/// whatever [`crate::Theme`] colors the application drew into it; only the
+/// font metrics and the clear/background color for default cells are needed
+/// here.
+#[derive(Clone, Debug)]
+pub struct RenderOptions {
+    /// Font size in logical pixels at 96 DPI (default: `16`). The cell size
+    /// (width × height in pixels) is derived from the font metrics exactly like
+    /// the native window backend.
+    pub font_height: i32,
+    /// Preferred primary monospace font family (`None` = automatic selection,
+    /// same candidate chain as [`WindowConfig::font_family`]).
+    pub font_family: Option<String>,
+    /// Preferred CJK fallback font family (`None` = automatic selection).
+    pub cjk_font_family: Option<String>,
+    /// How CJK fallback glyphs fit into their two-cell span.
+    pub cjk_sizing: CjkSizing,
+    /// Target DPI used when [`RenderOptions::dpi_aware`] is enabled (default:
+    /// `96`). For example `192` doubles both font and image pixels.
+    pub dpi: u32,
+    /// Interpret `font_height` as logical pixels at 96 DPI and scale it by
+    /// [`RenderOptions::dpi`] (default: `true`). When `false`, `font_height` is
+    /// used as raw physical pixels and `dpi` is ignored.
+    pub dpi_aware: bool,
+    /// Background color used to clear the image before drawing and for cells
+    /// whose background is `Color::Reset` (default: `Color::Reset`, which
+    /// resolves to the framework's default background color).
+    pub background: crate::Color,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RenderOptions {
+    /// Default options: 16 logical px font at 96 DPI, automatic font selection,
+    /// DPI-aware scaling enabled and the framework default background.
+    pub fn new() -> Self {
+        Self {
+            font_height: 16,
+            font_family: None,
+            cjk_font_family: None,
+            cjk_sizing: CjkSizing::Fill,
+            dpi: 96,
+            dpi_aware: true,
+            background: crate::Color::Reset,
+        }
+    }
+
+    /// Create options from a [`WindowConfig`] (font family/height/CJK sizing
+    /// and DPI-awareness flag; `dpi` defaults to 96 and background to the
+    /// framework default).
+    pub fn from_window_config(config: &WindowConfig) -> Self {
+        Self {
+            font_height: config.font_height,
+            font_family: config.font_family.clone(),
+            cjk_font_family: config.cjk_font_family.clone(),
+            cjk_sizing: config.cjk_sizing,
+            dpi: 96,
+            dpi_aware: config.dpi_aware,
+            background: crate::Color::Reset,
+        }
+    }
+
+    /// Set the logical font height in pixels (at 96 DPI).
+    pub fn font_height(mut self, font_height: i32) -> Self {
+        self.font_height = font_height;
+        self
+    }
+
+    /// Prefer `family` as the primary monospace font.
+    pub fn font_family(mut self, family: impl Into<String>) -> Self {
+        self.font_family = Some(family.into());
+        self
+    }
+
+    /// Prefer `family` as the CJK fallback font.
+    pub fn cjk_font_family(mut self, family: impl Into<String>) -> Self {
+        self.cjk_font_family = Some(family.into());
+        self
+    }
+
+    /// Set how CJK fallback glyphs fill their two-cell span.
+    pub fn cjk_sizing(mut self, sizing: CjkSizing) -> Self {
+        self.cjk_sizing = sizing;
+        self
+    }
+
+    /// Set the target DPI for DPI-aware scaling.
+    pub fn dpi(mut self, dpi: u32) -> Self {
+        self.dpi = dpi;
+        self
+    }
+
+    /// Enable or disable DPI-aware font scaling.
+    pub fn dpi_aware(mut self, dpi_aware: bool) -> Self {
+        self.dpi_aware = dpi_aware;
+        self
+    }
+
+    /// Set the background clear color.
+    pub fn background(mut self, color: crate::Color) -> Self {
+        self.background = color;
+        self
+    }
+}
+
+/// Render `buffer` off-screen with Direct2D + DirectWrite into an RGBA
+/// [`Image`] (no window required).
+///
+/// All buffer layers are rendered through the same code path as the native
+/// window backend: cell backgrounds, vector layers, cell glyphs (including
+/// block/Braille characters), big-text layers, embedded images already drawn
+/// into the character grid, and boundary rules. The image size is
+/// `buffer.width() * cell_w` by `buffer.height() * cell_h` using the font
+/// metrics selected by `options`.
+///
+/// This function can run without a message loop or visible window and is
+/// intended for screenshots, exports and tests. The optional `image` feature
+/// adds [`render_buffer_png`] / [`save_buffer_png`].
+pub fn render_buffer(buffer: &Buffer, options: &RenderOptions) -> crate::Result<Image> {
+    let font_options = FontOptions {
+        family: options.font_family.clone(),
+        cjk_family: options.cjk_font_family.clone(),
+        cjk_sizing: options.cjk_sizing,
+    };
+    let gfx = Gfx::new(
+        options.font_height,
+        options.dpi,
+        options.dpi_aware,
+        font_options,
+    )?;
+    let cell_w = gfx.fonts.cell_w.max(1);
+    let cell_h = gfx.fonts.cell_h.max(1);
+    let width_u64 = buffer.width() as u64 * cell_w as u64;
+    let height_u64 = buffer.height() as u64 * cell_h as u64;
+    let width = width_u64.max(1);
+    let height = height_u64.max(1);
+    if width > i32::MAX as u64 || height > i32::MAX as u64 {
+        return Err(crate::Error::message(format!(
+            "off-screen image is too large: {width}x{height}"
+        )));
+    }
+    let width = width as u32;
+    let height = height as u32;
+
+    let dib = OffscreenDib::new(width, height)?;
+    let background = match options.background {
+        crate::Color::Reset => DEFAULT_BG,
+        color => color.resolve(DEFAULT_BG),
+    };
+    {
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let rt = unsafe { gfx.d2d.CreateDCRenderTarget(&props) }
+            .map_err(|e| crate::Error::message(format!("CreateDCRenderTarget failed: {e:?}")))?;
+        let bounds = windows::Win32::Foundation::RECT {
+            left: 0,
+            top: 0,
+            right: width as i32,
+            bottom: height as i32,
+        };
+        unsafe { rt.BindDC(D2dHdc(dib.dc), &bounds) }
+            .map_err(|e| crate::Error::message(format!("BindDC failed: {e:?}")))?;
+        let initial = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 1.0,
+        };
+        let brush = unsafe { rt.CreateSolidColorBrush(&initial, None) }
+            .map_err(|e| crate::Error::message(format!("CreateSolidColorBrush failed: {e:?}")))?;
+        gfx.brush_key.set(u64::MAX);
+        unsafe {
+            rt.BeginDraw();
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+            let clear = d2d_color(background, 1.0);
+            rt.Clear(Some(&clear));
+        }
+        let draw_result = gfx.draw_full(&rt, &brush, buffer, cell_w as f32, cell_h as f32);
+        let end_result = unsafe { rt.EndDraw(None, None) };
+        draw_result
+            .map_err(|e| crate::Error::message(format!("off-screen drawing failed: {e:?}")))?;
+        end_result.map_err(|e| crate::Error::message(format!("EndDraw failed: {e:?}")))?;
+    }
+
+    // The DIB is 32-bit top-down BGRA; convert to opaque RGBA.
+    let pixels = width as usize * height as usize;
+    let mut rgba = Vec::with_capacity(pixels * 4);
+    unsafe {
+        for i in 0..pixels {
+            let p = dib.bits.add(i * 4);
+            rgba.extend_from_slice(&[*p.add(2), *p.add(1), *p, 255]);
+        }
+    }
+    Image::from_rgba(width, height, rgba)
+}
+
+/// Render `buffer` off-screen and return raw non-premultiplied RGBA bytes
+/// (`width * height * 4`, row-major).
+pub fn render_buffer_rgba(buffer: &Buffer, options: &RenderOptions) -> crate::Result<Vec<u8>> {
+    Ok(render_buffer(buffer, options)?.to_rgba())
+}
+
+/// Render `buffer` off-screen and encode it as PNG bytes (requires the
+/// optional `image` feature).
+#[cfg(feature = "image")]
+pub fn render_buffer_png(buffer: &Buffer, options: &RenderOptions) -> crate::Result<Vec<u8>> {
+    render_buffer(buffer, options)?.encode_png()
+}
+
+/// Render `buffer` off-screen and write it to `path` as a PNG file (requires
+/// the optional `image` feature).
+#[cfg(feature = "image")]
+pub fn save_buffer_png(
+    buffer: &Buffer,
+    options: &RenderOptions,
+    path: impl AsRef<std::path::Path>,
+) -> crate::Result<()> {
+    render_buffer(buffer, options)?.save_png(path)
+}
+
+/// A GDI memory DC hosting a 32-bit top-down DIB for an off-screen Direct2D
+/// DC render target. No GDI drawing is performed; the DIB is only the pixel
+/// backing store of the Direct2D render target.
+struct OffscreenDib {
+    dc: windows_sys::Win32::Graphics::Gdi::HDC,
+    bitmap: HGDIOBJ,
+    old: HGDIOBJ,
+    bits: *mut u8,
+}
+
+impl OffscreenDib {
+    fn new(width: u32, height: u32) -> crate::Result<Self> {
+        let dc = unsafe { CreateCompatibleDC(ptr::null_mut()) };
+        if dc.is_null() {
+            return Err(crate::Error::message("CreateCompatibleDC failed"));
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: width.saturating_mul(height).saturating_mul(4),
+                ..BITMAPINFOHEADER::default()
+            },
+            ..BITMAPINFO::default()
+        };
+        let mut bits: *mut core::ffi::c_void = ptr::null_mut();
+        let bitmap =
+            unsafe { CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0) };
+        if bitmap.is_null() || bits.is_null() {
+            unsafe {
+                DeleteDC(dc);
+            }
+            return Err(crate::Error::message("CreateDIBSection failed"));
+        }
+        let old = unsafe { SelectObject(dc, bitmap as HGDIOBJ) };
+        Ok(Self {
+            dc,
+            bitmap: bitmap as HGDIOBJ,
+            old,
+            bits: bits as *mut u8,
+        })
+    }
+}
+
+impl Drop for OffscreenDib {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
 /// Open a native window running `app` with the default configuration.
 pub fn run_window<A: App>(app: A, title: &str, cols: u16, rows: u16) -> crate::Result<()> {
     run_window_with(app, WindowConfig::new(title, cols.max(1), rows.max(1)))
@@ -659,12 +967,9 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     } else {
         WS_OVERLAPPEDWINDOW
     };
-    let saved_placement = config.placement.or_else(|| {
-        config
-            .state_path
-            .as_deref()
-            .and_then(WindowPlacement::load)
-    });
+    let saved_placement = config
+        .placement
+        .or_else(|| config.state_path.as_deref().and_then(WindowPlacement::load));
     let mut cols = config.cols.max(1);
     let mut rows = config.rows.max(1);
     let mut start_maximized = config.maximized;
@@ -1025,6 +1330,7 @@ struct TextFormats {
     big_bold: IDWriteTextFormat,
     big_italic: IDWriteTextFormat,
     big_bold_italic: IDWriteTextFormat,
+    family: String,
     cjk_family: String,
     glyphs: [GlyphFont; 4],
 }
@@ -1220,8 +1526,8 @@ fn create_text_formats(
     options: &FontOptions,
     physical_px: f32,
 ) -> Result<TextFormats, String> {
-    let family = choose_font_family(dwrite, options.family.as_deref());
-    let family = family.as_str();
+    let primary_family = choose_font_family(dwrite, options.family.as_deref());
+    let family = primary_family.as_str();
     let requested = physical_px.max(6.0);
     // Measure the natural monospace advance, then nudge the font size so the
     // advance is exactly an integer number of pixels (one cell).
@@ -1409,6 +1715,7 @@ fn create_text_formats(
         big_bold,
         big_italic,
         big_bold_italic,
+        family: primary_family,
         cjk_family: fallback_family,
         glyphs,
     })
@@ -1509,6 +1816,14 @@ struct BigTextLayout {
     last_used: u64,
 }
 
+/// A cached single-line DirectWrite layout for a pixel-positioned text layer.
+#[derive(Clone)]
+struct TextLayerLayout {
+    layout: IDWriteTextLayout,
+    width: f32,
+    height: f32,
+}
+
 /// Snapshot of the last frame presented to a render target, used to compute
 /// dirty regions for incremental redraws.
 #[derive(Default)]
@@ -1522,6 +1837,7 @@ struct FrameHistory {
     v_rules: Vec<Option<Line>>,
     vectors: Vec<VectorLayer>,
     big_text: Vec<BigTextLayer>,
+    text_layers: Vec<TextLayer>,
 }
 
 /// What the next frame needs to draw.
@@ -1570,6 +1886,12 @@ struct Gfx {
     big_text_cache: RefCell<HashMap<(String, u8, bool), BigTextLayout>>,
     /// Monotonic access clock for the big-text layout LRU.
     big_text_clock: StdCell<u64>,
+    /// Cached DirectWrite text formats for pixel text layers, keyed by
+    /// `(size bits, bold)`.
+    text_layer_formats: RefCell<HashMap<(u32, bool), IDWriteTextFormat>>,
+    /// Cached DirectWrite layouts for pixel text layers keyed by
+    /// `(text, size bits, bold)`.
+    text_layer_cache: RefCell<HashMap<(String, u32, bool), TextLayerLayout>>,
     /// Cached Direct2D path geometries keyed by (transformed path, close flag).
     /// Static vector primitives are converted to geometry only once.
     geom_cache: RefCell<HashMap<u64, ID2D1PathGeometry>>,
@@ -1631,6 +1953,8 @@ impl Gfx {
             cjk_text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             big_text_cache: RefCell::new(HashMap::new()),
             big_text_clock: StdCell::new(0),
+            text_layer_formats: RefCell::new(HashMap::new()),
+            text_layer_cache: RefCell::new(HashMap::new()),
             geom_cache: RefCell::new(HashMap::new()),
             glyph_batches: RefCell::new(GlyphBatches::default()),
             zero_advances: RefCell::new(Vec::new()),
@@ -1665,6 +1989,8 @@ impl Gfx {
             map.clear();
         }
         self.big_text_cache.borrow_mut().clear();
+        self.text_layer_formats.borrow_mut().clear();
+        self.text_layer_cache.borrow_mut().clear();
         self.geom_cache.borrow_mut().clear();
         self.metrics_gen = self.metrics_gen.wrapping_add(1);
         Ok(())
@@ -1828,6 +2154,32 @@ impl Gfx {
                 }
             }
         }
+        // Changed pixel text layers dirty their whole clip rectangle in cells.
+        let cur_text_layers = buf.text_layers();
+        if hist.text_layers.as_slice() != cur_text_layers {
+            let max = hist.text_layers.len().max(cur_text_layers.len());
+            for i in 0..max {
+                let old = hist.text_layers.get(i);
+                let new = cur_text_layers.get(i);
+                if old == new {
+                    continue;
+                }
+                for layer in [old, new].into_iter().flatten() {
+                    let clip = layer.clip;
+                    if clip.is_empty() {
+                        continue;
+                    }
+                    let x0 = (clip.x as usize).min(w);
+                    let y0 = (clip.y as usize).min(h);
+                    let x1 = (clip.x as usize + clip.w as usize).min(w);
+                    let y1 = (clip.y as usize + clip.h as usize).min(h);
+                    for y in y0..y1 {
+                        dirty[y * w + x0..y * w + x1].fill(true);
+                    }
+                    any = true;
+                }
+            }
+        }
         if !any {
             return FramePlan::Skip;
         }
@@ -1969,6 +2321,8 @@ impl Gfx {
         hist.vectors.extend(buf.vectors().iter().cloned());
         hist.big_text.clear();
         hist.big_text.extend(buf.big_texts().iter().cloned());
+        hist.text_layers.clear();
+        hist.text_layers.extend(buf.text_layers().iter().cloned());
     }
 
     fn render(&mut self, buf: &Buffer, force_full: bool) -> bool {
@@ -2078,7 +2432,7 @@ impl Gfx {
 
     fn draw_full(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         cw: f32,
@@ -2088,13 +2442,14 @@ impl Gfx {
         self.draw_vectors(rt, brush, buf, None, cw, ch)?;
         self.draw_glyphs(rt, brush, buf, None, cw, ch)?;
         self.draw_big_text(rt, brush, buf, None, cw, ch)?;
+        self.draw_text_layers(rt, brush, buf, None, cw, ch)?;
         self.draw_rules(rt, brush, buf, None, cw, ch);
         Ok(())
     }
 
     fn draw_region(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         region: Rect,
@@ -2105,13 +2460,14 @@ impl Gfx {
         self.draw_vectors(rt, brush, buf, Some(region), cw, ch)?;
         self.draw_glyphs(rt, brush, buf, Some(region), cw, ch)?;
         self.draw_big_text(rt, brush, buf, Some(region), cw, ch)?;
+        self.draw_text_layers(rt, brush, buf, Some(region), cw, ch)?;
         self.draw_rules(rt, brush, buf, Some(region), cw, ch);
         Ok(())
     }
 
     fn draw_backgrounds(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         region: Option<Rect>,
@@ -2151,7 +2507,7 @@ impl Gfx {
 
     fn draw_vectors(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         region: Option<Rect>,
@@ -2173,7 +2529,7 @@ impl Gfx {
 
     fn draw_glyphs(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         region: Option<Rect>,
@@ -2343,7 +2699,7 @@ impl Gfx {
 
     fn draw_big_text(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         region: Option<Rect>,
@@ -2417,12 +2773,7 @@ impl Gfx {
                         unsafe { rt.PopAxisAlignedClip() };
                         continue;
                     }
-                    (
-                        sx,
-                        sy,
-                        box_x - entry.left * sx,
-                        box_y - entry.top * sy,
-                    )
+                    (sx, sy, box_x - entry.left * sx, box_y - entry.top * sy)
                 }
             };
             let transform = Matrix3x2 {
@@ -2458,11 +2809,7 @@ impl Gfx {
         Ok(())
     }
 
-    fn big_text_layout(
-        &self,
-        eff: Eff,
-        text: &str,
-    ) -> windows::core::Result<BigTextLayout> {
+    fn big_text_layout(&self, eff: Eff, text: &str) -> windows::core::Result<BigTextLayout> {
         let variant = TextFormats::variant_for(eff) as u8;
         let key = (text.to_string(), variant, eff.underline);
         if let Some(entry) = self.big_text_cache.borrow_mut().get_mut(&key) {
@@ -2488,43 +2835,7 @@ impl Gfx {
                 );
             }
         }
-        // Map CJK runs to the explicit CJK fallback family so Chinese /
-        // Japanese / Korean glyphs use the configured sans-serif family.
-        if !self.fonts.cjk_family.is_empty() {
-            let family = HSTRING::from(self.fonts.cjk_family.as_str());
-            let mut idx: u32 = 0;
-            let mut run_start: Option<u32> = None;
-            for ch in text.chars() {
-                let len = ch.len_utf16() as u32;
-                if is_cjk_char(ch) {
-                    if run_start.is_none() {
-                        run_start = Some(idx);
-                    }
-                } else if let Some(start) = run_start.take() {
-                    unsafe {
-                        let _ = layout.SetFontFamilyName(
-                            PCWSTR(family.as_ptr()),
-                            DWRITE_TEXT_RANGE {
-                                startPosition: start,
-                                length: idx - start,
-                            },
-                        );
-                    }
-                }
-                idx += len;
-            }
-            if let Some(start) = run_start {
-                unsafe {
-                    let _ = layout.SetFontFamilyName(
-                        PCWSTR(family.as_ptr()),
-                        DWRITE_TEXT_RANGE {
-                            startPosition: start,
-                            length: idx - start,
-                        },
-                    );
-                }
-            }
-        }
+        self.apply_cjk_fallback(&layout, text);
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? };
         let tick = self.big_text_clock.get().wrapping_add(1);
@@ -2553,9 +2864,175 @@ impl Gfx {
         Ok(entry)
     }
 
+    /// Map CJK runs to the explicit CJK fallback family so Chinese / Japanese
+    /// / Korean glyphs use the configured sans-serif family.
+    fn apply_cjk_fallback(&self, layout: &IDWriteTextLayout, text: &str) {
+        if self.fonts.cjk_family.is_empty() {
+            return;
+        }
+        let family = HSTRING::from(self.fonts.cjk_family.as_str());
+        let mut idx: u32 = 0;
+        let mut run_start: Option<u32> = None;
+        for ch in text.chars() {
+            let len = ch.len_utf16() as u32;
+            if is_cjk_char(ch) {
+                if run_start.is_none() {
+                    run_start = Some(idx);
+                }
+            } else if let Some(start) = run_start.take() {
+                unsafe {
+                    let _ = layout.SetFontFamilyName(
+                        PCWSTR(family.as_ptr()),
+                        DWRITE_TEXT_RANGE {
+                            startPosition: start,
+                            length: idx - start,
+                        },
+                    );
+                }
+            }
+            idx += len;
+        }
+        if let Some(start) = run_start {
+            unsafe {
+                let _ = layout.SetFontFamilyName(
+                    PCWSTR(family.as_ptr()),
+                    DWRITE_TEXT_RANGE {
+                        startPosition: start,
+                        length: idx - start,
+                    },
+                );
+            }
+        }
+    }
+
+    fn text_layer_format(&self, size: f32, bold: bool) -> Result<IDWriteTextFormat, String> {
+        let key = (size.to_bits(), bold);
+        if let Some(format) = self.text_layer_formats.borrow().get(&key) {
+            return Ok(format.clone());
+        }
+        let weight = if bold {
+            DWRITE_FONT_WEIGHT_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        };
+        let format = make_format(
+            &self.dwrite,
+            &self.fonts.family,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            size.max(1.0),
+        )?;
+        let mut cache = self.text_layer_formats.borrow_mut();
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(key, format.clone());
+        Ok(format)
+    }
+
+    fn text_layer_layout(
+        &self,
+        text: &str,
+        size: f32,
+        bold: bool,
+    ) -> windows::core::Result<TextLayerLayout> {
+        let key = (text.to_string(), size.to_bits(), bold);
+        if let Some(entry) = self.text_layer_cache.borrow().get(&key) {
+            return Ok(entry.clone());
+        }
+        let format = self
+            .text_layer_format(size, bold)
+            .map_err(|msg| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, msg))?;
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let layout = unsafe {
+            self.dwrite
+                .CreateTextLayout(&utf16, &format, 32768.0, 4096.0)
+        }?;
+        self.apply_cjk_fallback(&layout, text);
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics)? };
+        let entry = TextLayerLayout {
+            layout,
+            width: metrics
+                .widthIncludingTrailingWhitespace
+                .max(metrics.width)
+                .max(1.0),
+            height: metrics.height.max(1.0),
+        };
+        let mut cache = self.text_layer_cache.borrow_mut();
+        if cache.len() >= TEXT_CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(key, entry.clone());
+        Ok(entry)
+    }
+
+    fn draw_text_layers(
+        &self,
+        rt: &ID2D1RenderTarget,
+        brush: &ID2D1SolidColorBrush,
+        buf: &Buffer,
+        region: Option<Rect>,
+        cw: f32,
+        ch: f32,
+    ) -> windows::core::Result<()> {
+        for layer in buf.text_layers() {
+            let clip = match region {
+                Some(r) => layer.clip.intersect(r),
+                None => layer.clip,
+            };
+            if clip.is_empty() || layer.text.is_empty() {
+                continue;
+            }
+            let size = layer.options.size.max(1.0);
+            let bold = layer.options.bold || layer.style.mods.contains(Mods::BOLD);
+            let entry = self.text_layer_layout(&layer.text, size, bold)?;
+            let anchor_x = layer.x * cw;
+            let anchor_y = layer.y * ch;
+            let x0 = match layer.options.align {
+                Align::Left => anchor_x,
+                Align::Center => anchor_x - entry.width * 0.5,
+                Align::Right => anchor_x - entry.width,
+            };
+            let text_rect = D2D_RECT_F {
+                left: x0,
+                top: anchor_y,
+                right: x0 + entry.width,
+                bottom: anchor_y + entry.height,
+            };
+            let clip_rect = D2D_RECT_F {
+                left: clip.x as f32 * cw,
+                top: clip.y as f32 * ch,
+                right: clip.right() as f32 * cw,
+                bottom: clip.bottom() as f32 * ch,
+            };
+            let eff = effective(layer.style);
+            unsafe {
+                rt.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            if let Some(bg) = layer.options.background {
+                let bg = effective_bg(bg);
+                self.set_brush_key(brush, bg, 1.0);
+                unsafe { rt.FillRectangle(&text_rect, brush) };
+            }
+            self.set_brush_key(brush, eff.fg, 1.0);
+            unsafe {
+                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+                rt.DrawTextLayout(
+                    D2D_POINT_2F { x: x0, y: anchor_y },
+                    &entry.layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+                rt.PopAxisAlignedClip();
+            }
+        }
+        Ok(())
+    }
+
     fn draw_rules(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         buf: &Buffer,
         region: Option<Rect>,
@@ -2826,7 +3303,7 @@ impl Gfx {
 
     fn flush_glyph_batches(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         batches: &mut GlyphBatches,
     ) -> windows::core::Result<()> {
@@ -2885,7 +3362,7 @@ impl Gfx {
     #[allow(clippy::too_many_arguments)]
     fn draw_text_layout_cached(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         eff: Eff,
         text: &str,
@@ -2956,7 +3433,7 @@ impl Gfx {
 
     fn draw_vector_layer(
         &self,
-        rt: &ID2D1HwndRenderTarget,
+        rt: &ID2D1RenderTarget,
         brush: &ID2D1SolidColorBrush,
         layer: &VectorLayer,
         clip: Rect,
@@ -3523,9 +4000,7 @@ impl<A: App> WindowState<A> {
                 0
             }
             WM_MOVE => {
-                if !self.fullscreen
-                    && unsafe { IsZoomed(hwnd) == 0 && IsIconic(hwnd) == 0 }
-                {
+                if !self.fullscreen && unsafe { IsZoomed(hwnd) == 0 && IsIconic(hwnd) == 0 } {
                     let mut wr = RECT::default();
                     unsafe { GetWindowRect(hwnd, &mut wr) };
                     if wr.right > wr.left && wr.bottom > wr.top {
@@ -4179,8 +4654,8 @@ fn is_cjk_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        CjkSizing, WindowConfig, WindowPlacement, accumulate_wheel_steps, is_cjk_char,
-        nearest_cells, normalized_wheel_lines, scaled_font_height,
+        CjkSizing, RenderOptions, WindowConfig, WindowPlacement, accumulate_wheel_steps,
+        is_cjk_char, nearest_cells, normalized_wheel_lines, scaled_font_height,
     };
 
     #[test]
@@ -4214,7 +4689,10 @@ mod tests {
         assert!(cfg.borderless);
         assert!(cfg.fullscreen);
         assert!(cfg.maximized);
-        assert_eq!(cfg.placement.map(|p| (p.x, p.y, p.cols, p.rows)), Some((10, 20, 100, 30)));
+        assert_eq!(
+            cfg.placement.map(|p| (p.x, p.y, p.cols, p.rows)),
+            Some((10, 20, 100, 30))
+        );
         assert_eq!(
             cfg.state_path.as_deref(),
             Some(std::path::Path::new("window.state"))
@@ -4314,11 +4792,7 @@ mod tests {
         assert!(cache.len() <= super::BIG_TEXT_CACHE_CAP);
         assert!(cache.contains_key(&("static-label".to_string(), 0, false)));
         assert!(!cache.contains_key(&("v1".to_string(), 0, false)));
-        assert!(cache.contains_key(&(
-            format!("v{}", super::BIG_TEXT_CACHE_CAP - 1),
-            0,
-            false
-        )));
+        assert!(cache.contains_key(&(format!("v{}", super::BIG_TEXT_CACHE_CAP - 1), 0, false)));
     }
 
     #[test]
@@ -4332,10 +4806,7 @@ mod tests {
         };
         let text = placement.to_string();
         assert_eq!(WindowPlacement::parse(&text), Some(placement));
-        assert_eq!(
-            WindowPlacement::parse("x=1\ny=2\ncols=0\nrows=4\n"),
-            None
-        );
+        assert_eq!(WindowPlacement::parse("x=1\ny=2\ncols=0\nrows=4\n"), None);
         assert_eq!(WindowPlacement::parse("garbage"), None);
         let path = std::env::temp_dir().join(format!(
             "canvat-window-placement-{}.txt",
@@ -4382,5 +4853,135 @@ mod tests {
         assert_eq!(nearest_cells(0, 9), 1);
         assert_eq!(nearest_cells(-50, 9), 1);
         assert_eq!(nearest_cells(10, 0), 10);
+    }
+
+    #[test]
+    fn render_options_builder_and_window_config_conversion() {
+        let opts = RenderOptions::new()
+            .font_height(20)
+            .font_family("Consolas")
+            .cjk_font_family("SimHei")
+            .cjk_sizing(CjkSizing::Center)
+            .dpi(144)
+            .dpi_aware(false)
+            .background(crate::Color::rgb(1, 2, 3));
+        assert_eq!(opts.font_height, 20);
+        assert_eq!(opts.font_family.as_deref(), Some("Consolas"));
+        assert_eq!(opts.cjk_font_family.as_deref(), Some("SimHei"));
+        assert_eq!(opts.cjk_sizing, CjkSizing::Center);
+        assert_eq!(opts.dpi, 144);
+        assert!(!opts.dpi_aware);
+        assert_eq!(opts.background, crate::Color::rgb(1, 2, 3));
+
+        let cfg = WindowConfig::new("Export", 80, 24)
+            .font_height(18)
+            .font_family("Cascadia Mono")
+            .cjk_font_family("Microsoft YaHei")
+            .cjk_sizing(CjkSizing::Natural)
+            .dpi_aware(false);
+        let copied = RenderOptions::from_window_config(&cfg);
+        assert_eq!(copied.font_height, 18);
+        assert_eq!(copied.font_family.as_deref(), Some("Cascadia Mono"));
+        assert_eq!(copied.cjk_font_family.as_deref(), Some("Microsoft YaHei"));
+        assert_eq!(copied.cjk_sizing, CjkSizing::Natural);
+        assert_eq!(copied.dpi, 96);
+        assert!(!copied.dpi_aware);
+    }
+
+    #[test]
+    fn offscreen_render_buffer_draws_cells_vectors_big_text_and_png() {
+        use crate::{BigTextOptions, Buffer, Color, Fill, Line, Rect, Style, TextLayerOptions};
+
+        let mut buf = Buffer::new(4, 3);
+        let bg = Color::rgb(10, 20, 30);
+        let cell0 = Color::rgb(12, 34, 56);
+        let vector_color = Color::rgb(200, 10, 20);
+        {
+            let mut v = buf.view();
+            v.fill_bg(v.rect(), bg);
+            v.fill_bg(Rect::new(0, 0, 1, 1), cell0);
+            {
+                let mut plot = v.vector(Rect::new(1, 0, 1, 1));
+                plot.fill_rect(0.0, 0.0, 1.0, 1.0, Fill::new(vector_color));
+            }
+            v.big_text(
+                Rect::new(0, 1, 4, 1),
+                "42",
+                Style::new().fg(Color::rgb(0, 255, 0)).bold(),
+                &BigTextOptions::new(),
+            );
+            v.vector_text(
+                0.2,
+                2.1,
+                "tick",
+                Style::new().fg(Color::rgb(255, 0, 255)),
+                &TextLayerOptions::new()
+                    .size(9.0)
+                    .bold(true)
+                    .background(Style::new().bg(Color::rgb(50, 60, 70))),
+            );
+            v.hline(0, 0, 16, Line::thin(Color::rgb(255, 255, 255)));
+        }
+
+        let opts = RenderOptions::new()
+            .font_height(16)
+            .background(Color::rgb(1, 2, 3));
+        let img = super::render_buffer(&buf, &opts).unwrap();
+        assert!(img.width() >= 4 && img.height() >= 3);
+        let cw = img.width() / 4;
+        let ch = img.height() / 3;
+        assert!(cw >= 1 && ch >= 1);
+        // Background of cell (0, 0) and opaque vector fill of cell (1, 0).
+        assert_eq!(img.pixel(cw / 2, ch / 2), [12, 34, 56, 255]);
+        assert_eq!(img.pixel(cw + cw / 2, ch / 2), [200, 10, 20, 255]);
+        // Big text in row 1 produced bright green pixels over the background.
+        let mut has_green = false;
+        for y in ch..ch * 2 {
+            for x in 0..cw * 4 {
+                let [r, g, b, a] = img.pixel(x, y);
+                if a == 255 && g > 150 && r < 100 && b < 100 {
+                    has_green = true;
+                }
+            }
+        }
+        assert!(has_green, "big text should render green pixels");
+        // Pixel text layer in row 2 renders magenta glyphs over its background.
+        let mut has_magenta = false;
+        let mut has_text_bg = false;
+        for y in ch * 2..ch * 3 {
+            for x in 0..cw * 4 {
+                let [r, g, b, a] = img.pixel(x, y);
+                if a == 255 && r > 150 && b > 150 && g < 100 {
+                    has_magenta = true;
+                }
+                if [r, g, b] == [50, 60, 70] {
+                    has_text_bg = true;
+                }
+            }
+        }
+        assert!(has_magenta, "pixel text should render magenta glyphs");
+        assert!(has_text_bg, "pixel text background should be filled");
+
+        let rgba = super::render_buffer_rgba(&buf, &opts).unwrap();
+        assert_eq!(rgba, img.to_rgba());
+        assert_eq!(rgba.len(), img.width() as usize * img.height() as usize * 4);
+
+        #[cfg(feature = "image")]
+        {
+            let png = super::render_buffer_png(&buf, &opts).unwrap();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let decoded = crate::Image::decode(&png).unwrap();
+            assert_eq!(decoded.width(), img.width());
+            assert_eq!(decoded.height(), img.height());
+            assert_eq!(decoded.pixel(cw / 2, ch / 2), [12, 34, 56, 255]);
+
+            let path =
+                std::env::temp_dir().join(format!("canvat-offscreen-{}.png", std::process::id()));
+            super::save_buffer_png(&buf, &opts, &path).unwrap();
+            let from_file = crate::Image::open(&path).unwrap();
+            assert_eq!(from_file.width(), img.width());
+            assert_eq!(from_file.height(), img.height());
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }

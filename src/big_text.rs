@@ -377,14 +377,17 @@ mod tests {
         }
         let layers = buf.big_texts();
         assert_eq!(layers.len(), 2);
-        let dark = layers.iter().find(|l| l.clip() == Rect::new(5, 1, 4, 4)).unwrap();
+        let dark = layers
+            .iter()
+            .find(|l| l.clip() == Rect::new(5, 1, 4, 4))
+            .unwrap();
         assert_eq!(dark.style().fg, Color::rgb(100, 50, 25));
         assert_eq!(dark.style().bg, Color::rgb(40, 30, 20));
-        assert_eq!(
-            dark.options().background.unwrap().bg,
-            Color::rgb(20, 10, 5)
-        );
-        let untouched = layers.iter().find(|l| l.clip() == Rect::new(1, 1, 4, 4)).unwrap();
+        assert_eq!(dark.options().background.unwrap().bg, Color::rgb(20, 10, 5));
+        let untouched = layers
+            .iter()
+            .find(|l| l.clip() == Rect::new(1, 1, 4, 4))
+            .unwrap();
         assert_eq!(untouched.style(), style);
 
         // Cover removes the covered pieces and keeps the rest.

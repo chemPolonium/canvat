@@ -12,6 +12,7 @@ use crate::color::{Color, mix};
 use crate::lines::Line;
 use crate::rect::{Align, Rect};
 use crate::style::Style;
+use crate::text_layer::TextLayer;
 use crate::vector::VectorLayer;
 
 /// One character cell.
@@ -211,6 +212,8 @@ pub struct Buffer {
     pub(crate) vectors: Vec<VectorLayer>,
     /// Large pixel-rendered text layers, in draw order.
     pub(crate) big_text: Vec<BigTextLayer>,
+    /// Pixel-positioned text layers, in draw order.
+    pub(crate) text_layers: Vec<TextLayer>,
     /// Preferred IME anchor cell `(col, row)` reported by the frame through
     /// [`View::set_ime_position`].
     ime_position: Option<(u16, u16)>,
@@ -227,6 +230,7 @@ impl Buffer {
             h_rules: vec![None; (height as usize + 1) * width as usize],
             vectors: Vec::new(),
             big_text: Vec::new(),
+            text_layers: Vec::new(),
             ime_position: None,
         }
     }
@@ -319,13 +323,15 @@ impl Buffer {
     }
 
     /// Reset every cell to a blank cell with the default style and clear all
-    /// grid rules, vector layers, big-text layers and the IME anchor.
+    /// grid rules, vector layers, big-text layers, pixel text layers and the
+    /// IME anchor.
     pub fn clear(&mut self) {
         self.cells.fill(Cell::BLANK);
         self.v_rules.fill(None);
         self.h_rules.fill(None);
         self.vectors.clear();
         self.big_text.clear();
+        self.text_layers.clear();
         self.ime_position = None;
     }
 
@@ -346,6 +352,12 @@ impl Buffer {
     /// The big-text layers in draw order (see [`crate::big_text`]).
     pub fn big_texts(&self) -> &[BigTextLayer] {
         &self.big_text
+    }
+
+    /// The pixel-positioned text layers in draw order (see
+    /// [`crate::text_layer`]).
+    pub fn text_layers(&self) -> &[TextLayer] {
+        &self.text_layers
     }
 
     /// Cells with big-text layers flattened into ordinary cell text at each
@@ -471,11 +483,8 @@ impl Buffer {
                 break;
             }
             for line in self.h_rules[row + x0..row + x1].iter_mut().flatten() {
-                line.color = crate::color::scale_color(
-                    line.color,
-                    crate::color::DEFAULT_RULE,
-                    factor,
-                );
+                line.color =
+                    crate::color::scale_color(line.color, crate::color::DEFAULT_RULE, factor);
             }
         }
         // Vertical boundaries touching masked cells: left ..= right.
@@ -486,11 +495,8 @@ impl Buffer {
             let base = row * stride;
             for bx in b0..=b1 {
                 if let Some(line) = self.v_rules.get_mut(base + bx).and_then(|r| r.as_mut()) {
-                    line.color = crate::color::scale_color(
-                        line.color,
-                        crate::color::DEFAULT_RULE,
-                        factor,
-                    );
+                    line.color =
+                        crate::color::scale_color(line.color, crate::color::DEFAULT_RULE, factor);
                 }
             }
         }
@@ -850,10 +856,10 @@ impl<'a> View<'a> {
     /// (`0.0` black, `1.0` unchanged), keeping characters and modifiers.
     ///
     /// Applies to cell foreground/background colors, boundary rules
-    /// (`h_rules` / `v_rules`) and existing vector layers in the covered area;
-    /// vector layers partially covered by the mask are split so only the
-    /// intersection is darkened. Content drawn after [`View::darken`] (for
-    /// example the modal dialog itself) is not affected.
+    /// (`h_rules` / `v_rules`), vector layers, big-text layers and pixel text
+    /// layers in the covered area; layers partially covered by the mask are
+    /// split so only the intersection is darkened. Content drawn after
+    /// [`View::darken`] (for example the modal dialog itself) is not affected.
     ///
     /// Useful for modal backdrop masks: dim the base frame, then draw the
     /// modal layer above it. `Color::Reset` resolves to the framework default
@@ -875,16 +881,13 @@ impl<'a> View<'a> {
         for ly in r.y..r.bottom() {
             let base = (self.area.y + ly) as usize * stride + (self.area.x + r.x) as usize;
             for cell in &mut self.buf.cells[base..base + r.w as usize] {
-                cell.style.fg = crate::color::scale_color(cell.style.fg, crate::color::DEFAULT_FG, f);
-                cell.style.bg = crate::color::scale_color(cell.style.bg, crate::color::DEFAULT_BG, f);
+                cell.style.fg =
+                    crate::color::scale_color(cell.style.fg, crate::color::DEFAULT_FG, f);
+                cell.style.bg =
+                    crate::color::scale_color(cell.style.bg, crate::color::DEFAULT_BG, f);
             }
         }
-        let abs = Rect::new(
-            self.area.x + r.x,
-            self.area.y + r.y,
-            r.w,
-            r.h,
-        );
+        let abs = Rect::new(self.area.x + r.x, self.area.y + r.y, r.w, r.h);
         self.buf.darken_rules(abs, f);
         let mut layers = std::mem::take(&mut self.buf.vectors);
         let mut out = Vec::with_capacity(layers.len());
@@ -898,6 +901,12 @@ impl<'a> View<'a> {
             big_out.extend(layer.darkened_by(abs, f));
         }
         self.buf.big_text = big_out;
+        let mut texts = std::mem::take(&mut self.buf.text_layers);
+        let mut text_out = Vec::with_capacity(texts.len());
+        for layer in texts.drain(..) {
+            text_out.extend(layer.darkened_by(abs, f));
+        }
+        self.buf.text_layers = text_out;
     }
 
     /// Opaque backdrop cover: replace every cell in `rect` with a space styled
@@ -925,6 +934,12 @@ impl<'a> View<'a> {
             big_out.extend(layer.clipped_out(abs));
         }
         self.buf.big_text = big_out;
+        let mut texts = std::mem::take(&mut self.buf.text_layers);
+        let mut text_out = Vec::with_capacity(texts.len());
+        for layer in texts.drain(..) {
+            text_out.extend(layer.clipped_out(abs));
+        }
+        self.buf.text_layers = text_out;
     }
 
     /// Fill `rect` using a callback that produces a cell for each position.
@@ -1017,10 +1032,10 @@ impl<'a> View<'a> {
 
     /// Reset every cell in the view to blank default-styled cells.
     ///
-    /// This resets the cell layer only; grid rules, vector layers and
-    /// big-text layers are separate layers and are not modified. Use
-    /// [`Buffer::clear`] to reset the whole buffer including rules, vectors
-    /// and big-text layers.
+    /// This resets the cell layer only; grid rules, vector layers, big-text
+    /// layers and pixel text layers are separate layers and are not modified.
+    /// Use [`Buffer::clear`] to reset the whole buffer including rules,
+    /// vectors, big text and pixel text layers.
     pub fn clear(&mut self) {
         self.clear_style(Style::DEFAULT);
     }
@@ -1028,8 +1043,8 @@ impl<'a> View<'a> {
 
 impl Buffer {
     /// Fill every cell with `ch` and `style`, and clear the grid-rule,
-    /// vector and big-text layers. This replaces the whole buffer (equivalent
-    /// to [`Buffer::clear`] followed by a single-cell fill).
+    /// vector, big-text and pixel text layers. This replaces the whole buffer
+    /// (equivalent to [`Buffer::clear`] followed by a single-cell fill).
     ///
     /// `ch` must be a single-width character.
     pub fn fill(&mut self, ch: char, style: Style) {
@@ -1039,6 +1054,7 @@ impl Buffer {
         self.h_rules.fill(None);
         self.vectors.clear();
         self.big_text.clear();
+        self.text_layers.clear();
         self.ime_position = None;
     }
 }
@@ -1335,16 +1351,16 @@ mod tests {
         }
         {
             let mut v = buf.view();
-            v.cover(
-                Rect::new(0, 0, 6, 5),
-                Style::new().bg(Color::rgb(5, 9, 16)),
-            );
+            v.cover(Rect::new(0, 0, 6, 5), Style::new().bg(Color::rgb(5, 9, 16)));
         }
         assert_eq!(buf.cell(0, 0).ch, ' ');
         assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(5, 9, 16));
         assert_eq!(buf.cell(7, 0).ch, 'x');
         assert_eq!(buf.horizontal_rule(0, 0), None);
-        assert_eq!(buf.horizontal_rule(7, 0).unwrap().color, Color::rgb(1, 2, 3));
+        assert_eq!(
+            buf.horizontal_rule(7, 0).unwrap().color,
+            Color::rgb(1, 2, 3)
+        );
         // Vector layer clipped to the outside piece Rect(6,1,2,2).
         assert_eq!(buf.vectors().len(), 1);
         assert_eq!(buf.vectors()[0].clip(), Rect::new(6, 1, 2, 2));

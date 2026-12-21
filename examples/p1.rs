@@ -22,10 +22,10 @@ use std::time::Duration;
 use canvat::{
     Align, App, Backdrop, Buffer, ButtonState, Cell, Color, ConfirmDialog, Context, ControlStyle,
     DialogOutcome, DialogStyle, Event, FieldStyle, Key, KeyEvent, LayerId, LayerStack, Line,
-    ListState, MouseButton, MouseEvent, MouseKind, NumericFieldState, OverlayLayer,
-    OverlayPolicy, OverlayRoute, OverlaySpec, PointerShape, Rect, ScrollAreaState, SplitEvent,
-    SplitLayout, SplitState, SplitStyle, Style, TableColumn, TableEvent, TableHit, TableState,
-    TableStyle, TextFieldState, TooltipState, TooltipStyle, View,
+    ListState, MouseButton, MouseEvent, MouseKind, NumericFieldState, OverlayLayer, OverlayPolicy,
+    OverlayRoute, OverlaySpec, PointerShape, Rect, ScrollAreaState, SplitEvent, SplitLayout,
+    SplitState, SplitStyle, Style, TableColumn, TableEvent, TableHit, TableState, TableStyle,
+    TextFieldState, TooltipState, TooltipStyle, View,
 };
 
 const BG_TOP: Color = Color::hex(0x0A0F18);
@@ -286,15 +286,18 @@ impl P1App {
         table.set_row_count(600);
         table.set_show_header(true);
 
-        let mut pages = ListState::new([
-            "总览 Overview",
-            "帧 Frames",
-            "信号 Signals",
-            "PDU",
-            "ECU",
-            "网关 Gateways",
-            "诊断 Diagnostics",
-        ].len());
+        let mut pages = ListState::new(
+            [
+                "总览 Overview",
+                "帧 Frames",
+                "信号 Signals",
+                "PDU",
+                "ECU",
+                "网关 Gateways",
+                "诊断 Diagnostics",
+            ]
+            .len(),
+        );
         pages.set_viewport(8);
         pages.select(1);
 
@@ -499,10 +502,7 @@ impl P1App {
                 );
             }
             TableEvent::SortCleared { col } => {
-                self.status = format!(
-                    "取消排序 / Sort cleared {}",
-                    self.column_title(col)
-                );
+                self.status = format!("取消排序 / Sort cleared {}", self.column_title(col));
             }
             TableEvent::ColumnResized { col, width } => {
                 self.status = format!("列宽 / {} = {width}", self.column_title(col));
@@ -519,22 +519,19 @@ impl P1App {
 
     fn handle_layout_mouse(&mut self, m: MouseEvent, ctx: &mut Context) -> bool {
         let geo = self.geometry(ctx.width, ctx.height);
-        let on_left = !geo.left_layout.divider.is_empty()
-            && geo.left_layout.divider.contains(m.x, m.y);
-        let on_right = !geo.right_layout.divider.is_empty()
-            && geo.right_layout.divider.contains(m.x, m.y);
-        let on_bottom = !geo.bottom_layout.divider.is_empty()
-            && geo.bottom_layout.divider.contains(m.x, m.y);
+        let on_left =
+            !geo.left_layout.divider.is_empty() && geo.left_layout.divider.contains(m.x, m.y);
+        let on_right =
+            !geo.right_layout.divider.is_empty() && geo.right_layout.divider.contains(m.x, m.y);
+        let on_bottom =
+            !geo.bottom_layout.divider.is_empty() && geo.bottom_layout.divider.contains(m.x, m.y);
         let dragging = self.splits.left.is_dragging()
             || self.splits.right.is_dragging()
             || self.splits.bottom.is_dragging();
         if !(on_left || on_right || on_bottom || dragging) {
             return false;
         }
-        if on_left
-            || on_right
-            || self.splits.left.is_dragging()
-            || self.splits.right.is_dragging()
+        if on_left || on_right || self.splits.left.is_dragging() || self.splits.right.is_dragging()
         {
             ctx.set_cursor(PointerShape::ResizeHorizontal);
         } else {
@@ -544,18 +541,10 @@ impl P1App {
         if let Some(ev) = self.splits.left.handle_mouse(geo.body, m) {
             events.push(ev);
         }
-        if let Some(ev) = self
-            .splits
-            .right
-            .handle_mouse(geo.right_handle_area, m)
-        {
+        if let Some(ev) = self.splits.right.handle_mouse(geo.right_handle_area, m) {
             events.push(ev);
         }
-        if let Some(ev) = self
-            .splits
-            .bottom
-            .handle_mouse(geo.bottom_handle_area, m)
-        {
+        if let Some(ev) = self.splits.bottom.handle_mouse(geo.bottom_handle_area, m) {
             events.push(ev);
         }
         if let Some(last) = events.last().copied() {
@@ -685,9 +674,7 @@ impl P1App {
             return;
         }
 
-        if matches!(m.kind, MouseKind::Down(MouseButton::Left))
-            && geo.pages.contains(m.x, m.y)
-        {
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && geo.pages.contains(m.x, m.y) {
             self.pages.set_viewport(geo.pages.h);
             if let Some(index) = self.pages.hit(geo.pages, m.x, m.y) {
                 self.pages.select(index);
@@ -713,9 +700,7 @@ impl P1App {
                 return;
             }
         }
-        if geo.report_log.contains(m.x, m.y)
-            && self.log_scroll.handle_mouse(geo.report_log, m)
-        {
+        if geo.report_log.contains(m.x, m.y) && self.log_scroll.handle_mouse(geo.report_log, m) {
             self.status = format!(
                 "二维滚动 / 2D scroll ({}, {}) · Shift+wheel = horizontal",
                 self.log_scroll.offset_x(),
@@ -826,8 +811,7 @@ impl P1App {
                     match self.layers.route_key(ev.key) {
                         OverlayRoute::Base => {}
                         OverlayRoute::Consumed => return,
-                        OverlayRoute::Closed(closed)
-                        | OverlayRoute::ClosedPassThrough(closed) => {
+                        OverlayRoute::Closed(closed) | OverlayRoute::ClosedPassThrough(closed) => {
                             self.handle_closed(closed);
                             return;
                         }
@@ -975,6 +959,8 @@ fn table_style() -> TableStyle {
     TableStyle {
         header_style: st(BRIGHT).bg(HEADER_BG).bold(),
         header_sort_style: st(HEADER_BG).bg(AMBER).bold(),
+        row_style: Style::new().bg(TABLE_BG),
+        row_alt_style: Style::new().bg(PANEL),
         selected_row_style: st(BRIGHT).bg(Color::hex(0x1D4468)),
         selected_cell_style: st(AMBER).bg(Color::hex(0x1D4468)).bold().underline(),
         scrollbar_track_style: st(DIM).bg(TABLE_BG),
@@ -1096,9 +1082,10 @@ fn draw_ui(app: &mut P1App, view: &mut View<'_>) {
     // Center virtualized table.
     let table_layout = app.table.layout(geo.table_area);
     view.fill_bg(table_layout.body, TABLE_BG);
+    app.table.render_rows(view, &table_layout, &table_style);
     app.table.render_header(view, &table_layout, &table_style);
     let visible_cols = app.table.visible_columns(&table_layout);
-    let base = st(TEXT).bg(TABLE_BG);
+    let base = st(TEXT);
     for row in app.table.visible_rows() {
         for &col in &visible_cols {
             let Some(rect) = app.table.cell_rect(&table_layout, row, col) else {
@@ -1129,7 +1116,8 @@ fn draw_ui(app: &mut P1App, view: &mut View<'_>) {
             "▌ 事件日志 / EVENT LOG — 2D scroll",
             st(AMBER).bold(),
         );
-        app.log_scroll.set_viewport(geo.report_log.w, geo.report_log.h);
+        app.log_scroll
+            .set_viewport(geo.report_log.w, geo.report_log.h);
         let x_start = app.log_scroll.offset_x() as usize;
         let widths = geo.report_log.w as usize;
         for cy in app.log_scroll.visible_y_range() {
@@ -1139,7 +1127,11 @@ fn draw_ui(app: &mut P1App, view: &mut View<'_>) {
                 let start = x_start.min(line.len());
                 let end = start.saturating_add(widths).min(line.len());
                 let slice = &line[start..end];
-                let style = if y.is_multiple_of(2) { st(MUTED) } else { st(DIM) };
+                let style = if y.is_multiple_of(2) {
+                    st(MUTED)
+                } else {
+                    st(DIM)
+                };
                 view.print_clipped(geo.report_log.x, y, geo.report_log.w, slice, style);
             }
         }
@@ -1308,7 +1300,9 @@ fn main() {
             "--dump" => mode = Mode::Dump,
             "--help" | "-h" => {
                 println!("canvat P1 acceptance demo");
-                println!("usage: cargo run --example p1 -- [--window | --terminal | --dump] [--size=WxH]");
+                println!(
+                    "usage: cargo run --example p1 -- [--window | --terminal | --dump] [--size=WxH]"
+                );
                 return;
             }
             other => {

@@ -64,7 +64,10 @@
 //!   three-state sorting (`SortChanged` / `SortCleared`, configurable via
 //!   `clear_sort_on_third_click`) with `↑` / `↓` header indicators,
 //!   selection/sorting, hit-testing and mouse/keyboard events while the
-//!   application draws cell contents.
+//!   application draws cell contents. [`TableStyle::row_style`] /
+//!   [`TableStyle::row_alt_style`] define alternating full-width row stripes
+//!   painted by [`TableState::render_rows`] (selected rows override stripes),
+//!   and [`TableState::cell_style`] applies the same backgrounds per cell.
 //! * **Dialogs, drag-drop & lifecycle** — `OpenFileDialog` /
 //!   `SaveFileDialog` on the native Windows backend, [`Event::FilesDropped`],
 //!   dynamic titles (`Context::set_title`), close interception
@@ -112,13 +115,27 @@
 //!   [`BigTextFit::Fit`] / [`BigTextFit::Stretch`], optional background);
 //!   the cell grid is untouched and the terminal backend falls back to
 //!   ordinary text.
+//! * **Pixel text layers** — [`View::vector_text`] adds [`TextLayer`]s at
+//!   fractional cell coordinates with an explicit pixel font size
+//!   ([`TextLayerOptions`]: size, bold, alignment, optional background) for
+//!   dense chart annotations such as Y-axis ticks; rendered by DirectWrite
+//!   without touching the character grid.
 //! * **Braille dot canvas** — [`BrailleCanvas`]: 2×4 dots per cell, lines,
 //!   polylines, rectangles, circles, polygons (outline + fill). A cell-level
 //!   helper (also displayable in the terminal); prefer [`View::vector`] for
 //!   true pixel vector output.
 //! * **Images** — [`Image`] rendered into a region with [`View::image`] using
 //!   half-block, colored ASCII or braille thresholds; alpha blending + fit
-//!   modes (`Contain` / `Cover` / `Stretch`).
+//!   modes (`Contain` / `Cover` / `Stretch`). With the optional `image`
+//!   feature, [`Image::encode_png`] / [`Image::save_png`] encode PNG files
+//!   and [`Image::open`] / [`Image::decode`] read PNG / JPEG / GIF.
+//! * **Off-screen rendering & PNG export** — [`render_buffer`] renders any
+//!   [`Buffer`] (cells, vectors, big text, pixel text, rules and embedded
+//!   images) off-screen with Direct2D + DirectWrite into an [`Image`] using
+//!   [`RenderOptions`] (font family/height, CJK sizing, DPI, background);
+//!   [`render_buffer_rgba`] returns raw RGBA bytes and (with the `image`
+//!   feature) [`render_buffer_png`] / [`save_buffer_png`] export PNG files
+//!   without opening a window.
 //! * **Layout** — [`layout_h`] / [`layout_v`] with [`Constraint`]s.
 //! * **Runtime** — the [`App`] trait, backend-independent [`Event`]s, a
 //!   terminal backend ([`run_terminal`], feature `term`) and a native Win32
@@ -181,6 +198,7 @@ pub mod split;
 pub mod style;
 pub mod table;
 pub mod text;
+pub mod text_layer;
 pub mod theme;
 pub mod tooltip;
 pub mod widgets;
@@ -210,15 +228,11 @@ pub use editor::{
     SyntaxSpan, SyntaxStyles, brace_fold_range,
 };
 pub use error::{Error, Result};
-pub use field::{
-    FieldLayout, FieldStyle, NumericError, NumericFieldState, TextFieldState,
-};
+pub use field::{FieldLayout, FieldStyle, NumericError, NumericFieldState, TextFieldState};
 pub use image::{Image, ImageFit, ImageMode, ImageOptions};
 pub use input::{CursorShape, InputMetrics, TextInputOptions, TextInputState};
 pub use lines::{Line, LineWeight};
-pub use markdown::{
-    LinkRegion, MarkdownDocument, MarkdownLayout, MarkdownStyle, render_markdown,
-};
+pub use markdown::{LinkRegion, MarkdownDocument, MarkdownLayout, MarkdownStyle, render_markdown};
 pub use menu::{
     CommandItem, CommandPaletteState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
     MenuState, PaletteOutcome,
@@ -229,9 +243,7 @@ pub use overlay::{
 };
 pub use rect::{Align, Constraint, Rect, VAlign, layout_h, layout_v};
 pub use scrollbar::ScrollbarStyle;
-pub use split::{
-    SplitAnchor, SplitEvent, SplitLayout, SplitOrientation, SplitState, SplitStyle,
-};
+pub use split::{SplitAnchor, SplitEvent, SplitLayout, SplitOrientation, SplitState, SplitStyle};
 pub use style::{Mods, Style};
 pub use table::{
     SortState, TableColumn, TableEvent, TableHit, TableLayout, TableState, TableStyle,
@@ -240,6 +252,7 @@ pub use text::{
     TextSpan, WhitespaceMode, WrapOptions, wrap_line_count, wrap_line_count_with,
     wrap_spans_line_count, wrap_text, wrap_text_with,
 };
+pub use text_layer::{TextLayer, TextLayerOptions};
 pub use theme::Theme;
 pub use tooltip::{TooltipState, TooltipStyle};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
@@ -254,5 +267,8 @@ pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
 pub use window::{
-    CjkSizing, WindowConfig, WindowPlacement, run_window, run_window_with,
+    CjkSizing, RenderOptions, WindowConfig, WindowPlacement, render_buffer, render_buffer_rgba,
+    run_window, run_window_with,
 };
+#[cfg(all(feature = "window", feature = "image", windows))]
+pub use window::{render_buffer_png, save_buffer_png};

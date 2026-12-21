@@ -3,6 +3,43 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.8.0
+
+### Added
+- **Off-screen rendering & PNG export** (`window` feature, Windows):
+  `render_buffer(&Buffer, &RenderOptions) -> Result<Image>` renders any
+  `Buffer` off-screen with the same Direct2D + DirectWrite path as the native
+  window backend (cell backgrounds, vectors, cell glyphs, BigText, pixel text
+  layers and boundary rules) using an `ID2D1DCRenderTarget` backed by a memory
+  DIB. `RenderOptions` mirrors `WindowConfig` font settings (`font_height`,
+  `font_family`, `cjk_font_family`, `cjk_sizing`, `dpi`, `dpi_aware`,
+  `background`) and provides `RenderOptions::from_window_config`.
+  `render_buffer_rgba` returns raw RGBA bytes; with the `image` feature
+  `render_buffer_png` / `save_buffer_png` encode and save PNG files.
+  `Image` gains `to_rgba`, plus `encode_png` / `save_png` under the `image`
+  feature. Added `examples/export_png.rs`.
+- **Table alternating row stripes**: `TableStyle` gains `row_style` (even
+  rows) and `row_alt_style` (odd rows). `TableState::render_rows` paints full
+  table-width row backgrounds for visible data rows (including the vertical
+  scrollbar lane), with `selected_row_style` taking precedence over the stripe;
+  `TableState::row_style_for` resolves the per-row style and `cell_style`
+  carries the stripe background for custom cell renderers. `Theme::dark` /
+  `Theme::light` include matching stripe presets; `examples/p1.rs` and
+  `examples/roxy_like.rs` use `render_rows` instead of hand-written row fills.
+- **Pixel-positioned text layers** (`text_layer.rs`): `TextLayer`,
+  `TextLayerOptions` (device-pixel `size`, `bold`, `Align`, optional
+  `background`) and `View::vector_text(x, y, text, style, &options)` add
+  single-line DirectWrite text anchored at fractional cell coordinates without
+  touching the cell grid; `Buffer::text_layers()` exposes them, and
+  `View::darken` / `View::cover` clip/dim pieces. Terminal/`--dump` ignore
+  them.
+
+### Changed
+- Native window drawing internals now target `ID2D1RenderTarget`, shared by
+  the window render target and the off-screen DC render target. The `window`
+  feature enables Windows GDI bindings for the off-screen DIB memory surface
+  (no GDI drawing APIs are used).
+
 ## v0.7.0
 
 ### Added

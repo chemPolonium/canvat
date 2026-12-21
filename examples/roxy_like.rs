@@ -24,10 +24,10 @@ use canvat::{
     Align, App, Buffer, ButtonState, Cell, Color, CommandItem, CommandPaletteState, Context,
     ControlStyle, CursorShape, Event, Key, LayerId, LayerStack, Line, ListState, MenuBarOutcome,
     MenuBarState, MenuItem, MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind,
-    MultiSelectState, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome,
-    PointerShape, PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle,
-    SelectState, Style, TableColumn, TableEvent, TableState, TableStyle, TabsState,
-    TextInputOptions, TextInputState, View, text_width,
+    MultiSelectState, OverlayPolicy, OverlayRoute, OverlaySpec, PaletteOutcome, PointerShape,
+    PopupPlacement, PopupStyle, ProgressOptions, ProgressState, Rect, RepaintHandle, SelectState,
+    Style, TableColumn, TableEvent, TableState, TableStyle, TabsState, TextInputOptions,
+    TextInputState, View, text_width,
 };
 
 #[cfg(all(feature = "window", windows))]
@@ -1675,10 +1675,7 @@ impl RoxyLikeApp {
             }
             TableEvent::SortCleared { col } => {
                 self.rebuild_display();
-                self.last_action = format!(
-                    "取消排序 / Sort cleared (column {})",
-                    col + 1
-                );
+                self.last_action = format!("取消排序 / Sort cleared (column {})", col + 1);
             }
             TableEvent::ColumnResized { col, width } => {
                 self.last_action = format!("列 {} 宽度 / Width = {}", col + 1, width);
@@ -1836,8 +1833,7 @@ impl App for RoxyLikeApp {
                     match self.layers.route_key(ev.key) {
                         OverlayRoute::Base => {}
                         OverlayRoute::Consumed => return,
-                        OverlayRoute::Closed(closed)
-                        | OverlayRoute::ClosedPassThrough(closed) => {
+                        OverlayRoute::Closed(closed) | OverlayRoute::ClosedPassThrough(closed) => {
                             self.handle_closed(closed);
                             return;
                         }
@@ -1988,6 +1984,8 @@ fn table_style() -> TableStyle {
     TableStyle {
         header_style: Style::new().fg(BRIGHT).bg(HEADER_BG).bold(),
         header_sort_style: Style::new().fg(HEADER_BG).bg(AMBER).bold(),
+        row_style: Style::new().bg(TABLE_BG),
+        row_alt_style: Style::new().bg(PANEL),
         selected_row_style: Style::new().fg(BRIGHT).bg(ROW_SEL),
         selected_cell_style: Style::new().fg(AMBER).bg(ROW_SEL).bold().underline(),
         scrollbar_track_style: Style::new().fg(DIM).bg(TABLE_BG),
@@ -2260,19 +2258,8 @@ fn section_title(view: &mut View<'_>, x: u16, y: u16, zh: &str, en: &str) {
 fn draw_table(app: &mut RoxyLikeApp, view: &mut View<'_>, rect: Rect, style: &TableStyle) {
     view.fill_bg(rect, TABLE_BG);
     let layout = app.table.layout(rect);
-    // Row backgrounds.
-    for row in app.table.visible_rows() {
-        if let Some(rr) = app.table.row_rect(&layout, row) {
-            let bg = if app.table.is_row_selected(row) {
-                ROW_SEL
-            } else if row % 2 == 1 {
-                PANEL
-            } else {
-                TABLE_BG
-            };
-            view.fill_bg(rr, bg);
-        }
-    }
+    // Row backgrounds (selected row > alternating stripe, full table width).
+    app.table.render_rows(view, &layout, style);
     let columns = app.table.columns().to_vec();
     let visible_cols = app.table.visible_columns(&layout);
     for row in app.table.visible_rows() {

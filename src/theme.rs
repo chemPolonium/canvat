@@ -90,6 +90,12 @@ impl Theme {
                     .fg(Color::rgb(18, 28, 42))
                     .bg(Color::rgb(255, 200, 86))
                     .bold(),
+                row_style: Style::new()
+                    .fg(Color::rgb(226, 234, 246))
+                    .bg(Color::rgb(12, 20, 33)),
+                row_alt_style: Style::new()
+                    .fg(Color::rgb(226, 234, 246))
+                    .bg(Color::rgb(17, 28, 45)),
                 selected_row_style: Style::new()
                     .fg(Color::rgb(255, 255, 255))
                     .bg(Color::rgb(34, 78, 128)),
@@ -271,6 +277,12 @@ impl Theme {
                     .fg(Color::rgb(255, 255, 255))
                     .bg(Color::rgb(22, 92, 168))
                     .bold(),
+                row_style: Style::new()
+                    .fg(Color::rgb(15, 25, 40))
+                    .bg(Color::rgb(248, 250, 253)),
+                row_alt_style: Style::new()
+                    .fg(Color::rgb(15, 25, 40))
+                    .bg(Color::rgb(232, 239, 248)),
                 selected_row_style: Style::new()
                     .fg(Color::rgb(10, 30, 60))
                     .bg(Color::rgb(196, 222, 250)),
@@ -426,6 +438,17 @@ mod tests {
         assert_eq!(Theme::default(), dark);
         assert_ne!(dark.control.normal, light.control.normal);
         assert_ne!(dark.table.header_style, light.table.header_style);
+        assert_ne!(dark.table.row_style, dark.table.row_alt_style);
+        assert_ne!(light.table.row_style, light.table.row_alt_style);
+        assert_ne!(dark.table.row_style, light.table.row_style);
+        assert_ne!(
+            dark.table.selected_row_style.bg,
+            dark.table.row_alt_style.bg
+        );
+        assert_ne!(
+            light.table.selected_row_style.bg,
+            light.table.row_alt_style.bg
+        );
         assert_ne!(dark.dialog.background, light.dialog.background);
         assert_ne!(dark.tooltip.background, light.tooltip.background);
         assert_ne!(dark.field.field, light.field.field);

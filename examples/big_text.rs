@@ -66,7 +66,12 @@ impl App for BigTextDemo {
             Style::new().fg(AMBER).bold(),
             &title_opts,
         );
-        view.print(3, 6, "BigTextFit::Fit · explicit 22×4 cell rect", Style::new().fg(MUTED));
+        view.print(
+            3,
+            6,
+            "BigTextFit::Fit · explicit 22×4 cell rect",
+            Style::new().fg(MUTED),
+        );
 
         // Scale helper: each text cell becomes `scale × scale` cells.
         let digits = format!("{:02}", (self.ticks / 5) % 100);
@@ -175,7 +180,9 @@ fn main() {
                 "--terminal" => mode = "terminal",
                 "--dump" => mode = "dump",
                 "--help" | "-h" => {
-                    println!("usage: cargo run --example big_text -- [--window | --terminal | --dump] [--size=WxH]");
+                    println!(
+                        "usage: cargo run --example big_text -- [--window | --terminal | --dump] [--size=WxH]"
+                    );
                     return;
                 }
                 _ => {}

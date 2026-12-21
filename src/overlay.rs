@@ -584,7 +584,8 @@ impl<F> LayerStack<F> {
                 | MouseKind::ScrollDown
                 | MouseKind::ScrollLeft
                 | MouseKind::ScrollRight
-        ) || (top.kind == OverlayKind::Tooltip && matches!(event.kind, MouseKind::Drag(_)));
+        ) || (top.kind == OverlayKind::Tooltip
+            && matches!(event.kind, MouseKind::Drag(_)));
         if dismissing_kind && top.policy.close_on_outside {
             let pass_through = top.policy.pass_through;
             let closed = self.close_top().expect("top layer exists");
@@ -806,10 +807,7 @@ mod tests {
         assert_eq!(stack.route_mouse(outside), OverlayRoute::Base);
 
         // Outside wheel and drag also close + pass through.
-        for kind in [
-            MouseKind::ScrollDown,
-            MouseKind::Drag(MouseButton::Left),
-        ] {
+        for kind in [MouseKind::ScrollDown, MouseKind::Drag(MouseButton::Left)] {
             let id = stack.open(
                 bounds,
                 OverlaySpec::tooltip(anchor, (10, 2), PopupPlacement::Below).gap(1),
@@ -860,8 +858,7 @@ mod tests {
         let mut stack: LayerStack<()> = LayerStack::new();
         stack.open(
             bounds,
-            OverlaySpec::modal((2, 1))
-                .policy(OverlayPolicy::modal().backdrop(Backdrop::Dim(0.5))),
+            OverlaySpec::modal((2, 1)).policy(OverlayPolicy::modal().backdrop(Backdrop::Dim(0.5))),
             None,
         );
         {
@@ -898,8 +895,7 @@ mod tests {
         let mut stack: LayerStack<()> = LayerStack::new();
         stack.open(
             bounds,
-            OverlaySpec::modal((4, 2))
-                .policy(OverlayPolicy::modal().backdrop(Backdrop::Dim(0.5))),
+            OverlaySpec::modal((4, 2)).policy(OverlayPolicy::modal().backdrop(Backdrop::Dim(0.5))),
             None,
         );
         {

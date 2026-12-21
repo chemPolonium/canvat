@@ -62,9 +62,31 @@ impl DemoLanguage {
     fn new() -> Self {
         Self {
             simple: SimpleLanguage::new([
-                "let", "fn", "if", "else", "return", "on", "start", "stop", "timer", "message",
-                "extended", "fr", "errorFrame", "panel_action", "switch", "case", "default",
-                "while", "for", "break", "continue", "true", "false", "this", "node",
+                "let",
+                "fn",
+                "if",
+                "else",
+                "return",
+                "on",
+                "start",
+                "stop",
+                "timer",
+                "message",
+                "extended",
+                "fr",
+                "errorFrame",
+                "panel_action",
+                "switch",
+                "case",
+                "default",
+                "while",
+                "for",
+                "break",
+                "continue",
+                "true",
+                "false",
+                "this",
+                "node",
             ])
             .with_name("rxcan-demo"),
         }
@@ -90,8 +112,7 @@ impl CodeLanguage for DemoLanguage {
             .caret
             .checked_sub(2)
             .filter(|_| {
-                chars.get(ctx.caret - 2) == Some(&'p')
-                    && chars.get(ctx.caret - 1) == Some(&'r')
+                chars.get(ctx.caret - 2) == Some(&'p') && chars.get(ctx.caret - 1) == Some(&'r')
             })
             .unwrap_or(ctx.caret);
         if !ctx.explicit && start == ctx.caret {
@@ -150,14 +171,9 @@ impl CodeLanguage for DemoLanguage {
         static SNIPPETS: OnceLock<Vec<Snippet>> = OnceLock::new();
         SNIPPETS.get_or_init(|| {
             vec![
-                Snippet::new("on timer", "on timer 1000 {\n    \n}", 0)
-                    .detail("periodic handler"),
-                Snippet::new(
-                    "on message",
-                    "on message 0x100 {\n    \n}",
-                    0,
-                )
-                .detail("frame handler"),
+                Snippet::new("on timer", "on timer 1000 {\n    \n}", 0).detail("periodic handler"),
+                Snippet::new("on message", "on message 0x100 {\n    \n}", 0)
+                    .detail("frame handler"),
             ]
         })
     }
@@ -176,9 +192,11 @@ impl EditorDemo {
         let mut editor = CodeEditorState::with_text(SAMPLE);
         editor.set_options(CodeEditorOptions::default());
         editor.set_breakpoints(&[17]);
-        editor.set_diagnostics(vec![
-            canvat::Diagnostic::warning(9, Some(5), "demo diagnostic: check v range"),
-        ]);
+        editor.set_diagnostics(vec![canvat::Diagnostic::warning(
+            9,
+            Some(5),
+            "demo diagnostic: check v range",
+        )]);
         Self {
             editor,
             lang: DemoLanguage::new(),
@@ -211,10 +229,8 @@ impl EditorDemo {
                 }
                 EditorEvent::CompletionAccepted => self.status = "completion accepted".into(),
                 EditorEvent::SearchChanged => {
-                    self.status = format!(
-                        "search: {} match(es)",
-                        self.editor.search_matches().len()
-                    );
+                    self.status =
+                        format!("search: {} match(es)", self.editor.search_matches().len());
                 }
                 EditorEvent::FoldChanged => {
                     self.status = format!("folded lines: {:?}", self.editor.folded_lines());
@@ -279,7 +295,12 @@ impl App for EditorDemo {
         view.fill_bg(view.rect(), BG);
 
         view.fill_char(Rect::new(0, 0, w, 1), ' ', Style::new().bg(HEADER));
-        view.print(1, 0, "canvat editor — grid-first code editor", Style::new().fg(AMBER).bold());
+        view.print(
+            1,
+            0,
+            "canvat editor — grid-first code editor",
+            Style::new().fg(AMBER).bold(),
+        );
         view.print_clipped(
             w.saturating_sub(36),
             0,
@@ -303,11 +324,7 @@ impl App for EditorDemo {
         }
 
         if h > 1 {
-            view.fill_char(
-                Rect::new(0, h - 1, w, 1),
-                ' ',
-                Style::new().bg(FOOTER),
-            );
+            view.fill_char(Rect::new(0, h - 1, w, 1), ' ', Style::new().bg(FOOTER));
             let cursor = self.editor.cursor();
             let text = format!(
                 "{} | Ln {}, Col {} | {} lines | {} | F9 bp {}",
@@ -362,7 +379,9 @@ fn main() {
                 "--terminal" => mode = "terminal",
                 "--dump" => mode = "dump",
                 "--help" | "-h" => {
-                    println!("usage: cargo run --example editor -- [--window | --terminal | --dump] [--size=WxH]");
+                    println!(
+                        "usage: cargo run --example editor -- [--window | --terminal | --dump] [--size=WxH]"
+                    );
                     return;
                 }
                 _ => {}

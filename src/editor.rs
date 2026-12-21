@@ -309,9 +309,7 @@ impl CodeEditorStyle {
             gutter_text: Style::new().fg(Color::rgb(93, 106, 122)),
             active_line: Style::new().bg(Color::rgb(19, 34, 52)),
             active_gutter: Style::new().bg(Color::rgb(17, 26, 37)),
-            current_line_number: Style::new()
-                .fg(Color::rgb(205, 216, 228))
-                .bold(),
+            current_line_number: Style::new().fg(Color::rgb(205, 216, 228)).bold(),
             selection: Style::new().bg(Color::rgb(31, 63, 102)),
             cursor: Style::new().reversed(),
             debug_line: Style::new().bg(Color::rgb(54, 46, 20)),
@@ -351,9 +349,7 @@ impl CodeEditorStyle {
             gutter_text: Style::new().fg(Color::rgb(138, 149, 165)),
             active_line: Style::new().bg(Color::rgb(242, 247, 253)),
             active_gutter: Style::new().bg(Color::rgb(230, 237, 246)),
-            current_line_number: Style::new()
-                .fg(Color::rgb(36, 49, 66))
-                .bold(),
+            current_line_number: Style::new().fg(Color::rgb(36, 49, 66)).bold(),
             selection: Style::new().bg(Color::rgb(207, 226, 250)),
             cursor: Style::new().reversed(),
             debug_line: Style::new().bg(Color::rgb(251, 243, 217)),
@@ -608,11 +604,7 @@ pub struct Snippet {
 
 impl Snippet {
     /// Create a snippet.
-    pub fn new(
-        label: impl Into<String>,
-        insert: impl Into<String>,
-        caret: usize,
-    ) -> Self {
+    pub fn new(label: impl Into<String>, insert: impl Into<String>, caret: usize) -> Self {
         Self {
             label: label.into(),
             detail: String::new(),
@@ -1792,7 +1784,8 @@ impl CodeEditorState {
             self.breakpoints.insert(line);
             true
         };
-        self.pending_events.push(EditorEvent::BreakpointToggled(line));
+        self.pending_events
+            .push(EditorEvent::BreakpointToggled(line));
         added
     }
 
@@ -2081,8 +2074,7 @@ impl CodeEditorState {
         if now.0 != prev.0 && self.revision != before.0 {
             self.pending_events.push(EditorEvent::Changed);
         }
-        if (now.1, now.2) != (prev.1, prev.2)
-            && (self.cursor, self.anchor) != (before.1, before.2)
+        if (now.1, now.2) != (prev.1, prev.2) && (self.cursor, self.anchor) != (before.1, before.2)
         {
             self.pending_events.push(EditorEvent::CursorMoved);
         }
@@ -2141,8 +2133,10 @@ impl CodeEditorState {
     }
 
     fn begin_edit(&mut self, kind: EditKind) {
-        let coalesce = matches!(kind, EditKind::Char | EditKind::Backspace | EditKind::Delete)
-            && self.last_edit == Some(kind);
+        let coalesce = matches!(
+            kind,
+            EditKind::Char | EditKind::Backspace | EditKind::Delete
+        ) && self.last_edit == Some(kind);
         if !coalesce {
             self.push_undo_snapshot();
         }
@@ -2450,13 +2444,12 @@ impl CodeEditorState {
     fn display_col_at_cursor(&self) -> u16 {
         let line0 = self.cursor().line as usize - 1;
         let (start, end) = self.line_bounds(line0);
-        let chars: Vec<char> = self
-            .text
-            .chars()
-            .skip(start)
-            .take(end - start)
-            .collect();
-        display_col_of_prefix(&chars, self.cursor.saturating_sub(start), self.options.tab_width)
+        let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
+        display_col_of_prefix(
+            &chars,
+            self.cursor.saturating_sub(start),
+            self.options.tab_width,
+        )
     }
 
     fn line_has_issue(&self, line1: u32) -> bool {
@@ -2635,19 +2628,16 @@ impl CodeEditorState {
     fn move_vertical(&mut self, delta: i32, extend: bool) {
         let pos = self.cursor();
         let current_line = pos.line as usize - 1;
-        let target_line = (current_line as i32 + delta).clamp(0, self.line_count() as i32 - 1)
-            as usize;
+        let target_line =
+            (current_line as i32 + delta).clamp(0, self.line_count() as i32 - 1) as usize;
         if target_line == current_line {
             return;
         }
-        let target_col = self.preferred_col.unwrap_or_else(|| self.display_col_at_cursor());
+        let target_col = self
+            .preferred_col
+            .unwrap_or_else(|| self.display_col_at_cursor());
         let (start, end) = self.line_bounds(target_line);
-        let chars: Vec<char> = self
-            .text
-            .chars()
-            .skip(start)
-            .take(end - start)
-            .collect();
+        let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
         let offset = char_offset_for_display_col(&chars, target_col, self.options.tab_width);
         let index = start + offset;
         self.move_to(index, extend);
@@ -2662,12 +2652,7 @@ impl CodeEditorState {
         let pos = self.cursor();
         let line0 = pos.line as usize - 1;
         let (start, end) = self.line_bounds(line0);
-        let chars: Vec<char> = self
-            .text
-            .chars()
-            .skip(start)
-            .take(end - start)
-            .collect();
+        let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
         let first_non_ws = chars
             .iter()
             .position(|c| !c.is_whitespace())
@@ -2742,7 +2727,11 @@ impl CodeEditorState {
                 _ => None,
             };
             if pair == Some(next) {
-                return self.delete_range_with_kind(self.cursor - 1, self.cursor + 1, EditKind::Backspace);
+                return self.delete_range_with_kind(
+                    self.cursor - 1,
+                    self.cursor + 1,
+                    EditKind::Backspace,
+                );
             }
         }
         let from = prev_cluster(&chars, self.cursor);
@@ -2946,11 +2935,8 @@ impl CodeEditorState {
             ))
             .min(self.char_len);
         self.anchor = anchor_pos.map(|p| {
-            self.char_index_at(LineCol::new(
-                p.line,
-                adjust(p.line as usize - 1, p.col),
-            ))
-            .min(self.char_len)
+            self.char_index_at(LineCol::new(p.line, adjust(p.line as usize - 1, p.col)))
+                .min(self.char_len)
         });
         self.finish_edit();
         self.emit_diff(before);
@@ -3037,11 +3023,8 @@ impl CodeEditorState {
             ))
             .min(self.char_len);
         self.anchor = anchor_pos.map(|p| {
-            self.char_index_at(LineCol::new(
-                p.line,
-                adjust(p.line as usize - 1, p.col),
-            ))
-            .min(self.char_len)
+            self.char_index_at(LineCol::new(p.line, adjust(p.line as usize - 1, p.col)))
+                .min(self.char_len)
         });
         self.finish_edit();
         self.emit_diff(before);
@@ -3304,7 +3287,9 @@ impl CodeEditorState {
                 changed: self.revision != before.0,
             };
         }
-        if key.ctrl && !key.alt && ((key.shift && key.is_ctrl('z')) || (!key.shift && key.is_ctrl('y')))
+        if key.ctrl
+            && !key.alt
+            && ((key.shift && key.is_ctrl('z')) || (!key.shift && key.is_ctrl('y')))
         {
             self.redo();
             self.last_activity = ticks;
@@ -3419,7 +3404,9 @@ impl CodeEditorState {
         if handled {
             self.last_activity = ticks;
             self.ensure_cursor_visible_basic();
-            if !suppress_refresh && (self.revision != before.0 || self.cursor != before.1 || self.anchor != before.2) {
+            if !suppress_refresh
+                && (self.revision != before.0 || self.cursor != before.1 || self.anchor != before.2)
+            {
                 self.refresh_language_internal(lang, false);
             }
         }
@@ -3430,12 +3417,7 @@ impl CodeEditorState {
         }
     }
 
-    fn handle_search_key(
-        &mut self,
-        key: KeyEvent,
-        ticks: u64,
-        _lang: &dyn CodeLanguage,
-    ) -> bool {
+    fn handle_search_key(&mut self, key: KeyEvent, ticks: u64, _lang: &dyn CodeLanguage) -> bool {
         if key.ctrl && !key.alt && key.is_ctrl('f') {
             self.search.focus = SearchFocus::Query;
             return true;
@@ -3562,12 +3544,7 @@ impl CodeEditorState {
                     .saturating_sub(replace_w + all_w)
                     .max(1)
                     .min(avail1.max(1));
-                replace_rect = Rect::new(
-                    rect.x.saturating_add(label_w),
-                    row1_y,
-                    repl_field_w,
-                    1,
-                );
+                replace_rect = Rect::new(rect.x.saturating_add(label_w), row1_y, repl_field_w, 1);
                 if replace_w > 0 {
                     replace_btn = Rect::new(replace_rect.right(), row1_y, replace_w, 1);
                     all_btn = Rect::new(replace_btn.right(), row1_y, all_w, 1);
@@ -3712,15 +3689,7 @@ impl CodeEditorState {
             }
 
             // Code text.
-            self.render_code_line(
-                view,
-                &layout,
-                y,
-                line_idx,
-                is_folded,
-                active,
-                style,
-            );
+            self.render_code_line(view, &layout, y, line_idx, is_folded, active, style);
         }
 
         // Cursor + IME anchor.
@@ -3731,12 +3700,8 @@ impl CodeEditorState {
                 let chars: Vec<char> = self.composition.chars().collect();
                 let line0 = cursor_line;
                 let (start, end) = self.line_bounds(line0);
-                let line_chars: Vec<char> = self
-                    .text
-                    .chars()
-                    .skip(start)
-                    .take(end - start)
-                    .collect();
+                let line_chars: Vec<char> =
+                    self.text.chars().skip(start).take(end - start).collect();
                 let col = display_col_of_prefix(
                     &line_chars,
                     self.cursor.saturating_sub(start),
@@ -3748,7 +3713,8 @@ impl CodeEditorState {
                         break;
                     }
                     let w = if ch == '\t' {
-                        let rem = (x.saturating_sub(layout.code_area.x)) % self.options.tab_width.max(1);
+                        let rem =
+                            (x.saturating_sub(layout.code_area.x)) % self.options.tab_width.max(1);
                         self.options.tab_width.max(1) - rem
                     } else {
                         char_width(ch).max(1)
@@ -3831,11 +3797,18 @@ impl CodeEditorState {
         if !layout.search_query.is_empty() {
             view.fill_char(layout.search_query, ' ', query_bg);
             let opts = TextInputOptions::default()
-                .styles(style.text, style.selection, style.popup_detail, style.cursor)
+                .styles(
+                    style.text,
+                    style.selection,
+                    style.popup_detail,
+                    style.cursor,
+                )
                 .background(query_bg)
                 .show_cursor(self.focused && query_focused)
                 .blink_half_period(self.options.blink_half_period);
-            self.search.query.render(view, layout.search_query, ticks, &opts);
+            self.search
+                .query
+                .render(view, layout.search_query, ticks, &opts);
         }
         if !layout.search_prev.is_empty() {
             view.print(layout.search_prev.x, row0, " Prev ", style.gutter_text);
@@ -3855,7 +3828,12 @@ impl CodeEditorState {
             if !layout.search_replace.is_empty() {
                 view.fill_char(layout.search_replace, ' ', repl_bg);
                 let opts = TextInputOptions::default()
-                    .styles(style.text, style.selection, style.popup_detail, style.cursor)
+                    .styles(
+                        style.text,
+                        style.selection,
+                        style.popup_detail,
+                        style.cursor,
+                    )
                     .background(repl_bg)
                     .show_cursor(self.focused && replace_focused)
                     .blink_half_period(self.options.blink_half_period);
@@ -3897,7 +3875,11 @@ impl CodeEditorState {
         };
         let (line_start, _line_end) = self.line_bounds(line_idx);
         let chars: Vec<char> = line_text.chars().collect();
-        let spans = self.syntax_cache.get(line_idx).map(Vec::as_slice).unwrap_or(&[]);
+        let spans = self
+            .syntax_cache
+            .get(line_idx)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         let selection = self.selection();
         let search_ranges = self.line_search_ranges(line_idx, line_start, chars.len());
         let mut display_col = 0u16;
@@ -4074,9 +4056,7 @@ impl CodeEditorState {
             .map(|item| text_width(&item.detail) + 2)
             .max()
             .unwrap_or(0);
-        let width = (label_w + detail_w + 2)
-            .max(10)
-            .min(layout.rect.w.max(1));
+        let width = (label_w + detail_w + 2).max(10).min(layout.rect.w.max(1));
         let x = if cursor_rect.is_empty() {
             layout.rect.x
         } else {
@@ -4169,7 +4149,13 @@ impl CodeEditorState {
         cx += 1;
         for (i, arg) in sig.args.iter().enumerate() {
             if i > 0 {
-                view.print_clipped(cx, rect.y, rect.right().saturating_sub(cx), ", ", style.signature);
+                view.print_clipped(
+                    cx,
+                    rect.y,
+                    rect.right().saturating_sub(cx),
+                    ", ",
+                    style.signature,
+                );
                 cx += 2;
             }
             let active = i == sig.active;
@@ -4206,11 +4192,7 @@ impl CodeEditorState {
         // Wheel scrolling anywhere in the editor.
         match event.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown if area.contains(event.x, event.y) => {
-                let step = if event.shift {
-                    WHEEL_COLS
-                } else {
-                    WHEEL_LINES
-                };
+                let step = if event.shift { WHEEL_COLS } else { WHEEL_LINES };
                 if event.shift {
                     if matches!(event.kind, MouseKind::ScrollUp) {
                         self.scroll_col = self.scroll_col.saturating_sub(step as u16);
@@ -4344,9 +4326,7 @@ impl CodeEditorState {
         }
 
         // Code area selection / cursor placement.
-        if layout.code_area.contains(event.x, event.y)
-            || matches!(event.kind, MouseKind::Drag(_))
-        {
+        if layout.code_area.contains(event.x, event.y) || matches!(event.kind, MouseKind::Drag(_)) {
             match event.kind {
                 MouseKind::Down(MouseButton::Left) => {
                     let idx = self.index_at_screen(&layout, &visible, event.x, event.y);
@@ -4420,9 +4400,7 @@ impl CodeEditorState {
             .map(|item| text_width(&item.detail) + 2)
             .max()
             .unwrap_or(0);
-        let width = (label_w + detail_w + 2)
-            .max(10)
-            .min(layout.rect.w.max(1));
+        let width = (label_w + detail_w + 2).max(10).min(layout.rect.w.max(1));
         let x = if cursor_rect.is_empty() {
             layout.rect.x
         } else {
@@ -4439,13 +4417,7 @@ impl CodeEditorState {
         Some(Rect::new(x, y, width, height))
     }
 
-    fn index_at_screen(
-        &self,
-        layout: &EditorLayout,
-        visible: &[usize],
-        x: u16,
-        y: u16,
-    ) -> usize {
+    fn index_at_screen(&self, layout: &EditorLayout, visible: &[usize], x: u16, y: u16) -> usize {
         let area = layout.code_area;
         if area.is_empty() || visible.is_empty() {
             return self.cursor.min(self.char_len);
@@ -4461,12 +4433,7 @@ impl CodeEditorState {
                 .saturating_add((x - area.x).min(area.w.saturating_sub(1)))
         };
         let (start, end) = self.line_bounds(line_idx);
-        let chars: Vec<char> = self
-            .text
-            .chars()
-            .skip(start)
-            .take(end - start)
-            .collect();
+        let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
         let off = char_offset_for_display_col(&chars, target_col, self.options.tab_width);
         start + off
     }
@@ -4606,7 +4573,9 @@ mod tests {
         }
 
         fn highlight(&self, text: &str) -> Vec<Vec<SyntaxSpan>> {
-            SimpleLanguage::new(["fn", "on"]).with_name("test").highlight(text)
+            SimpleLanguage::new(["fn", "on"])
+                .with_name("test")
+                .highlight(text)
         }
 
         fn completions(&self, ctx: &CompletionContext<'_>) -> Option<CompletionResult> {
@@ -4630,7 +4599,9 @@ mod tests {
                     ctx.caret - 2,
                     ctx.caret,
                     vec![
-                        CompletionItem::new("print", "print()").detail("builtin").caret(6),
+                        CompletionItem::new("print", "print()")
+                            .detail("builtin")
+                            .caret(6),
                         CompletionItem::new("println", "println()").detail("builtin"),
                     ],
                 ));
@@ -4653,7 +4624,10 @@ mod tests {
                     let trimmed = line.trim_start();
                     if trimmed.starts_with("fn ") {
                         Some(OutlineItem::new(
-                            trimmed.trim_start_matches("fn ").trim_end_matches('{').trim(),
+                            trimmed
+                                .trim_start_matches("fn ")
+                                .trim_end_matches('{')
+                                .trim(),
                             OutlineKind::Function,
                             i as u32 + 1,
                             1,
@@ -4797,9 +4771,21 @@ mod tests {
         let lang = SimpleLanguage::new(["let", "if", "return"]).with_name("simple");
         let spans = lang.highlight("let x = 0x1F + foo(1.5); // hi\n/* a\nb */ print(\"s\")");
         assert_eq!(spans.len(), 3);
-        assert!(spans[0].iter().any(|s| s.kind == SyntaxKind::Keyword && s.start == 0 && s.end == 3));
-        assert!(spans[0].iter().any(|s| s.kind == SyntaxKind::Number && s.start == 8 && s.end == 12));
-        assert!(spans[0].iter().any(|s| s.kind == SyntaxKind::Function && s.start == 15 && s.end == 18));
+        assert!(
+            spans[0]
+                .iter()
+                .any(|s| s.kind == SyntaxKind::Keyword && s.start == 0 && s.end == 3)
+        );
+        assert!(
+            spans[0]
+                .iter()
+                .any(|s| s.kind == SyntaxKind::Number && s.start == 8 && s.end == 12)
+        );
+        assert!(
+            spans[0]
+                .iter()
+                .any(|s| s.kind == SyntaxKind::Function && s.start == 15 && s.end == 18)
+        );
         assert!(spans[0].iter().any(|s| s.kind == SyntaxKind::Comment));
         assert!(spans[1].iter().any(|s| s.kind == SyntaxKind::Comment));
         assert!(spans[2].iter().any(|s| s.kind == SyntaxKind::Comment));
@@ -4914,7 +4900,11 @@ mod tests {
         assert_eq!(editor.cursor().line, 1);
         editor.handle_key(key(Key::F(9)), 0, &lang);
         assert!(editor.is_breakpoint(1));
-        assert!(editor.drain_events().contains(&EditorEvent::BreakpointToggled(1)));
+        assert!(
+            editor
+                .drain_events()
+                .contains(&EditorEvent::BreakpointToggled(1))
+        );
 
         editor.set_debug_line(Some(1));
         editor.set_diagnostics(vec![Diagnostic::error(2, Some(5), "boom")]);

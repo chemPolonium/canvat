@@ -125,9 +125,7 @@ impl ConfirmDialog {
         } else {
             labels
         };
-        self.danger = self
-            .danger
-            .filter(|&index| index < self.buttons.len());
+        self.danger = self.danger.filter(|&index| index < self.buttons.len());
         self.focus = self.focus.min(self.buttons.len() - 1);
         self.states = vec![ButtonState::new(); self.buttons.len()];
         self.apply_focus();
@@ -225,12 +223,7 @@ impl ConfirmDialog {
             return (0, 0);
         }
         let title_w = text_width(&self.title);
-        let message_w = self
-            .message
-            .split('\n')
-            .map(text_width)
-            .max()
-            .unwrap_or(0);
+        let message_w = self.message.split('\n').map(text_width).max().unwrap_or(0);
         let n = self.buttons.len() as u32;
         let button_w = self
             .buttons
@@ -298,9 +291,7 @@ impl ConfirmDialog {
                 .max()
                 .unwrap_or(8);
             let bw = desired.min(avail / n).max(1);
-            let total = bw
-                .saturating_mul(n)
-                .saturating_add(gaps);
+            let total = bw.saturating_mul(n).saturating_add(gaps);
             let start = inner_x.saturating_add(inner_w.saturating_sub(total) / 2);
             for i in 0..n {
                 let x = start.saturating_add(i.saturating_mul(bw.saturating_add(gap)));
@@ -375,9 +366,7 @@ impl ConfirmDialog {
     /// activate using [`ButtonState`] click semantics (release inside the same
     /// button).
     pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> DialogOutcome {
-        if !rect.contains(event.x, event.y)
-            && matches!(event.kind, MouseKind::Down(_))
-        {
+        if !rect.contains(event.x, event.y) && matches!(event.kind, MouseKind::Down(_)) {
             return DialogOutcome::Dismissed;
         }
         let layout = self.layout(rect);
@@ -394,7 +383,9 @@ impl ConfirmDialog {
             if *state != before {
                 changed = true;
             }
-            if down_left && rect.contains(event.x, event.y) && button_rect.contains(event.x, event.y)
+            if down_left
+                && rect.contains(event.x, event.y)
+                && button_rect.contains(event.x, event.y)
             {
                 focus_click = Some(i);
             }
@@ -419,12 +410,7 @@ impl ConfirmDialog {
     }
 
     /// Render the dialog into `rect` and return its computed geometry.
-    pub fn render(
-        &mut self,
-        view: &mut View<'_>,
-        rect: Rect,
-        style: &DialogStyle,
-    ) -> DialogLayout {
+    pub fn render(&mut self, view: &mut View<'_>, rect: Rect, style: &DialogStyle) -> DialogLayout {
         let layout = self.layout(rect);
         if rect.is_empty() {
             return layout;
@@ -540,8 +526,7 @@ mod tests {
         assert_eq!(buf.cell(layout.title.x, layout.title.y).ch, 'U');
         let first_button = layout.buttons[0];
         assert!(
-            (first_button.x..first_button.right())
-                .any(|x| buf.cell(x, first_button.y).ch != ' ')
+            (first_button.x..first_button.right()).any(|x| buf.cell(x, first_button.y).ch != ' ')
         );
         // Danger button uses the danger normal style.
         let danger_fg = style.danger.normal.fg;
@@ -555,15 +540,30 @@ mod tests {
             ConfirmDialog::new("Delete", "Delete selected rows?").buttons(["Delete", "Cancel"]);
         assert_eq!(dialog.focus(), 0);
         // Tab cycles forward with wrapping, Shift+Tab backwards.
-        assert_eq!(dialog.handle_key(key(Key::Tab, false)), DialogOutcome::Changed);
+        assert_eq!(
+            dialog.handle_key(key(Key::Tab, false)),
+            DialogOutcome::Changed
+        );
         assert_eq!(dialog.focus(), 1);
-        assert_eq!(dialog.handle_key(key(Key::Tab, false)), DialogOutcome::Changed);
+        assert_eq!(
+            dialog.handle_key(key(Key::Tab, false)),
+            DialogOutcome::Changed
+        );
         assert_eq!(dialog.focus(), 0);
-        assert_eq!(dialog.handle_key(key(Key::BackTab, false)), DialogOutcome::Changed);
+        assert_eq!(
+            dialog.handle_key(key(Key::BackTab, false)),
+            DialogOutcome::Changed
+        );
         assert_eq!(dialog.focus(), 1);
-        assert_eq!(dialog.handle_key(key(Key::Left, false)), DialogOutcome::Changed);
+        assert_eq!(
+            dialog.handle_key(key(Key::Left, false)),
+            DialogOutcome::Changed
+        );
         assert_eq!(dialog.focus(), 0);
-        assert_eq!(dialog.handle_key(key(Key::End, false)), DialogOutcome::Changed);
+        assert_eq!(
+            dialog.handle_key(key(Key::End, false)),
+            DialogOutcome::Changed
+        );
         assert_eq!(dialog.focus(), 1);
         assert_eq!(
             dialog.handle_key(key(Key::Enter, false)),
@@ -586,11 +586,17 @@ mod tests {
         );
         // Press focuses; release inside activates.
         assert_eq!(
-            dialog.handle_mouse(rect, mouse(cancel.x, cancel.y, MouseKind::Down(MouseButton::Left))),
+            dialog.handle_mouse(
+                rect,
+                mouse(cancel.x, cancel.y, MouseKind::Down(MouseButton::Left))
+            ),
             DialogOutcome::Changed
         );
         assert_eq!(
-            dialog.handle_mouse(rect, mouse(cancel.x, cancel.y, MouseKind::Up(MouseButton::Left))),
+            dialog.handle_mouse(
+                rect,
+                mouse(cancel.x, cancel.y, MouseKind::Up(MouseButton::Left))
+            ),
             DialogOutcome::Selected(1)
         );
         // Press outside dismisses.

@@ -4,8 +4,11 @@
 //! scroll, row/cell selection and sort state. Content remains application
 //! drawn: use [`TableState::layout`], [`TableState::visible_rows`],
 //! [`TableState::cell_rect`] / [`TableState::row_rect`] and the provided
-//! [`TableState::render_header`] / [`TableState::render_scrollbars`] helpers
-//! to draw only visible rows and columns (10,000+ rows are fine).
+//! [`TableState::render_rows`] / [`TableState::render_header`] /
+//! [`TableState::render_scrollbars`] helpers to draw only visible rows and
+//! columns (10,000+ rows are fine). [`TableStyle`] owns alternating row
+//! backgrounds (`row_style` / `row_alt_style`); selected rows override the
+//! stripe through `selected_row_style`.
 
 use std::ops::Range;
 
@@ -13,7 +16,7 @@ use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};
 use crate::rect::{Align, Rect};
 use crate::scrollbar::ScrollbarStyle;
-use crate::style::Style;
+use crate::style::{Mods, Style};
 use crate::widgets::ScrollState;
 
 /// One table column definition.
@@ -200,7 +203,16 @@ pub struct TableStyle {
     pub header_style: Style,
     /// Header style for the currently sorted column.
     pub header_sort_style: Style,
-    /// Background/highlight for selected rows.
+    /// Background style for data rows with an even index (`row % 2 == 0`),
+    /// painted across the full table width by [`TableState::render_rows`].
+    /// `Style::DEFAULT` leaves the existing background untouched.
+    pub row_style: Style,
+    /// Background style for data rows with an odd index (`row % 2 == 1`),
+    /// painted across the full table width by [`TableState::render_rows`].
+    /// `Style::DEFAULT` disables the alternating stripe.
+    pub row_alt_style: Style,
+    /// Background/highlight for selected rows. Always takes precedence over
+    /// [`TableStyle::row_style`] / [`TableStyle::row_alt_style`].
     pub selected_row_style: Style,
     /// Style for the selected cell.
     pub selected_cell_style: Style,
@@ -216,6 +228,8 @@ impl Default for TableStyle {
         Self {
             header_style: Style::new().reversed().bold(),
             header_sort_style: Style::new().reversed().bold().underline(),
+            row_style: Style::new(),
+            row_alt_style: Style::new(),
             selected_row_style: Style::new().reversed(),
             selected_cell_style: Style::new().bold().underline(),
             scrollbar_track_style: Style::new().dim(),
@@ -546,9 +560,7 @@ impl TableState {
             return 0;
         }
         let total = *prefixes.last().unwrap_or(&0);
-        total
-            .saturating_sub(view_w as u32)
-            .min(u16::MAX as u32) as u16
+        total.saturating_sub(view_w as u32).min(u16::MAX as u32) as u16
     }
 
     fn h_metrics(&self) -> (Vec<u32>, u16, usize) {
@@ -893,7 +905,9 @@ impl TableState {
         let travel = (1.0 - thumb_frac).max(0.0);
         let target = if travel > 0.0 {
             let start = (pointer - grab).clamp(0.0, travel);
-            ((start / travel) * max_off as f32).round().clamp(0.0, max_off as f32) as usize
+            ((start / travel) * max_off as f32)
+                .round()
+                .clamp(0.0, max_off as f32) as usize
         } else {
             0
         };
@@ -950,7 +964,9 @@ impl TableState {
         let travel = (1.0 - thumb_frac).max(0.0);
         let target = if travel > 0.0 {
             let start = (pointer - grab).clamp(0.0, travel);
-            ((start / travel) * max_off as f32).round().clamp(0.0, max_off as f32) as u16
+            ((start / travel) * max_off as f32)
+                .round()
+                .clamp(0.0, max_off as f32) as u16
         } else {
             0
         };
@@ -1230,6 +1246,50 @@ impl TableState {
         }
     }
 
+    /// Render full-width row backgrounds for all visible data rows.
+    ///
+    /// Paint order is: selected row (`selected_row_style`) over the alternating
+    /// row styles (`row_style` for even rows, `row_alt_style` for odd rows).
+    /// Alternation uses the data row index in the current (filtered) row set.
+    /// Each row spans the entire table width (`layout.area.x..right`), including
+    /// any space outside the body columns and the vertical scrollbar lane.
+    /// Rows whose resolved style is [`Style::DEFAULT`] are skipped so the
+    /// underlying background is preserved, which makes stripes opt-in.
+    ///
+    /// Call this once after clearing the table area and before drawing cell
+    /// text/header/scrollbars. Cell text drawn afterwards should either leave
+    /// its background as `Color::Reset` or use [`TableState::cell_style`] so
+    /// the row background shows through.
+    pub fn render_rows(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
+        if layout.area.is_empty() || layout.body.is_empty() {
+            return;
+        }
+        for row in self.visible_rows() {
+            let Some(row_rect) = self.row_rect(layout, row) else {
+                continue;
+            };
+            let row_style = self.row_style_for(row, style);
+            if row_style == Style::DEFAULT {
+                continue;
+            }
+            let full_row = Rect::new(layout.area.x, row_rect.y, layout.area.w, row_rect.h);
+            view.fill_style(full_row, row_style);
+        }
+    }
+
+    /// Resolve the row style for `row`: selected rows use
+    /// `selected_row_style`, otherwise odd rows use `row_alt_style` and even
+    /// rows use `row_style`.
+    pub fn row_style_for(&self, row: usize, style: &TableStyle) -> Style {
+        if self.selected_row == Some(row) {
+            style.selected_row_style
+        } else if row % 2 == 1 {
+            style.row_alt_style
+        } else {
+            style.row_style
+        }
+    }
+
     /// Render the fixed header row with column titles, alignment and sort
     /// indicators (` ↑` / ` ↓`).
     pub fn render_header(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
@@ -1355,8 +1415,13 @@ impl TableState {
         }
     }
 
-    /// Convenience: overlay the selected-row/cell style modifiers over `base`
-    /// for custom cell renderers.
+    /// Convenience: overlay the selected-row/cell or alternating row style
+    /// over `base` for custom cell renderers.
+    ///
+    /// Selected rows (and the selected cell) take precedence over the
+    /// alternating row background. For unselected rows the stripe's background
+    /// color (or foreground when `REVERSED`) is applied on top of `base` when
+    /// explicitly set; `Style::DEFAULT` stripes leave `base` unchanged.
     pub fn cell_style(&self, row: usize, col: usize, base: Style, style: &TableStyle) -> Style {
         if self.selected_row == Some(row) {
             let base_mods = base.mods;
@@ -1370,7 +1435,20 @@ impl TableState {
                 s
             }
         } else {
-            base
+            let row_style = self.row_style_for(row, style);
+            if row_style == Style::DEFAULT {
+                return base;
+            }
+            let bg = if row_style.mods.contains(Mods::REVERSED) {
+                row_style.fg
+            } else {
+                row_style.bg
+            };
+            if bg.is_reset() {
+                base
+            } else {
+                Style { bg, ..base }
+            }
         }
     }
 
@@ -1714,10 +1792,7 @@ mod tests {
         assert_eq!(table.h_scroll(), 6);
         assert!(table.select_cell(0, 1));
         assert_eq!(table.h_scroll(), 0);
-        assert_eq!(
-            table.column_rect(&layout, 0),
-            Some(Rect::new(0, 1, 20, 8))
-        );
+        assert_eq!(table.column_rect(&layout, 0), Some(Rect::new(0, 1, 20, 8)));
     }
 
     #[test]
@@ -1868,5 +1943,54 @@ mod tests {
         assert!(sel.mods.contains(Mods::UNDERLINE));
         let other = table.cell_style(0, 1, plain, &style);
         assert!(other.mods.contains(Mods::REVERSED));
+    }
+
+    #[test]
+    fn table_render_rows_paints_stripes_and_selection_overrides() {
+        let mut table = TableState::new(vec![TableColumn::new("A", 4), TableColumn::new("B", 4)]);
+        table.set_row_count(6);
+        table.select_row(3);
+        let area = Rect::new(1, 2, 12, 7);
+        let layout = table.layout(area);
+        assert!(!layout.vbar.is_empty());
+
+        let row_even = Style::new().bg(crate::Color::rgb(10, 20, 30));
+        let row_odd = Style::new().bg(crate::Color::rgb(40, 50, 60));
+        let row_sel = Style::new().bg(crate::Color::rgb(70, 80, 90));
+        let style = TableStyle {
+            row_style: row_even,
+            row_alt_style: row_odd,
+            selected_row_style: row_sel,
+            ..TableStyle::default()
+        };
+        let mut buf = Buffer::new(20, 12);
+        {
+            let mut v = buf.view();
+            table.render_rows(&mut v, &layout, &style);
+        }
+        let y0 = layout.body.y;
+        // Even / odd / selected rows use their respective backgrounds.
+        assert_eq!(buf.cell(area.x, y0).style.bg, row_even.bg);
+        assert_eq!(buf.cell(area.x, y0 + 1).style.bg, row_odd.bg);
+        // Selected row 3 overrides the odd stripe and spans the whole table
+        // width, including the vertical scrollbar lane.
+        assert_eq!(buf.cell(area.x, y0 + 3).style.bg, row_sel.bg);
+        assert_eq!(buf.cell(area.right() - 1, y0 + 3).style.bg, row_sel.bg);
+        assert_eq!(buf.cell(area.right() - 1, y0 + 1).style.bg, row_odd.bg);
+        // Header row is untouched.
+        assert_eq!(buf.cell(area.x, area.y).style, Style::DEFAULT);
+
+        // cell_style carries the stripe background and selection priority.
+        let base = Style::new().fg(crate::Color::rgb(200, 200, 200));
+        assert_eq!(table.cell_style(0, 0, base, &style).bg, row_even.bg);
+        assert_eq!(table.cell_style(1, 0, base, &style).bg, row_odd.bg);
+        let sel = table.cell_style(3, 1, base, &style);
+        assert_eq!(sel.bg, row_sel.bg);
+        let sel_cell = table.cell_style(3, 0, base, &style);
+        assert!(sel_cell.mods.contains(Mods::BOLD));
+        // Default (Style::DEFAULT) stripes leave the background untouched.
+        let plain_style = TableStyle::default();
+        table.clear_selection();
+        assert_eq!(table.cell_style(1, 0, base, &plain_style), base);
     }
 }

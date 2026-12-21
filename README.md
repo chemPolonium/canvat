@@ -15,7 +15,7 @@
 - **代码编辑器**：`CodeEditorState` 提供字符网格优先的多行代码编辑：行号/断点/折叠 gutter、当前行、调试行/诊断行、语法高亮 span、搜索/替换、补全弹窗、函数签名提示、撤销/重做、自动缩进/括号配对、`Ctrl+/` 注释、移动/复制行、鼠标点击/拖拽/双击选词、滚轮滚动与 `reveal(line, col)`；语言能力通过 `CodeLanguage` trait 注入（`SimpleLanguage` 内置 C 类词法高亮与花括号折叠），`CodeEditorStyle::{dark, light}` 提供深浅配色，示例见 `examples/editor.rs`。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}`（`Opaque` 覆盖整个 bounds，`OpaqueLocal` / `.local()` 只覆盖图层自身 `layer.rect`，通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认全屏不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
-- **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、三态排序（不排序 → 升序 → 降序 → 不排序，`clear_sort_on_third_click` 可禁用第三次取消）、表头 `↑` / `↓` 排序指示符、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；单元格内容仍由应用按 `cell_rect` 自绘。
+- **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、三态排序（不排序 → 升序 → 降序 → 不排序，`clear_sort_on_third_click` 可禁用第三次取消）、表头 `↑` / `↓` 排序指示符、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；`TableStyle::row_style` / `row_alt_style` 定义整行交替底色，`TableState::render_rows` 按可见行绘制覆盖整个表格宽度（含滚动条轨道外侧）的底色，选中行（`selected_row_style`）优先级高于条纹，`cell_style` 同步应用同一底色；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter`（Windows 原生打开/保存对话框，多选、过滤、默认扩展名、覆盖确认）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::maximized` 初始最大化、`WindowPlacement` + `WindowConfig::placement` / `state_path` 窗口位置/整格尺寸/最大化状态持久化与恢复、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
 - **富文本与 Markdown**：`MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` 支持 1–6 级标题格式、段落自动换行（复用 CJK/Latin 换行规则）、粗体、斜体、行内代码、`[文本](目标)` 超链接（链接样式 + 可点击 `LinkRegion`）、无序/有序列表、引用块、围栏代码块和水平规则线；`MarkdownLayout` 提供总高度与 `link_at(x, y)` 命中目标。
 - **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；可直接使用或覆盖单个字段。
@@ -23,6 +23,8 @@
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
 - **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线/CJK fallback），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；终端后端回退为普通字符。
+- **像素定位文字层**：`View::vector_text(x, y, text, style, &TextLayerOptions)` 在浮点字符格坐标处添加 `TextLayer`，支持字号（设备像素，默认 10px）、粗体、`Align` 对齐、前景色与可选底色；由 DirectWrite 直接按像素渲染，不占用或修改字符格，适合密集图表刻度/游标读数。
+- **离屏渲染与 PNG 导出**：`render_buffer(&Buffer, &RenderOptions)` 在无窗口情况下复用 Direct2D + DirectWrite 绘制路径，把完整 `Buffer`（字符格、矢量层、BigText、像素文字层、规则线与已写入格子的图片）渲染为 RGBA `Image`；`render_buffer_rgba` 返回原始 RGBA 字节；启用 `image` feature 时 `render_buffer_png` / `save_buffer_png` 以及 `Image::encode_png` / `Image::save_png` 可编码并写出 PNG。
 - **图片与盲文点阵**：`Image` 支持半块字符、ASCII、盲文三种字符网格渲染模式；`BrailleCanvas` 提供 2×4 点/格的字符层绘图。
 - **布局**：`Rect`、`Align`、`VAlign`、`Constraint`、`layout_h` / `layout_v`。
 - **应用模型与两个后端**：`App` / `Context` / `Event`；原生 Win32 窗口后端（Direct2D + DirectWrite，整格吸附、DPI 感知、增量重绘）与 ANSI 终端后端（crossterm，增量输出）。
@@ -182,6 +184,16 @@ cargo run --example editor -- --window --size=110x32
 
 默认尺寸 110×32 格。`Ctrl+S` 产生保存事件，`Ctrl+F`/`Ctrl+H` 搜索/替换，`F3`/`Shift+F3` 下一个/上一个匹配，`Ctrl+Z`/`Ctrl+Y` 撤销/重做，`Ctrl+/` 注释，`Alt+↑/↓` 移动行，`Shift+Alt+↓` 复制行，`Alt+/` 补全，`F9` 断点，`Tab`/`Shift+Tab` 缩进，`Esc` 关闭浮层或退出。
 
+### 离屏 PNG 导出 — Off-screen Export（`examples/export_png.rs`）
+
+演示不打开窗口把 `Buffer`（字符格、矢量图表、BigText、像素文字层与规则线）直接渲染并保存为 PNG：
+
+```powershell
+cargo run --features image --example export_png -- export.png
+```
+
+需要 Windows、`window` 与 `image` feature（默认 feature 不包含 `image`，需加 `--features image`）。
+
 所有示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
@@ -291,6 +303,59 @@ view.big_text_scaled(20, 1, "OK", 2, Style::new().fg(Color::hex(0x4EDD96)));
 - `View::darken` / `View::cover` 会压暗或裁剪/移除被遮罩的大字图层片段；
 - 终端后端回退为普通字符（绘制在图层左上角），`--dump` 忽略大字图层。示例见 `examples/big_text.rs`。
 
+### 像素定位文字层
+
+`View::vector_text` 在浮点字符格坐标处绘制不参与字符格排版的单行像素文字：
+
+```rust
+use canvat::{Align, Buffer, Color, Style, TextLayerOptions};
+
+let mut buf = Buffer::new(40, 12);
+let mut view = buf.view();
+view.vector_text(
+    8.0,
+    2.25,
+    "4,280",
+    Style::new().fg(Color::hex(0x97ADC7)),
+    &TextLayerOptions::new()
+        .size(9.0)                // 设备像素字号
+        .bold(true)
+        .align(Align::Right)      // 以 x 为锚点左/中/右对齐
+        .background(Style::new().bg(Color::hex(0x111A28))),
+);
+```
+
+- `TextLayer` 记录绝对浮点锚点、裁剪格矩形、文本、样式与选项，可通过 `Buffer::text_layers()` 遍历；
+- 原生窗口与离屏渲染在普通字符和大字之后、边界规则之前用 DirectWrite 绘制（粗体也可由样式 `BOLD` 开启），终端后端与 `--dump` 忽略该层；
+- `View::darken` / `View::cover` 会按格子裁剪/压暗文字层片段。
+
+### 离屏渲染与 PNG 导出
+
+无需创建窗口即可把已绘制的 `Buffer` 渲染为像素图像并导出 PNG（Windows 原生 Direct2D + DirectWrite 路径，`window` feature）：
+
+```rust
+use canvat::{Buffer, Color, Rect, RenderOptions, Style};
+
+let mut buf = Buffer::new(64, 18);
+{
+    let mut view = buf.view();
+    view.fill_bg(view.rect(), Color::hex(0x070B12));
+    view.print(2, 1, "export me", Style::new().fg(Color::hex(0xE8EEF7)).bold());
+}
+
+let options = RenderOptions::new().font_height(16).background(Color::hex(0x070B12));
+let image = canvat::render_buffer(&buf, &options)?;      // RGBA Image
+let rgba = canvat::render_buffer_rgba(&buf, &options)?;  // raw RGBA bytes
+// `image` feature:
+let png = canvat::render_buffer_png(&buf, &options)?;    // PNG bytes
+canvat::save_buffer_png(&buf, &options, "export.png")?;  // write file
+```
+
+- `RenderOptions` 镜像 `WindowConfig` 的字体/DPI 配置：`font_height`（默认 16）、`font_family`、`cjk_font_family`、`cjk_sizing`、`dpi`（默认 96）、`dpi_aware`（默认开启）、`background`，并提供 `RenderOptions::from_window_config(&cfg)`；
+- 图像尺寸为 `buffer.width() × cell_w` 与 `buffer.height() × cell_h`，其中字符格度量按所选字体计算，与原生窗口一致；
+- 渲染顺序与窗口后端一致：单元格背景 → 矢量层 → 字符/半块/盲文 → BigText → 像素文字层 → 边界规则线；输出为不透明 RGBA；
+- `Image::to_rgba` 可随时取得原始 RGBA 字节，`Image::encode_png` / `Image::save_png` 在启用 `image` feature 时编码/写出 PNG；示例见 `examples/export_png.rs`。
+
 ### 图片与盲文画布
 
 图片渲染到字符网格中，而不是以像素贴到窗口上：
@@ -307,7 +372,7 @@ view.image(
 );
 ```
 
-启用可选 `image` feature 后可用 `Image::open(path)` / `Image::decode(bytes)` 读取 PNG / JPEG / GIF。
+启用可选 `image` feature 后可用 `Image::open(path)` / `Image::decode(bytes)` 读取 PNG / JPEG / GIF，并可用 `Image::encode_png` / `Image::save_png` 输出 PNG；`Image::to_rgba` 始终返回非预乘 RGBA 字节。
 
 `BrailleCanvas` 是另一种“在单元格内用盲文点阵近似矢量”的工具（2×4 点/格，终端后端也可显示）：
 
@@ -520,7 +585,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **浮层栈** `LayerStack<F>`：`open(bounds, OverlaySpec::modal/popup/tooltip, restore_focus)` 按打开顺序叠放，`route_key` / `route_mouse` 只让最上层接收事件并处理 `Esc`、外部点击关闭（`OverlayPolicy` 同时可配置 resize/blur/`pass_through`/`backdrop` 策略）；`OverlayRoute::{Closed, ClosedPassThrough}` 区分“关闭并消费”与“关闭后透传同一事件”，popup/modal 保持消费、tooltip 默认透传；`on_resize` / `on_blur` 返回被关闭层及 `restore_focus`；`place_overlay` 自动上下/左右翻转并夹取到窗口；每层在绘制前应用 `policy.backdrop`：`Backdrop::None` 无遮罩、`Backdrop::Dim(alpha)` 压暗（`View::darken`，覆盖单元格、规则线与矢量图层），`Backdrop::Opaque(style)` 通过 `View::cover` 以不透明样式完全清除整个 bounds 内的单元格、规则线和矢量部分，`Backdrop::OpaqueLocal(style)`（可由 `Backdrop::local()` 从 `Opaque` 转换）只清除 `layer.rect` 内的内容、窗口其余部分保持不变；`LayerStack::paint(view, bounds, draw)`（或应用自行遍历 `layers()` 调用 `layer.policy.backdrop.apply_for_layer(view, bounds, layer.rect)`）保证模态自身内容不受影响。
 - **下拉与清单** `SelectState` / `MultiSelectState`：`handle_mouse_field`、`handle_key`（输入过滤、`Up/Down/Home/End/PageUp/PageDown`、`Enter` 选择/勾选、`Esc`）、`handle_mouse_popup`、`popup_layout`（复用 `place_overlay`，靠底部自动上翻）与 `render_field` / `render_popup`；多选带 `summary(empty, all)` 摘要文本和 `checked_indices`。
 - **菜单** `MenuState`：`MenuItem::action(label).hint(...).disabled().danger()` 与 `MenuItem::separator()`；`layout` 自动边缘翻转；`handle_key`（`Up/Down/Home/End/PageUp/PageDown/Enter/Esc`、字母跳转）、`handle_mouse` 与 `render`。`MenuBarState` 管理顶部标题点击/悬停切换，`CommandPaletteState` 组合 `TextInputState` 查询与过滤命令行。
-- **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, SortCleared, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_header` / `render_scrollbars` 负责表头（当前排序列标题追加 ` ↑` / ` ↓` 指示符）与滚动条，`set_fixed_columns(n)` 固定首列。排序默认三态循环：不排序 → 升序（`SortChanged`）→ 降序（`SortChanged`）→ 取消排序（`SortCleared`，应用据此恢复原始顺序），`set_clear_sort_on_third_click(false)` / `.clear_sort_on_third_click(false)` 可改为仅升序/降序两态，`set_sort(None)` 仍可显式清除排序；实际比较规则与数据行重排由应用负责。横向滚动按连续字符格偏移（`h_scroll()` / `h_scroll_max()` / `scroll_h_by(cells)` / `scroll_h_to(cells)`）工作，`column_rect` / `header_cell_rect` / `cell_rect` 会在视口两侧裁剪被部分遮挡的列，`ensure_col_visible` 按连续偏移把选中列滚入视口，横向滚动条 thumb 长度与拖动/滚轮都使用同一偏移比例。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
+- **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, SortCleared, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_rows` 负责按可见行绘制整表格宽度的交替底色（`TableStyle::row_style` / `row_alt_style`，选中行 `selected_row_style` 覆盖条纹），`render_header` / `render_scrollbars` 负责表头（当前排序列标题追加 ` ↑` / ` ↓` 指示符）与滚动条，`set_fixed_columns(n)` 固定首列。排序默认三态循环：不排序 → 升序（`SortChanged`）→ 降序（`SortChanged`）→ 取消排序（`SortCleared`，应用据此恢复原始顺序），`set_clear_sort_on_third_click(false)` / `.clear_sort_on_third_click(false)` 可改为仅升序/降序两态，`set_sort(None)` 仍可显式清除排序；实际比较规则与数据行重排由应用负责。横向滚动按连续字符格偏移（`h_scroll()` / `h_scroll_max()` / `scroll_h_by(cells)` / `scroll_h_to(cells)`）工作，`column_rect` / `header_cell_rect` / `cell_rect` 会在视口两侧裁剪被部分遮挡的列，`ensure_col_visible` 按连续偏移把选中列滚入视口，横向滚动条 thumb 长度与拖动/滚轮都使用同一偏移比例。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
 - **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。
 - **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘（终端后端用 20 ms 轮询上限模拟唤醒），应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
 
@@ -535,7 +600,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 
 ### 原生窗口后端（`window` feature，Windows）
 
-- **Direct2D + DirectWrite**：使用 `ID2D1HwndRenderTarget`（硬件加速，不可用时回退 WARP），不调用 GDI 绘制 API。
+- **Direct2D + DirectWrite**：使用 `ID2D1HwndRenderTarget`（硬件加速，不可用时回退 WARP），不调用 GDI 绘制 API。离屏导出使用同一套 Direct2D/DirectWrite 绘制路径与 `ID2D1DCRenderTarget` 内存位图后备存储（同样不进行 GDI 绘制）。
   - 单元格背景、边界规则、半块/方块字符、盲文点：Direct2D 填充矩形/圆点；
   - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun`，缺少主字体字形的字符使用缓存的 `IDWriteTextLayout`；
   - 矢量图层：转换为 `ID2D1PathGeometry`，原生抗锯齿填充/描边。

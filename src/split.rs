@@ -301,12 +301,8 @@ impl SplitState {
             SplitOrientation::Horizontal => {
                 let first = Rect::new(area.x, area.y, first_len, area.h);
                 let divider = Rect::new(area.x + first_len, area.y, divider_len, area.h);
-                let second = Rect::new(
-                    area.x + first_len + divider_len,
-                    area.y,
-                    second_len,
-                    area.h,
-                );
+                let second =
+                    Rect::new(area.x + first_len + divider_len, area.y, second_len, area.h);
                 SplitLayout {
                     area,
                     first,
@@ -317,12 +313,8 @@ impl SplitState {
             SplitOrientation::Vertical => {
                 let first = Rect::new(area.x, area.y, area.w, first_len);
                 let divider = Rect::new(area.x, area.y + first_len, area.w, divider_len);
-                let second = Rect::new(
-                    area.x,
-                    area.y + first_len + divider_len,
-                    area.w,
-                    second_len,
-                );
+                let second =
+                    Rect::new(area.x, area.y + first_len + divider_len, area.w, second_len);
                 SplitLayout {
                     area,
                     first,
@@ -394,9 +386,7 @@ impl SplitState {
                     SplitOrientation::Horizontal => area.w,
                     SplitOrientation::Vertical => area.h,
                 };
-                let max_available = axis_len
-                    .saturating_sub(1)
-                    .saturating_sub(self.min_other);
+                let max_available = axis_len.saturating_sub(1).saturating_sub(self.min_other);
                 let max_size = self.max_size.min(max_available);
                 let min_size = self.min_size.min(max_size);
                 let next = target.clamp(min_size, max_size);
@@ -443,8 +433,9 @@ impl SplitState {
     /// when the pane size changed.
     pub fn handle_key(&mut self, key: Key) -> bool {
         let (movement, magnitude) = match (self.orientation, key) {
-            (SplitOrientation::Horizontal, Key::Left)
-            | (SplitOrientation::Vertical, Key::Up) => (-1i32, 1i32),
+            (SplitOrientation::Horizontal, Key::Left) | (SplitOrientation::Vertical, Key::Up) => {
+                (-1i32, 1i32)
+            }
             (SplitOrientation::Horizontal, Key::Right)
             | (SplitOrientation::Vertical, Key::Down) => (1, 1),
             (SplitOrientation::Horizontal, Key::PageUp)
@@ -467,8 +458,8 @@ impl SplitState {
         } else {
             self.size as i64
         };
-        let next = (current + size_delta as i64)
-            .clamp(self.min_size as i64, self.max_size as i64) as u16;
+        let next =
+            (current + size_delta as i64).clamp(self.min_size as i64, self.max_size as i64) as u16;
         let changed = self.collapsed || self.size != next;
         self.collapsed = false;
         self.size = next;

@@ -37,7 +37,10 @@ struct InlineRun {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Block {
-    Heading { level: u8, runs: Vec<InlineRun> },
+    Heading {
+        level: u8,
+        runs: Vec<InlineRun>,
+    },
     Paragraph(Vec<InlineRun>),
     Quote(Vec<InlineRun>),
     ListItem {
@@ -289,7 +292,10 @@ impl MarkdownDocument {
             let before = out.len();
             match block {
                 Block::Heading { level, runs } => {
-                    let base = apply_style(body, style.headings[(*level as usize).saturating_sub(1).min(5)]);
+                    let base = apply_style(
+                        body,
+                        style.headings[(*level as usize).saturating_sub(1).min(5)],
+                    );
                     let wrapped = wrap_runs(runs, base, width, style, WrapOptions::new());
                     for spans in wrapped {
                         out.push(LaidLine {
@@ -337,7 +343,9 @@ impl MarkdownDocument {
                 } => {
                     let indent_cells = (*indent as u16).saturating_mul(2);
                     let marker_w = text_width(marker).saturating_add(1);
-                    let content_w = width.saturating_sub(indent_cells.saturating_add(marker_w)).max(1);
+                    let content_w = width
+                        .saturating_sub(indent_cells.saturating_add(marker_w))
+                        .max(1);
                     let wrapped = wrap_runs(runs, body, content_w, style, WrapOptions::new());
                     let mut first = true;
                     for spans in wrapped {
@@ -386,7 +394,8 @@ impl MarkdownDocument {
                             });
                             continue;
                         }
-                        let spans = plain_spans(raw, code_style, content_w, WhitespaceMode::Preserve);
+                        let spans =
+                            plain_spans(raw, code_style, content_w, WhitespaceMode::Preserve);
                         for line_spans in spans {
                             out.push(LaidLine {
                                 x: content_x,
@@ -432,12 +441,7 @@ impl MarkdownDocument {
     }
 
     /// Render the document into `rect` and return layout/link hit regions.
-    pub fn render(
-        &self,
-        view: &mut View<'_>,
-        rect: Rect,
-        style: &MarkdownStyle,
-    ) -> MarkdownLayout {
+    pub fn render(&self, view: &mut View<'_>, rect: Rect, style: &MarkdownStyle) -> MarkdownLayout {
         if rect.is_empty() {
             return MarkdownLayout::default();
         }
@@ -469,7 +473,12 @@ impl MarkdownDocument {
                     let visible = width.min(remaining);
                     if visible > 0 {
                         links.push(LinkRegion {
-                            rect: Rect::new(rect.x.saturating_add(x), rect.y.saturating_add(y), visible, 1),
+                            rect: Rect::new(
+                                rect.x.saturating_add(x),
+                                rect.y.saturating_add(y),
+                                visible,
+                                1,
+                            ),
                             destination: destination.clone(),
                         });
                     }
@@ -493,8 +502,16 @@ pub fn render_markdown(
 
 fn apply_style(base: Style, layer: Style) -> Style {
     Style {
-        fg: if layer.fg == Color::Reset { base.fg } else { layer.fg },
-        bg: if layer.bg == Color::Reset { base.bg } else { layer.bg },
+        fg: if layer.fg == Color::Reset {
+            base.fg
+        } else {
+            layer.fg
+        },
+        bg: if layer.bg == Color::Reset {
+            base.bg
+        } else {
+            layer.bg
+        },
         mods: base.mods.union(layer.mods),
     }
 }
@@ -740,7 +757,11 @@ fn parse_list_item(line: &str) -> Option<(u8, String, &str)> {
     let after = &rest[digits..];
     for punct in [". ", ") "] {
         if let Some(content) = after.strip_prefix(punct) {
-            return Some((indent, format!("{}.", &rest[..digits]), content.trim_start()));
+            return Some((
+                indent,
+                format!("{}.", &rest[..digits]),
+                content.trim_start(),
+            ));
         }
     }
     None
@@ -760,12 +781,7 @@ fn parse_inline(text: &str) -> Vec<InlineRun> {
     out
 }
 
-fn parse_inline_into(
-    text: &str,
-    flags: InlineFlags,
-    link: Option<&str>,
-    out: &mut Vec<InlineRun>,
-) {
+fn parse_inline_into(text: &str, flags: InlineFlags, link: Option<&str>, out: &mut Vec<InlineRun>) {
     let mut literal = String::new();
     let mut i = 0usize;
     while i < text.len() {
@@ -818,9 +834,7 @@ fn parse_inline_into(
                 }
             }
         }
-        if (ch == '*' || ch == '_')
-            && !(ch == '_' && !underscore_delimiter_ok(text, i))
-        {
+        if (ch == '*' || ch == '_') && !(ch == '_' && !underscore_delimiter_ok(text, i)) {
             let delim = &text[i..i + 1];
             if let Some(pos) = text[i + 1..].find(delim) {
                 let content = &text[i + 1..i + 1 + pos];
@@ -876,11 +890,7 @@ fn parse_link_at(text: &str) -> Option<(String, String, usize)> {
         destination = &destination[1..destination.len() - 1];
     }
     let label = text[1..close].to_string();
-    Some((
-        label,
-        destination.to_string(),
-        url_end + 1,
-    ))
+    Some((label, destination.to_string(), url_end + 1))
 }
 
 fn push_run(out: &mut Vec<InlineRun>, text: &str, flags: InlineFlags, link: Option<&str>) {

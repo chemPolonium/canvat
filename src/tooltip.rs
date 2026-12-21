@@ -8,10 +8,10 @@
 //! [`OverlaySpec::tooltip`] / [`OverlayPolicy::tooltip`].
 
 use crate::buffer::{View, text_width};
+use crate::lines::Line;
 use crate::overlay::{
     LayerId, LayerStack, OverlayKind, OverlayPolicy, OverlaySpec, PopupPlacement,
 };
-use crate::lines::Line;
 use crate::rect::Rect;
 use crate::style::{Mods, Style};
 use crate::text::{WrapOptions, wrap_text_with};
@@ -211,9 +211,7 @@ impl TooltipState {
     fn wrapped_lines(&self, text: &str, bounds: Rect) -> Vec<String> {
         let width = self.max_width.max(1).min(bounds.w.max(1));
         let max_lines = self.max_lines.max(1).min(bounds.h.max(1));
-        let options = WrapOptions::new()
-            .max_lines(max_lines)
-            .ellipsis("…");
+        let options = WrapOptions::new().max_lines(max_lines).ellipsis("…");
         wrap_text_with(text, width, options)
     }
 
@@ -250,19 +248,39 @@ impl TooltipState {
         };
 
         let Some(hover) = self.hover.clone() else {
-            return close_layer(&mut self.layer, &mut self.lines, &mut self.shown_target, stack);
+            return close_layer(
+                &mut self.layer,
+                &mut self.lines,
+                &mut self.shown_target,
+                stack,
+            );
         };
         let due = ticks.saturating_sub(hover.since) >= self.delay_ticks;
         if !due {
-            return close_layer(&mut self.layer, &mut self.lines, &mut self.shown_target, stack);
+            return close_layer(
+                &mut self.layer,
+                &mut self.lines,
+                &mut self.shown_target,
+                stack,
+            );
         }
         if hover.text.is_empty() || bounds.is_empty() {
-            return close_layer(&mut self.layer, &mut self.lines, &mut self.shown_target, stack);
+            return close_layer(
+                &mut self.layer,
+                &mut self.lines,
+                &mut self.shown_target,
+                stack,
+            );
         }
 
         let lines = self.wrapped_lines(&hover.text, bounds);
         if lines.is_empty() {
-            return close_layer(&mut self.layer, &mut self.lines, &mut self.shown_target, stack);
+            return close_layer(
+                &mut self.layer,
+                &mut self.lines,
+                &mut self.shown_target,
+                stack,
+            );
         }
         let text_w = lines
             .iter()
@@ -275,7 +293,12 @@ impl TooltipState {
             (lines.len().min(u16::MAX as usize) as u16).min(bounds.h),
         );
         if size.0 == 0 || size.1 == 0 {
-            return close_layer(&mut self.layer, &mut self.lines, &mut self.shown_target, stack);
+            return close_layer(
+                &mut self.layer,
+                &mut self.lines,
+                &mut self.shown_target,
+                stack,
+            );
         }
 
         let mut changed = false;
@@ -309,8 +332,7 @@ impl TooltipState {
             self.lines = lines;
             self.shown_target = Some(hover.target);
         } else {
-            let spec = OverlaySpec::tooltip(hover.anchor, size, self.placement)
-                .gap(self.gap);
+            let spec = OverlaySpec::tooltip(hover.anchor, size, self.placement).gap(self.gap);
             let id = stack.open(bounds, spec, None);
             self.rect = stack
                 .get(id)
@@ -381,7 +403,10 @@ mod tests {
         assert!(rect.w <= 12);
         assert!(tip.lines().len() >= 2);
         assert!(tip.lines().len() <= 4);
-        assert_eq!(tip.lines().iter().map(|l| text_width(l)).max(), Some(rect.w));
+        assert_eq!(
+            tip.lines().iter().map(|l| text_width(l)).max(),
+            Some(rect.w)
+        );
         let layer = stack.get(tip.layer().unwrap()).unwrap();
         assert_eq!(layer.kind, OverlayKind::Tooltip);
         assert_eq!(layer.policy, OverlayPolicy::tooltip());
@@ -402,16 +427,8 @@ mod tests {
         assert_ne!(buf.cell(rect.x, rect.y).ch, ' ');
         assert_eq!(buf.horizontal_rule(rect.x, rect.y), Some(border));
         assert_eq!(buf.vertical_rule(rect.x, rect.y), Some(border));
-        assert_eq!(
-            buf.horizontal_rule(rect.x, rect.bottom()),
-            Some(border)
-        );
-        assert!(
-            !buf.cell(rect.x, rect.y)
-                .style
-                .mods
-                .contains(Mods::BOLD)
-        );
+        assert_eq!(buf.horizontal_rule(rect.x, rect.bottom()), Some(border));
+        assert!(!buf.cell(rect.x, rect.y).style.mods.contains(Mods::BOLD));
 
         // Switching targets resets the delay and closes the previous layer.
         assert!(tip.hover(2, Rect::new(1, 1, 4, 1), "Second", 20));
