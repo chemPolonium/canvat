@@ -48,6 +48,30 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：表格竖线默认仅表头（基于 v0.10.7）
+
+`TableStyle` 新增 `vertical_body_lines: bool`（默认 `false`）：
+
+```rust
+pub struct TableStyle {
+    // ...existing fields...
+    pub vertical_lines: bool,      // 默认 true：总开关 / 表头竖线
+    pub vertical_body_lines: bool, // 默认 false：是否也绘制数据区竖线
+    pub vertical_line: Line,       // 默认 Line::thin(Color::Reset) / Theme border_soft
+}
+```
+
+- 默认仅表头绘制竖线：表头列边界与左右边缘（`render_header` /
+  `render_vertical_lines`）；数据区默认不绘制任何列内/外竖线，`render_rows`
+  默认不产生 rules。
+- 显式设置 `vertical_body_lines = true` 且 `vertical_lines = true` 时，
+  `render_rows` 才绘制数据区列边界与左右边缘竖线；`vertical_lines = false`
+  为总开关，关闭所有表头/数据区竖线。
+- 横线/竖线仍使用边界规则层（`View::vline`），不占字符格、不改变列宽与
+  文本位置，正确处理固定列、连续横向滚动裁剪、滚动条车道与 region 裁剪。
+- `Theme::dark()/light()` 默认 `vertical_lines: true`、
+  `vertical_body_lines: false`、`vertical_line: Line::thin(border_soft)`。
+
 ## 2026-12-22：Table 列宽拖拽光标与恢复（基于 v0.10.6）
 
 - 已有公共光标 API：`canvat::PointerShape`

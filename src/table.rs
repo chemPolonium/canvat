@@ -8,8 +8,9 @@
 //! [`TableState::render_scrollbars`] helpers to draw only visible rows and
 //! columns (10,000+ rows are fine). [`TableStyle`] owns alternating row
 //! backgrounds (`row_style` / `row_alt_style`), selected row/cell styles and
-//! default-on vertical column/edge rules (`vertical_lines`,
-//! `vertical_line`) drawn on cell boundaries through the rule layer.
+//! default header-only vertical column/edge rules (`vertical_lines`,
+//! `vertical_body_lines`, `vertical_line`) drawn on cell boundaries through
+//! the rule layer.
 
 use std::ops::Range;
 
@@ -224,10 +225,16 @@ pub struct TableStyle {
     pub scrollbar_track_style: Style,
     /// Scrollbar thumb style (foreground color for the vector thumb).
     pub scrollbar_thumb_style: Style,
-    /// Draw vertical column/border rules on cell boundaries (default `true`).
-    /// Rules are drawn through the boundary-rule layer, never occupying cells
-    /// or changing column widths/text positions.
+    /// Draw vertical column/border rules on cell boundaries in the table
+    /// header (default `true`). Rules are drawn through the boundary-rule
+    /// layer, never occupying cells or changing column widths/text positions.
+    /// This is the master vertical-line switch: setting it to `false`
+    /// disables both header and body rules.
     pub vertical_lines: bool,
+    /// Also draw vertical column/border rules in the data body below the
+    /// header (default `false`, i.e. header-only). Only takes effect when
+    /// [`TableStyle::vertical_lines`] is also `true`.
+    pub vertical_body_lines: bool,
     /// Color and weight of vertical table rules when
     /// [`TableStyle::vertical_lines`] is enabled. `TableStyle::default()` uses
     /// `Line::thin(Color::Reset)`; [`Theme`](crate::Theme) presets use
@@ -247,6 +254,7 @@ impl Default for TableStyle {
             scrollbar_track_style: Style::new().dim(),
             scrollbar_thumb_style: Style::new().bold(),
             vertical_lines: true,
+            vertical_body_lines: false,
             vertical_line: Line::thin(Color::Reset),
         }
     }
@@ -1331,45 +1339,23 @@ impl TableState {
                 view.fill_style(full_row, row_style);
             }
         }
-        self.render_vertical_lines(view, layout, style);
+        self.render_bodyside_vertical_lines(view, layout, style);
     }
 
-    /// Draw vertical column and table-edge rules on cell boundaries using the
-    /// boundary-rule layer (`View::vline`).
-    ///
-    /// When [`TableStyle::vertical_lines`] is enabled (default), rules are
-    /// drawn at the table's left/right edges and at every visible column
-    /// boundary, spanning the header and visible data-body rows. Fixed
-    /// columns, continuous horizontal scroll clipping and the scrollbar lanes
-    /// are respected (rules stay within the body/header width and never cover
-    /// the vertical scrollbar lane). Rules never occupy cells or change column
-    /// widths/text positions. [`TableState::render_rows`] and
-    /// [`TableState::render_header`] call this automatically; use this method
-    /// directly for custom table renderers that still want the built-in
-    /// vertical rules.
-    pub fn render_vertical_lines(
+    /// Draw the boundary rules for one table region (header or body) when the
+    /// region is non-empty.
+    fn draw_vertical_lines_in_region(
         &self,
         view: &mut View<'_>,
         layout: &TableLayout,
-        style: &TableStyle,
+        region: Rect,
+        line: Line,
     ) {
-        if !style.vertical_lines || layout.area.is_empty() {
+        if region.is_empty() || region.w == 0 || region.h == 0 {
             return;
         }
-        let width = layout.body.w.max(layout.header.w);
-        if width == 0 {
-            return;
-        }
-        let (top, height) = match (!layout.header.is_empty(), !layout.body.is_empty()) {
-            (true, true) => (
-                layout.header.y,
-                layout.header.h.saturating_add(layout.body.h),
-            ),
-            (true, false) => (layout.header.y, layout.header.h),
-            (false, true) => (layout.body.y, layout.body.h),
-            (false, false) => return,
-        };
-        let left = layout.body.x;
+        let left = region.x;
+        let width = region.w;
         let mut boundaries = vec![0u16, width];
         for col in 0..self.columns.len() {
             let Some((x, w)) = self.column_span(layout, col) else {
@@ -1382,10 +1368,52 @@ impl TableState {
         }
         boundaries.sort_unstable();
         boundaries.dedup();
-        let mut layer = view.region(Rect::new(left, top, width, height));
+        let mut layer = view.region(region);
         for dx in boundaries {
-            layer.vline(dx, 0, height, style.vertical_line);
+            layer.vline(dx, 0, region.h, line);
         }
+    }
+
+    fn render_bodyside_vertical_lines(
+        &self,
+        view: &mut View<'_>,
+        layout: &TableLayout,
+        style: &TableStyle,
+    ) {
+        if style.vertical_lines && style.vertical_body_lines {
+            self.draw_vertical_lines_in_region(view, layout, layout.body, style.vertical_line);
+        }
+    }
+
+    /// Draw vertical column and table-edge rules on cell boundaries using the
+    /// boundary-rule layer (`View::vline`).
+    ///
+    /// By default ([`TableStyle::vertical_lines`] `true`,
+    /// [`TableStyle::vertical_body_lines`] `false`), rules are drawn at the
+    /// header's left/right edges and every visible column boundary, spanning
+    /// only the header row. Set [`TableStyle::vertical_body_lines`] to `true`
+    /// to also draw them across the visible data-body rows
+    /// ([`TableStyle::vertical_lines`] remains the master switch). Fixed
+    /// columns, continuous horizontal scroll clipping and the scrollbar lanes
+    /// are respected (rules stay within the header/body width and never cover
+    /// the vertical scrollbar lane). Rules never occupy cells or change column
+    /// widths/text positions.
+    ///
+    /// [`TableState::render_header`] calls the header portion automatically and
+    /// [`TableState::render_rows`] calls the body portion only when
+    /// `vertical_body_lines` is enabled; use this method directly for custom
+    /// table renderers that still want the built-in vertical rules.
+    pub fn render_vertical_lines(
+        &self,
+        view: &mut View<'_>,
+        layout: &TableLayout,
+        style: &TableStyle,
+    ) {
+        if !style.vertical_lines || layout.area.is_empty() {
+            return;
+        }
+        self.draw_vertical_lines_in_region(view, layout, layout.header, style.vertical_line);
+        self.render_bodyside_vertical_lines(view, layout, style);
     }
 
     /// Resolve the row style for `row`: selected rows use
@@ -1432,7 +1460,9 @@ impl TableState {
             let lx = rect.x.saturating_sub(layout.header.x);
             header.print_aligned(lx, 0, rect.w, &title, col_def.align, eff);
         }
-        self.render_vertical_lines(view, layout, style);
+        if style.vertical_lines {
+            self.draw_vertical_lines_in_region(view, layout, layout.header, style.vertical_line);
+        }
     }
 
     /// Render vertical and horizontal pixel-vector scrollbar lanes when
@@ -2176,7 +2206,7 @@ mod tests {
     }
 
     #[test]
-    fn table_vertical_lines_default_on_rules_layer_without_cell_changes() {
+    fn table_vertical_lines_default_header_only_and_body_opt_in() {
         let columns = vec![
             TableColumn::new("A", 6),
             TableColumn::new("B", 6),
@@ -2192,9 +2222,11 @@ mod tests {
 
         let default_style = TableStyle::default();
         assert!(default_style.vertical_lines);
+        assert!(!default_style.vertical_body_lines);
         assert_eq!(default_style.vertical_line, Line::thin(Color::Reset));
 
-        // Default style: rules layer gets vertical lines; cells are untouched.
+        // Default: header + body rendered -> rules only in the header row
+        // (including left/right table edges); no body vertical rules.
         let mut enabled = Buffer::new(18, 5);
         {
             let mut view = enabled.view();
@@ -2202,9 +2234,54 @@ mod tests {
             table.render_header(&mut view, &layout, &default_style);
             view.print(1, 1, "data", Style::new());
         }
+        for x in [0, 6, 12, 18] {
+            assert_eq!(
+                enabled.vertical_rule(x, 0),
+                Some(Line::thin(Color::Reset)),
+                "missing default header rule at x={x}"
+            );
+            for y in 1..5 {
+                assert_eq!(
+                    enabled.vertical_rule(x, y),
+                    None,
+                    "default body rule must be absent at ({x}, {y})"
+                );
+            }
+        }
+
+        // render_header alone draws header rules; render_rows alone (default
+        // body opt-in off) draws no rules at all.
+        let mut header_only = Buffer::new(18, 5);
+        {
+            let mut view = header_only.view();
+            table.render_header(&mut view, &layout, &default_style);
+        }
+        for x in [0, 6, 12, 18] {
+            assert_eq!(
+                header_only.vertical_rule(x, 0),
+                Some(Line::thin(Color::Reset))
+            );
+            for y in 1..5 {
+                assert_eq!(header_only.vertical_rule(x, y), None);
+            }
+        }
+        let mut rows_only = Buffer::new(18, 5);
+        {
+            let mut view = rows_only.view();
+            table.render_rows(&mut view, &layout, &default_style);
+        }
+        for x in [0, 6, 12, 18] {
+            for y in 0..5 {
+                assert_eq!(rows_only.vertical_rule(x, y), None);
+            }
+        }
+
+        // Explicit body opt-in with custom rule style: both header and body
+        // get rules, still on the rules layer only.
         let line = Line::medium(Color::rgb(10, 20, 30));
         let style = TableStyle {
             vertical_lines: true,
+            vertical_body_lines: true,
             vertical_line: line,
             ..TableStyle::default()
         };
@@ -2215,7 +2292,20 @@ mod tests {
             table.render_header(&mut view, &layout, &style);
             view.print(1, 1, "data", Style::new());
         }
-        // Disabled: no rules at all, same cell layer as enabled.
+        // render_rows alone with body opt-in draws body rules (not header).
+        let mut body_only = Buffer::new(18, 5);
+        {
+            let mut view = body_only.view();
+            table.render_rows(&mut view, &layout, &style);
+        }
+        for x in [0, 6, 12, 18] {
+            assert_eq!(body_only.vertical_rule(x, 0), None);
+            for y in 1..5 {
+                assert_eq!(body_only.vertical_rule(x, y), Some(line));
+            }
+        }
+
+        // Master switch off: no header or body rules even if body flag on.
         let off = TableStyle {
             vertical_lines: false,
             ..style
@@ -2229,7 +2319,7 @@ mod tests {
         }
 
         // Boundaries at table edges and every column boundary, spanning the
-        // header and visible data/body rows.
+        // header and visible data/body rows when body lines are enabled.
         for x in [0, 6, 12, 18] {
             for y in 0..5 {
                 assert_eq!(
@@ -2243,6 +2333,7 @@ mod tests {
         for x in [1, 5, 7, 11, 13, 17] {
             for y in 0..5 {
                 assert_eq!(styled.vertical_rule(x, y), None);
+                assert_eq!(enabled.vertical_rule(x, y), None);
             }
         }
 
@@ -2253,6 +2344,8 @@ mod tests {
                 assert_ne!(styled.cell(x, y).ch, '│');
                 assert_eq!(enabled.cell(x, y).ch, disabled.cell(x, y).ch);
                 assert_eq!(enabled.cell(x, y).style, disabled.cell(x, y).style);
+                assert_eq!(styled.cell(x, y).ch, disabled.cell(x, y).ch);
+                assert_eq!(styled.cell(x, y).style, disabled.cell(x, y).style);
             }
         }
         assert_eq!(styled.cell(1, 1).ch, 'd');
@@ -2262,8 +2355,6 @@ mod tests {
             table.columns().iter().map(|c| c.width).collect::<Vec<_>>(),
             vec![6, 6, 6]
         );
-        // Custom rule style is respected by the rules layer.
-        assert_eq!(enabled.vertical_rule(6, 0), Some(Line::thin(Color::Reset)));
     }
 
     #[test]
@@ -2281,6 +2372,7 @@ mod tests {
         let layout = table.layout(area);
         let style = TableStyle {
             vertical_lines: true,
+            vertical_body_lines: true,
             vertical_line: Line::thick(Color::rgb(50, 60, 70)),
             ..TableStyle::default()
         };

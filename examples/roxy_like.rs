@@ -2016,6 +2016,7 @@ fn table_style() -> TableStyle {
         scrollbar_track_style: Style::new().fg(DIM).bg(TABLE_BG),
         scrollbar_thumb_style: Style::new().fg(CYAN).bg(TABLE_BG).bold(),
         vertical_lines: true,
+        vertical_body_lines: false,
         vertical_line: Line::thin(BORDER),
     }
 }

@@ -3,6 +3,22 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.7
+
+### Changed
+- **Table vertical rules default to header-only**: `TableStyle` gains
+  `vertical_body_lines: bool` (default `false`). `vertical_lines` remains the
+  master/header switch (default `true`); header column boundaries and
+  left/right edges are drawn by `render_header` / `render_vertical_lines`,
+  while data-body vertical rules are drawn by `render_rows` /
+  `render_vertical_lines` only when `vertical_body_lines` is explicitly set
+  to `true` (behind `vertical_lines`). Default table body has no vertical
+  rules. `Theme::dark()` / `Theme::light()` keep `vertical_lines: true`,
+  `vertical_body_lines: false`, `vertical_line: Line::thin(p.border_soft)`.
+  Rules still use the boundary-rule layer (`View::vline`), never occupy cells,
+  and preserve column widths/text positions, fixed columns, horizontal-scroll
+  clipping, and scrollbar lanes. Updated examples/tests/docs.
+
 ## v0.10.6
 
 ### Added

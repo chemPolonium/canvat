@@ -968,6 +968,7 @@ fn table_style() -> TableStyle {
         scrollbar_track_style: st(DIM).bg(TABLE_BG),
         scrollbar_thumb_style: st(CYAN).bg(TABLE_BG).bold(),
         vertical_lines: true,
+        vertical_body_lines: false,
         vertical_line: Line::thin(BORDER),
     }
 }
