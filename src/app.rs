@@ -387,6 +387,13 @@ impl Context {
         self.cursor = Some(shape);
     }
 
+    /// Reset the requested mouse pointer shape to the default
+    /// [`PointerShape::Arrow`]. Useful after ending a drag, on window blur or
+    /// when closing a table/popup that requested a resize cursor.
+    pub fn reset_cursor(&mut self) {
+        self.cursor = Some(PointerShape::Arrow);
+    }
+
     #[allow(dead_code)]
     pub(crate) fn take_cursor(&mut self) -> Option<PointerShape> {
         self.cursor.take()

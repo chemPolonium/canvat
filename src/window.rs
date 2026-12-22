@@ -4040,6 +4040,9 @@ impl<A: App> WindowState<A> {
             }
             WM_ACTIVATE => {
                 if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
+                    // Never leave a drag/resize pointer stuck when the window
+                    // deactivates; apps may still override this in Event::Blur.
+                    self.ctx.reset_cursor();
                     self.dispatch(Event::Blur);
                 }
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }

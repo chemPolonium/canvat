@@ -48,6 +48,26 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：Table 列宽拖拽光标与恢复（基于 v0.10.6）
+
+- 已有公共光标 API：`canvat::PointerShape`
+  （`Arrow / IBeam / Hand / Crosshair / Wait / ResizeHorizontal /
+  ResizeVertical / Hidden`）与 `Context::set_cursor(PointerShape)`；Windows
+  原生后端已把 `ResizeHorizontal` 映射为 `IDC_SIZEWE`。新增
+  `Context::reset_cursor()` 恢复默认箭头。
+- 新增 `TableState::pointer_shape_at(&layout, x, y) -> PointerShape`：
+  当 `(x, y)` 命中可拖拽表头列边界（`TableHit::HeaderResize`）或正处于列宽
+  拖拽（含鼠标捕获时指针移出表格）返回 `PointerShape::ResizeHorizontal`，
+  其余返回 `PointerShape::Arrow`。`TableState::apply_pointer_shape(ctx,
+  &layout, x, y)` 可直接写入 `ctx` 光标请求，便于与其他控件光标优先级组合
+  时先判断 `pointer_shape_at`。
+- 新增 `TableState::cancel_drag()`；`TableState::handle_key(Key::Esc)` 也会
+  取消活动拖拽。`MouseKind::Up(Left)` 结束时拖拽自动清除；随后用
+  `pointer_shape_at` 即可在离开命中区时回到 `Arrow`。窗口失焦时原生后端
+  自动把光标请求重置为 `Arrow`（`WM_ACTIVATE` inactive / `Event::Blur`）。
+- 弹窗/表格关闭或失焦时应用可调用 `table.cancel_drag(); ctx.reset_cursor();`
+  确保不残留 resize 光标；`examples/p1.rs` 与 `examples/roxy_like.rs` 已更新。
+
 ## 2026-12-22：表格竖向边界线（基于 v0.10.5）
 
 `TableStyle` 新增（`TableStyle::default()` 默认开启）：

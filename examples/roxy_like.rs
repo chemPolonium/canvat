@@ -1712,11 +1712,20 @@ impl RoxyLikeApp {
             if let Some(event) = self.table.handle_mouse(layout.table, m) {
                 self.handle_table_mouse_event(event, m, bounds, ctx);
             }
+            let table_layout = self.table.layout(layout.table);
+            ctx.set_cursor(self.table.pointer_shape_at(&table_layout, m.x, m.y));
             return;
         }
 
         // Pointer shape.
         let over_input = layout.filter.contains(m.x, m.y);
+        let over_table_resize = layout.table.contains(m.x, m.y) && {
+            let table_layout = self.table.layout(layout.table);
+            matches!(
+                self.table.pointer_shape_at(&table_layout, m.x, m.y),
+                PointerShape::ResizeHorizontal
+            )
+        };
         let over_click = layout.menu.contains(m.x, m.y)
             || layout.left.contains(m.x, m.y)
             || layout.table.contains(m.x, m.y)
@@ -1726,6 +1735,8 @@ impl RoxyLikeApp {
             || layout.tip_anchor.contains(m.x, m.y);
         ctx.set_cursor(if over_input {
             PointerShape::IBeam
+        } else if over_table_resize {
+            PointerShape::ResizeHorizontal
         } else if over_click {
             PointerShape::Hand
         } else {
@@ -1922,6 +1933,8 @@ impl App for RoxyLikeApp {
                 );
             }
             Event::Blur => {
+                self.table.cancel_drag();
+                ctx.reset_cursor();
                 let closed = self.layers.on_blur();
                 for c in closed {
                     self.handle_closed(c);

@@ -573,6 +573,8 @@ impl P1App {
             if let Some(ev) = self.table.handle_mouse(geo.table_area, m) {
                 self.on_table_event(ev);
             }
+            let layout = self.table.layout(geo.table_area);
+            ctx.set_cursor(self.table.pointer_shape_at(&layout, m.x, m.y));
             return;
         }
         if self.log_scroll.is_dragging() {
@@ -593,14 +595,12 @@ impl P1App {
             || self.voltage.hit(geo.voltage_area, m.x, m.y);
         let over_button = geo.apply_button.contains(m.x, m.y);
         let over_help = geo.help_marker.contains(m.x, m.y);
-        let over_table_resize = if geo.table_area.contains(m.x, m.y) {
+        let over_table_resize = geo.table_area.contains(m.x, m.y) && {
             let layout = self.table.layout(geo.table_area);
             matches!(
-                self.table.hit(&layout, m.x, m.y),
-                Some(TableHit::HeaderResize { .. })
+                self.table.pointer_shape_at(&layout, m.x, m.y),
+                PointerShape::ResizeHorizontal
             )
-        } else {
-            false
         };
         ctx.set_cursor(if over_field {
             PointerShape::IBeam
@@ -898,6 +898,8 @@ impl P1App {
             }
             Event::Blur => {
                 self.tooltip.clear();
+                self.table.cancel_drag();
+                ctx.reset_cursor();
                 let closed = self.layers.on_blur();
                 for c in closed {
                     self.handle_closed(c);

@@ -13,7 +13,7 @@
 
 use std::ops::Range;
 
-use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
+use crate::app::{Context, Key, MouseButton, MouseEvent, MouseKind, PointerShape};
 use crate::buffer::{View, text_width};
 use crate::color::Color;
 use crate::lines::Line;
@@ -739,6 +739,45 @@ impl TableState {
         self.drag.is_some()
     }
 
+    /// Cancel any active header-resize or scrollbar drag. Returns `true` if a
+    /// drag was active. Call this on window blur, `Esc`, or when closing a
+    /// table/popup so [`TableState::pointer_shape_at`] returns
+    /// [`PointerShape::Arrow`]. `Esc` in [`TableState::handle_key`] also
+    /// cancels an active drag.
+    pub fn cancel_drag(&mut self) -> bool {
+        let was_dragging = self.drag.is_some();
+        self.drag = None;
+        was_dragging
+    }
+
+    /// Pointer shape appropriate for the table at viewport position `(x, y)`.
+    ///
+    /// Returns [`PointerShape::ResizeHorizontal`] when `(x, y)` hits the
+    /// resizable header-column boundary (`TableHit::HeaderResize`, the same
+    /// hit-test used for starting a column resize) or while a column-resize
+    /// drag is active — including when the pointer leaves the table/header
+    /// under mouse capture. Returns [`PointerShape::Arrow`] otherwise (inside
+    /// data/header cells, outside the table, or after the drag ends/is
+    /// cancelled).
+    pub fn pointer_shape_at(&self, layout: &TableLayout, x: u16, y: u16) -> PointerShape {
+        if matches!(self.drag, Some(Drag::ColumnResize { .. })) {
+            return PointerShape::ResizeHorizontal;
+        }
+        if matches!(self.hit(layout, x, y), Some(TableHit::HeaderResize { .. })) {
+            PointerShape::ResizeHorizontal
+        } else {
+            PointerShape::Arrow
+        }
+    }
+
+    /// Apply [`TableState::pointer_shape_at`] to the cursor request on `ctx`
+    /// (`ResizeHorizontal` over resize handles/active column-resize drag,
+    /// otherwise default `Arrow`). Use [`TableState::pointer_shape_at`]
+    /// directly when combining table shapes with other widgets' cursors.
+    pub fn apply_pointer_shape(&self, ctx: &mut Context, layout: &TableLayout, x: u16, y: u16) {
+        ctx.set_cursor(self.pointer_shape_at(layout, x, y));
+    }
+
     fn column_span(&self, layout: &TableLayout, col: usize) -> Option<(u16, u16)> {
         if col >= self.columns.len() {
             return None;
@@ -1158,7 +1197,10 @@ impl TableState {
     pub fn handle_key(&mut self, key: Key) -> Option<TableEvent> {
         let col_count = self.columns.len();
         match key {
-            Key::Esc => Some(TableEvent::Cancel),
+            Key::Esc => {
+                self.cancel_drag();
+                Some(TableEvent::Cancel)
+            }
             Key::Enter => {
                 let row = self
                     .selected_row
@@ -1567,6 +1609,114 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         }
+    }
+
+    #[test]
+    fn table_resize_pointer_shape_and_cursor_reset() {
+        use crate::app::{Context, PointerShape};
+        let mut table = TableState::new(vec![
+            TableColumn::new("ID", 8),
+            TableColumn::new("Fixed", 8).resizable(false),
+            TableColumn::new("Name", 10),
+        ]);
+        table.set_row_count(5);
+        let area = Rect::new(0, 0, 40, 10);
+        let layout = table.layout(area);
+        let h0 = table.header_cell_rect(&layout, 0).unwrap();
+        let h1 = table.header_cell_rect(&layout, 1).unwrap();
+        let cell = table.cell_rect(&layout, 1, 0).unwrap();
+        let resize_x = h0.right() - 1;
+
+        // Resize handle hit region maps to horizontal-resize pointer.
+        assert_eq!(
+            table.hit(&layout, resize_x, h0.y),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, resize_x, h0.y),
+            PointerShape::ResizeHorizontal
+        );
+        // Header cell body, data cells, non-resizable edges and outside the
+        // table stay default arrow.
+        assert_eq!(
+            table.pointer_shape_at(&layout, h0.x + 1, h0.y),
+            PointerShape::Arrow
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, cell.x + 1, cell.y),
+            PointerShape::Arrow
+        );
+        let h1_resize_x = h1.right() - 1;
+        assert_ne!(
+            table.hit(&layout, h1_resize_x, h1.y),
+            Some(TableHit::HeaderResize { col: 1 })
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, h1_resize_x, h1.y),
+            PointerShape::Arrow
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, area.right() + 5, area.y),
+            PointerShape::Arrow
+        );
+
+        // Cursor request on Context: ResizeHorizontal over the handle, Arrow
+        // elsewhere, and reset_cursor restores default Arrow.
+        let mut ctx = Context::new(80, 24);
+        table.apply_pointer_shape(&mut ctx, &layout, resize_x, h0.y);
+        assert_eq!(ctx.take_cursor(), Some(PointerShape::ResizeHorizontal));
+        table.apply_pointer_shape(&mut ctx, &layout, cell.x + 1, cell.y);
+        assert_eq!(ctx.take_cursor(), Some(PointerShape::Arrow));
+        ctx.set_cursor(PointerShape::ResizeHorizontal);
+        ctx.reset_cursor();
+        assert_eq!(ctx.take_cursor(), Some(PointerShape::Arrow));
+
+        // Active column-resize drag keeps the resize pointer even when the
+        // pointer leaves the header/table.
+        let down = mouse_click(resize_x, h0.y, false, 1);
+        assert_eq!(table.handle_mouse(area, down), None);
+        assert!(table.is_dragging());
+        assert_eq!(
+            table.pointer_shape_at(&layout, 200, 200),
+            PointerShape::ResizeHorizontal
+        );
+        let up = MouseEvent {
+            x: 200,
+            y: 200,
+            kind: MouseKind::Up(MouseButton::Left),
+            ..down
+        };
+        assert_eq!(table.handle_mouse(area, up), None);
+        assert!(!table.is_dragging());
+        assert_eq!(
+            table.pointer_shape_at(&layout, 200, 200),
+            PointerShape::Arrow
+        );
+        // Releasing while still over the handle keeps resize hover shape.
+        assert_eq!(table.handle_mouse(area, down), None);
+        assert_eq!(table.handle_mouse(area, up), None);
+        assert_eq!(
+            table.pointer_shape_at(&layout, resize_x, h0.y),
+            PointerShape::ResizeHorizontal
+        );
+
+        // Explicit cancel_drag and Esc cancel both clear drag + resize shape.
+        assert_eq!(table.handle_mouse(area, down), None);
+        assert!(table.cancel_drag());
+        assert!(!table.cancel_drag());
+        assert!(!table.is_dragging());
+        assert_eq!(
+            table.pointer_shape_at(&layout, 200, 200),
+            PointerShape::Arrow
+        );
+        assert_eq!(table.handle_mouse(area, down), None);
+        assert!(table.is_dragging());
+        assert_eq!(table.handle_key(Key::Esc), Some(TableEvent::Cancel));
+        assert!(!table.is_dragging());
+        assert_eq!(
+            table.pointer_shape_at(&layout, 200, 200),
+            PointerShape::Arrow
+        );
     }
 
     #[test]

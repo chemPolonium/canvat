@@ -3,6 +3,28 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.6
+
+### Added
+- **Table resize pointer shape API**: `TableState::pointer_shape_at(layout, x, y) -> PointerShape`
+  returns `PointerShape::ResizeHorizontal` over resizable header column
+  boundaries (`TableHit::HeaderResize`) or while a column-resize drag is
+  active (even outside the table under mouse capture), and
+  `PointerShape::Arrow` elsewhere. `TableState::apply_pointer_shape(ctx, layout, x, y)`
+  sets the cursor request directly; `TableState::cancel_drag()` clears an
+  active drag (also cleared by `Esc` in `TableState::handle_key`).
+- **`Context::reset_cursor()`** convenience method resetting the requested
+  pointer shape to `PointerShape::Arrow` (use on blur, drag cancel or when
+  closing a table/popup). The native Windows backend maps
+  `PointerShape::ResizeHorizontal` to `IDC_SIZEWE` and now resets the cursor
+  to default arrow on window deactivation (`WM_ACTIVATE` inactive /
+  `Event::Blur`) so a resize cursor cannot get stuck.
+
+### Changed
+- Updated `examples/p1.rs` and `examples/roxy_like.rs` to use
+  `TableState::pointer_shape_at` for table column-resize hover, keep the
+  resize cursor during drags, and reset drag/cursor on blur.
+
 ## v0.10.5
 
 ### Added
