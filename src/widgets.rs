@@ -15,6 +15,10 @@ use crate::rect::{Align, Rect};
 use crate::scrollbar::ScrollbarStyle;
 use crate::style::Style;
 
+/// Rows/columns scrolled per mouse wheel notch by list, table and command
+/// palette controls (`3`). Also available as [`ScrollState::WHEEL_STEP`].
+pub const WHEEL_STEP: i32 = 3;
+
 /// Vertical scroll state for a list or document of `len` items.
 ///
 /// `offset` is the first visible item and `viewport` is the number of visible
@@ -27,6 +31,10 @@ pub struct ScrollState {
 }
 
 impl ScrollState {
+    /// Rows scrolled per mouse wheel notch by [`ScrollState::handle_wheel`]
+    /// and by list/table/command-palette controls (`3`).
+    pub const WHEEL_STEP: i32 = crate::widgets::WHEEL_STEP;
+
     /// Create an empty scroll state.
     pub const fn new() -> Self {
         Self {
@@ -122,6 +130,42 @@ impl ScrollState {
     /// True if content exceeds the viewport.
     pub fn can_scroll(&self) -> bool {
         self.len > self.viewport as usize
+    }
+
+    /// Map a cell position inside the list viewport `rect` to the item index
+    /// drawn on that row. Returns `None` outside `rect`, past the viewport or
+    /// past the last item.
+    pub fn hit(&self, rect: Rect, x: u16, y: u16) -> Option<usize> {
+        if !rect.contains(x, y) || self.viewport == 0 {
+            return None;
+        }
+        let row = (y - rect.y) as usize;
+        if row >= self.viewport as usize {
+            return None;
+        }
+        let index = self.offset + row;
+        (index < self.len).then_some(index)
+    }
+
+    /// Handle a mouse wheel event: `ScrollUp` / `ScrollDown` scroll by
+    /// [`ScrollState::WHEEL_STEP`] rows (`3`). Other event kinds return
+    /// `false`. Returns `true` if the offset changed.
+    pub fn handle_wheel(&mut self, event: MouseEvent) -> bool {
+        match event.kind {
+            MouseKind::ScrollUp => self.scroll_by(-Self::WHEEL_STEP),
+            MouseKind::ScrollDown => self.scroll_by(Self::WHEEL_STEP),
+            _ => false,
+        }
+    }
+
+    /// Area-gated wheel handler for stateless list/popup viewports: handles
+    /// `ScrollUp` / `ScrollDown` by [`ScrollState::WHEEL_STEP`] rows only when
+    /// the pointer is inside `area`. Returns `true` if the offset changed.
+    pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> bool {
+        if !area.contains(event.x, event.y) {
+            return false;
+        }
+        self.handle_wheel(event)
     }
 
     /// Scrollbar thumb geometry `(start_row, height)` within the viewport, or
@@ -716,7 +760,8 @@ impl ScrollAreaState {
     /// Scroll from a wheel event: `ScrollUp`/`ScrollDown` scroll vertically by
     /// `step` cells, or horizontally when `Shift` is held; `ScrollLeft` /
     /// `ScrollRight` scroll horizontally. Returns `true` if either offset
-    /// changed.
+    /// changed. [`ScrollAreaState::handle_mouse`] uses the unified
+    /// [`WHEEL_STEP`] (3) when no explicit step is needed.
     pub fn handle_wheel(&mut self, event: MouseEvent, step: u16) -> bool {
         let step = step.max(1) as i32;
         match event.kind {
@@ -821,6 +866,9 @@ impl ScrollAreaState {
     /// [`MouseEvent::fx`] / [`MouseEvent::fy`] (populated from pixels by the
     /// native window backend), preserves the grab offset when dragging the
     /// thumb, and centres the thumb on the pointer when clicking the track.
+    /// Wheel events inside `area` scroll by [`WHEEL_STEP`] (3) cells per notch
+    /// (vertical, or horizontal with `Shift`); use
+    /// [`ScrollAreaState::handle_wheel`] for a custom step.
     /// Once a drag starts, keep calling this method for `Drag`/`Up` events even
     /// when the pointer is outside `area` (see [`ScrollAreaState::is_dragging`])
     /// so the drag continues while the window holds mouse capture. `area` is
@@ -849,7 +897,7 @@ impl ScrollAreaState {
                     | MouseKind::ScrollLeft
                     | MouseKind::ScrollRight
             ) {
-                return self.handle_wheel(event, 1);
+                return self.handle_wheel(event, WHEEL_STEP as u16);
             }
             if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
                 if self.can_scroll_y() && self.v_scrollbar_rect(area).contains(event.x, event.y) {
@@ -887,6 +935,17 @@ impl ScrollAreaState {
     }
 }
 
+/// Event produced by [`ListState::handle_mouse`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListEvent {
+    /// Mouse wheel scrolled the viewport (and kept the selection visible).
+    Scrolled,
+    /// A left click selected the hit item.
+    Selected(usize),
+    /// A left double-click activated the hit item.
+    Activated(usize),
+}
+
 /// Selection + viewport state for a vertical list of `len` items.
 ///
 /// The selected item is always kept inside the visible range when the
@@ -899,6 +958,9 @@ pub struct ListState {
 }
 
 impl ListState {
+    /// Rows scrolled per mouse wheel notch (`3`).
+    pub const WHEEL_STEP: i32 = ScrollState::WHEEL_STEP;
+
     /// Create a list state for `len` items with item 0 selected.
     pub fn new(len: usize) -> Self {
         let mut state = Self {
@@ -1024,6 +1086,82 @@ impl ListState {
     /// Keep the selected item visible in the viewport.
     pub fn ensure_visible(&mut self) {
         self.scroll.ensure_visible(self.selected);
+    }
+
+    fn keep_selection_visible_after_scroll(&mut self) {
+        if self.len == 0 {
+            return;
+        }
+        let visible = self.scroll.visible_range();
+        if visible.is_empty() {
+            return;
+        }
+        if self.selected < visible.start {
+            self.selected = visible.start.min(self.len - 1);
+        } else if self.selected >= visible.end {
+            self.selected = visible.end.saturating_sub(1);
+        }
+    }
+
+    /// Scroll the viewport to `offset` (clamped) and keep the selection inside
+    /// the visible range, adjusting it to the nearest visible row when needed.
+    /// Returns `true` if the offset or selection changed.
+    pub fn scroll_to(&mut self, offset: usize) -> bool {
+        let offset_changed = self.scroll.scroll_to(offset);
+        let before = self.selected;
+        self.keep_selection_visible_after_scroll();
+        offset_changed || before != self.selected
+    }
+
+    /// Scroll the viewport by `delta` rows (clamped) and keep the selection
+    /// inside the visible range, adjusting it to the nearest visible row when
+    /// needed. Returns `true` if the offset or selection changed.
+    pub fn scroll_by(&mut self, delta: i32) -> bool {
+        let offset_changed = self.scroll.scroll_by(delta);
+        let before = self.selected;
+        self.keep_selection_visible_after_scroll();
+        offset_changed || before != self.selected
+    }
+
+    /// Handle a mouse wheel event: `ScrollUp` / `ScrollDown` scroll by
+    /// [`ListState::WHEEL_STEP`] rows (`3`), keeping the selection visible.
+    /// Returns `true` if the offset or selection changed.
+    pub fn handle_wheel(&mut self, event: MouseEvent) -> bool {
+        match event.kind {
+            MouseKind::ScrollUp => self.scroll_by(-Self::WHEEL_STEP),
+            MouseKind::ScrollDown => self.scroll_by(Self::WHEEL_STEP),
+            _ => false,
+        }
+    }
+
+    /// Handle mouse events aimed at the list viewport `rect`: wheel scrolling
+    /// (`ScrollUp` / `ScrollDown`, [`ListState::WHEEL_STEP`] rows), left-click
+    /// selection and left double-click activation.
+    ///
+    /// Returns `Some(ListEvent::Scrolled)` when the wheel changed the scroll
+    /// offset or selection, `Some(ListEvent::Selected(index))` on a single
+    /// left click and `Some(ListEvent::Activated(index))` on a left
+    /// double-click (`MouseEvent::clicks >= 2`). Events outside `rect`, on an
+    /// empty list or with no state change return `None`.
+    pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> Option<ListEvent> {
+        if !rect.contains(event.x, event.y) || self.len == 0 {
+            return None;
+        }
+        match event.kind {
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                self.handle_wheel(event).then_some(ListEvent::Scrolled)
+            }
+            MouseKind::Down(MouseButton::Left) => {
+                let index = self.hit(rect, event.x, event.y)?;
+                self.select(index);
+                if event.clicks >= 2 {
+                    Some(ListEvent::Activated(index))
+                } else {
+                    Some(ListEvent::Selected(index))
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Map a cell position inside `rect` to the item index drawn on that row.
@@ -2464,6 +2602,42 @@ mod tests {
     }
 
     #[test]
+    fn scroll_state_wheel_step_hit_and_area_gating() {
+        assert_eq!(WHEEL_STEP, 3);
+        assert_eq!(ScrollState::WHEEL_STEP, 3);
+        let mut s = ScrollState::with_len(20);
+        s.set_viewport(6);
+        let area = Rect::new(2, 3, 10, 6);
+        let mut wheel = mouse(4, 5, MouseKind::ScrollDown);
+        // handle_wheel scrolls 3 rows per notch.
+        assert!(s.handle_wheel(wheel));
+        assert_eq!(s.offset(), 3);
+        // handle_mouse handles wheel only inside area.
+        assert!(s.handle_mouse(area, wheel));
+        assert_eq!(s.offset(), 6);
+        assert!(!s.handle_mouse(Rect::new(30, 30, 5, 5), wheel));
+        assert_eq!(s.offset(), 6);
+        wheel.kind = MouseKind::ScrollUp;
+        assert!(s.handle_mouse(area, wheel));
+        assert_eq!(s.offset(), 3);
+        // Non-wheel events are ignored.
+        assert!(!s.handle_wheel(mouse(4, 5, MouseKind::Move)));
+        assert!(!s.handle_mouse(area, mouse(4, 5, MouseKind::Down(MouseButton::Left))));
+        // Hit maps visible rows to item indices.
+        assert_eq!(s.hit(area, area.x, area.y), Some(3));
+        assert_eq!(s.hit(area, area.x + 2, area.y + 5), Some(8));
+        assert_eq!(s.hit(area, area.x, area.y + 6), None);
+        assert_eq!(s.hit(area, area.x - 1, area.y), None);
+        // Clamped at both boundaries -> no change.
+        s.scroll_to(0);
+        wheel.kind = MouseKind::ScrollUp;
+        assert!(!s.handle_wheel(wheel));
+        s.scroll_to(s.max_offset());
+        wheel.kind = MouseKind::ScrollDown;
+        assert!(!s.handle_wheel(wheel));
+    }
+
+    #[test]
     fn list_state_selection_and_viewport_work() {
         let mut list = ListState::new(12);
         list.set_viewport(4);
@@ -2489,6 +2663,72 @@ mod tests {
         list.set_len(0);
         assert_eq!(list.selected(), 0);
         assert!(!list.move_by(1, true));
+    }
+
+    #[test]
+    fn list_state_wheel_click_double_click_and_scroll_clamping() {
+        assert_eq!(ListState::WHEEL_STEP, 3);
+        let mut list = ListState::new(12);
+        list.set_viewport(4);
+        let rect = Rect::new(1, 2, 10, 4);
+
+        // Wheel scrolling moves 3 rows and keeps selection visible.
+        let wheel = mouse(3, 4, MouseKind::ScrollDown);
+        assert_eq!(list.handle_mouse(rect, wheel), Some(ListEvent::Scrolled));
+        assert_eq!(list.offset(), 3);
+        assert_eq!(list.selected(), 3);
+        assert!(list.visible_range().contains(&list.selected()));
+        assert_eq!(list.handle_mouse(rect, wheel), Some(ListEvent::Scrolled));
+        assert_eq!(list.offset(), 6);
+        assert_eq!(list.selected(), 6);
+        assert!(list.visible_range().contains(&list.selected()));
+        // Wheel outside rect is ignored.
+        assert_eq!(list.handle_mouse(Rect::new(50, 50, 4, 4), wheel), None);
+        assert_eq!(list.offset(), 6);
+        // Scroll up clamps at 0 and keeps selection visible.
+        let up = mouse(3, 4, MouseKind::ScrollUp);
+        assert_eq!(list.handle_mouse(rect, up), Some(ListEvent::Scrolled));
+        assert_eq!(list.offset(), 3);
+        assert_eq!(list.selected(), 6); // still visible in 3..7
+        assert_eq!(list.handle_mouse(rect, up), Some(ListEvent::Scrolled));
+        assert_eq!(list.offset(), 0);
+        assert_eq!(list.selected(), 3); // clamped into 0..4
+        assert_eq!(list.handle_mouse(rect, up), None);
+
+        // scroll_by / scroll_to clamp offsets and keep selection visible.
+        assert!(list.scroll_by(100));
+        assert_eq!(list.offset(), 8);
+        assert!(list.visible_range().contains(&list.selected()));
+        assert!(!list.scroll_by(100));
+        assert!(list.scroll_to(0));
+        assert_eq!(list.offset(), 0);
+        assert!(list.visible_range().contains(&list.selected()));
+        assert!(list.scroll_to(5));
+        assert_eq!(list.offset(), 5);
+        assert!(list.visible_range().contains(&list.selected()));
+        assert_eq!(list.selected(), 5);
+
+        // Single click selects the hit row; double click activates it.
+        list.scroll_to(0);
+        let click = mouse(rect.x + 1, rect.y + 2, MouseKind::Down(MouseButton::Left));
+        assert_eq!(list.handle_mouse(rect, click), Some(ListEvent::Selected(2)));
+        assert_eq!(list.selected(), 2);
+        let mut dbl = mouse(rect.x + 1, rect.y + 1, MouseKind::Down(MouseButton::Left));
+        dbl.clicks = 2;
+        assert_eq!(list.handle_mouse(rect, dbl), Some(ListEvent::Activated(1)));
+        assert_eq!(list.selected(), 1);
+        // Click outside rect or on an empty list is ignored.
+        assert_eq!(
+            list.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 10, MouseKind::Down(MouseButton::Left))
+            ),
+            None
+        );
+        let mut empty = ListState::new(0);
+        empty.set_viewport(4);
+        assert_eq!(empty.handle_mouse(rect, click), None);
+        assert_eq!(empty.handle_mouse(rect, wheel), None);
     }
 
     #[test]
@@ -2866,17 +3106,17 @@ mod tests {
 
         let mut wheel = mouse(5, 2, MouseKind::ScrollDown);
         assert!(s.handle_mouse(area, wheel));
-        assert_eq!(s.offset(), (0, 1));
+        assert_eq!(s.offset(), (0, WHEEL_STEP as u32));
         wheel.shift = true;
         assert!(s.handle_wheel(wheel, 3));
-        assert_eq!(s.offset(), (3, 1));
-        // Horizontal wheel events scroll directly.
+        assert_eq!(s.offset(), (3, WHEEL_STEP as u32));
+        // Horizontal wheel events scroll directly by the unified step.
         let mut hwheel = mouse(5, 2, MouseKind::ScrollRight);
         assert!(s.handle_mouse(area, hwheel));
-        assert_eq!(s.offset(), (4, 1));
+        assert_eq!(s.offset(), (6, WHEEL_STEP as u32));
         hwheel.kind = MouseKind::ScrollLeft;
         assert!(s.handle_wheel(hwheel, 2));
-        assert_eq!(s.offset(), (2, 1));
+        assert_eq!(s.offset(), (4, WHEEL_STEP as u32));
         assert!(!s.handle_mouse(Rect::new(30, 30, 5, 5), wheel));
 
         assert!(s.scroll_to(30, 10));

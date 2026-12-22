@@ -1041,31 +1041,32 @@ impl TableState {
             }
         }
 
-        // Wheel scrolling anywhere inside the table.
+        // Wheel scrolling anywhere inside the table (3 rows / columns per
+        // notch).
         if layout.area.contains(event.x, event.y) {
             match event.kind {
                 MouseKind::ScrollUp => {
                     let changed = if event.shift {
-                        self.scroll_h_by(-1)
+                        self.scroll_h_by(-ScrollState::WHEEL_STEP)
                     } else {
-                        self.scroll.scroll_by(-1)
+                        self.scroll.scroll_by(-ScrollState::WHEEL_STEP)
                     };
                     return changed.then_some(TableEvent::Scrolled);
                 }
                 MouseKind::ScrollDown => {
                     let changed = if event.shift {
-                        self.scroll_h_by(1)
+                        self.scroll_h_by(ScrollState::WHEEL_STEP)
                     } else {
-                        self.scroll.scroll_by(1)
+                        self.scroll.scroll_by(ScrollState::WHEEL_STEP)
                     };
                     return changed.then_some(TableEvent::Scrolled);
                 }
                 MouseKind::ScrollLeft => {
-                    let changed = self.scroll_h_by(-1);
+                    let changed = self.scroll_h_by(-ScrollState::WHEEL_STEP);
                     return changed.then_some(TableEvent::Scrolled);
                 }
                 MouseKind::ScrollRight => {
-                    let changed = self.scroll_h_by(1);
+                    let changed = self.scroll_h_by(ScrollState::WHEEL_STEP);
                     return changed.then_some(TableEvent::Scrolled);
                 }
                 _ => {}
@@ -1853,7 +1854,7 @@ mod tests {
         assert!(!layout.hbar.is_empty());
         assert!(table.h_scroll_max() > 0);
 
-        // Vertical wheel scrolls rows.
+        // Vertical wheel scrolls rows by the unified 3-row step.
         let wheel = MouseEvent {
             x: 2,
             y: 3,
@@ -1868,9 +1869,9 @@ mod tests {
             wheel_y: 0,
         };
         assert_eq!(table.handle_mouse(area, wheel), Some(TableEvent::Scrolled));
-        assert_eq!(table.row_offset(), 1);
+        assert_eq!(table.row_offset(), 3);
 
-        // Shift+wheel scrolls columns.
+        // Shift+wheel scrolls columns by 3.
         let shift_wheel = MouseEvent {
             shift: true,
             ..wheel
@@ -1879,8 +1880,8 @@ mod tests {
             table.handle_mouse(area, shift_wheel),
             Some(TableEvent::Scrolled)
         );
-        assert_eq!(table.h_scroll(), 1);
-        // Horizontal wheel scrolls columns without Shift.
+        assert_eq!(table.h_scroll(), 3);
+        // Horizontal wheel scrolls columns without Shift by 3.
         let right_wheel = MouseEvent {
             kind: MouseKind::ScrollRight,
             ..wheel
@@ -1889,7 +1890,7 @@ mod tests {
             table.handle_mouse(area, right_wheel),
             Some(TableEvent::Scrolled)
         );
-        assert_eq!(table.h_scroll(), 2);
+        assert_eq!(table.h_scroll(), 6);
         let left_wheel = MouseEvent {
             kind: MouseKind::ScrollLeft,
             ..wheel
@@ -1898,7 +1899,17 @@ mod tests {
             table.handle_mouse(area, left_wheel),
             Some(TableEvent::Scrolled)
         );
-        assert_eq!(table.h_scroll(), 1);
+        assert_eq!(table.h_scroll(), 3);
+        // Wheel up scrolls back by 3 rows.
+        let up_wheel = MouseEvent {
+            kind: MouseKind::ScrollUp,
+            ..wheel
+        };
+        assert_eq!(
+            table.handle_mouse(area, up_wheel),
+            Some(TableEvent::Scrolled)
+        );
+        assert_eq!(table.row_offset(), 0);
 
         // Scrollbar click jumps and drag updates.
         let vclick = mouse_click(layout.vbar.x, layout.vbar.bottom() - 1, false, 1);

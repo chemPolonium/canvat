@@ -273,8 +273,8 @@ pub use theme::{Theme, ThemePalette};
 pub use tooltip::{TooltipState, TooltipStyle};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{
-    ButtonState, CheckboxState, ControlStyle, ListState, ProgressOptions, ProgressState,
-    RadioGroupState, ScrollAreaState, ScrollState, SliderState, SwitchState, TabsState,
+    ButtonState, CheckboxState, ControlStyle, ListEvent, ListState, ProgressOptions, ProgressState,
+    RadioGroupState, ScrollAreaState, ScrollState, SliderState, SwitchState, TabsState, WHEEL_STEP,
 };
 
 #[cfg(all(feature = "window", windows))]

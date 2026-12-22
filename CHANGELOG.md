@@ -3,6 +3,31 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.3
+
+### Added
+- **Unified wheel step** (`canvat::WHEEL_STEP` / `ScrollState::WHEEL_STEP` /
+  `ListState::WHEEL_STEP = 3` rows/columns per wheel notch).
+- **`ScrollState` mouse helpers**: `hit(rect, x, y) -> Option<usize>`,
+  `handle_wheel(MouseEvent) -> bool` (vertical `ScrollUp`/`ScrollDown` by 3
+  rows), and `handle_mouse(area, MouseEvent) -> bool` (area-gated wheel) for
+  stateless popup/document lists.
+- **`ListState` mouse control**: `ListEvent::{Scrolled, Selected(usize),
+  Activated(usize)}`, `handle_mouse(rect, MouseEvent) -> Option<ListEvent>`
+  (3-row wheel scrolling keeping the selection visible, left-click selection,
+  left double-click activation via `MouseEvent::clicks`), `handle_wheel`,
+  and `scroll_to` / `scroll_by` with clamping and selection visibility.
+
+### Changed
+- **Wheel scrolling is 3 rows/columns per notch across canvat list controls**:
+  `TableState` vertical wheel (3 rows), `Shift+wheel` / horizontal wheel
+  (3 columns), `CommandPaletteState` result-list wheel (3 rows, keeping the
+  selection visible), `ListState` wheel (3 rows), and `ScrollAreaState`
+  `handle_mouse` wheel default (`handle_wheel(event, step)` still accepts an
+  explicit step). `MenuState` keeps its 1-row context-menu wheel behavior.
+- Updated README/rustdoc and tests for the unified wheel step, list events and
+  ScrollAreaState default.
+
 ## v0.10.2
 
 ### Added

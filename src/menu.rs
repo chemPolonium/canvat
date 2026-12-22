@@ -1110,9 +1110,10 @@ impl CommandPaletteState {
     /// Handle mouse hover/click and wheel scrolling over the result list
     /// `rect`.
     ///
-    /// `ScrollUp`/`ScrollDown` scroll the list by one row and keep the
-    /// selection visible (the selection stays put while visible, and follows
-    /// the viewport edge when scrolling would hide it). Returns
+    /// `ScrollUp`/`ScrollDown` scroll the list by
+    /// [`ScrollState::WHEEL_STEP`](crate::ScrollState::WHEEL_STEP) rows (`3`)
+    /// and keep the selection visible (the selection stays put while visible,
+    /// and follows the viewport edge when scrolling would hide it). Returns
     /// [`PaletteOutcome::Changed`] only when the scroll offset or selection
     /// actually changed; events outside `rect` or at a scroll boundary return
     /// [`PaletteOutcome::Ignored`]. Hover (`Move`) and left click
@@ -1123,14 +1124,14 @@ impl CommandPaletteState {
         }
         match event.kind {
             MouseKind::ScrollUp => {
-                return if self.scroll_results(-1) {
+                return if self.scroll_results(-ScrollState::WHEEL_STEP) {
                     PaletteOutcome::Changed
                 } else {
                     PaletteOutcome::Ignored
                 };
             }
             MouseKind::ScrollDown => {
-                return if self.scroll_results(1) {
+                return if self.scroll_results(ScrollState::WHEEL_STEP) {
                     PaletteOutcome::Changed
                 } else {
                     PaletteOutcome::Ignored
@@ -1659,49 +1660,41 @@ mod tests {
         );
         assert_eq!(palette.selected(), 0);
 
-        // Scroll down one row: offset moves, selection 0 is pushed out and
-        // moves to the first enabled visible row (offset 1 -> selection 1).
+        // Scroll down one wheel notch scrolls 3 rows: offset moves 0 -> 3;
+        // selection 0 is pushed out and moves to the first enabled visible
+        // row (3).
         assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Changed);
-        assert_eq!(palette.scroll_offset(), 1);
-        assert_eq!(palette.selected(), 1);
+        assert_eq!(palette.scroll_offset(), 3);
+        assert_eq!(palette.selected(), 3);
         let vp = palette.viewport() as usize;
         assert!(palette.scroll_offset() <= palette.selected());
         assert!(palette.selected() < palette.scroll_offset() + vp);
 
-        // Scroll again: selection 1 falls out and skips disabled row 2,
-        // landing on the first enabled visible row (3).
+        // Scroll again: offset clamps to max 5 and selection moves to the
+        // first enabled visible row (5).
         assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Changed);
-        assert_eq!(palette.scroll_offset(), 2);
-        assert_eq!(palette.selected(), 3);
+        assert_eq!(palette.scroll_offset(), 5);
+        assert_eq!(palette.selected(), 5);
         assert!(palette.scroll_offset() <= palette.selected());
         assert!(palette.selected() < palette.scroll_offset() + vp);
 
-        // Scrolling while selection remains visible keeps selection unchanged.
-        assert_eq!(
-            palette.handle_mouse(rect, mouse(6, 3, MouseKind::ScrollDown)),
-            PaletteOutcome::Changed
-        );
-        assert_eq!(palette.scroll_offset(), 3);
-        assert_eq!(palette.selected(), 3);
-
         // Hit the bottom scroll boundary -> Ignored.
-        while palette.scroll_offset() < 5 {
-            assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Changed);
-        }
-        assert_eq!(palette.scroll_offset(), 5);
         assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Ignored);
         assert_eq!(palette.scroll_offset(), 5);
 
-        // Scroll up back to the top; selection follows only when pushed out.
+        // Scroll up 3 rows: offset 5 -> 2; selection 5 is pushed out and
+        // moves to the last enabled visible row (4, skipping disabled 2).
         let up = mouse(6, 3, MouseKind::ScrollUp);
         assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Changed);
-        assert_eq!(palette.scroll_offset(), 4);
+        assert_eq!(palette.scroll_offset(), 2);
+        assert_eq!(palette.selected(), 4);
         assert!(palette.scroll_offset() <= palette.selected());
         assert!(palette.selected() < palette.scroll_offset() + vp);
-        while palette.scroll_offset() > 0 {
-            assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Changed);
-        }
+        // Scroll up again: offset 2 -> 0; selection moves to last enabled
+        // visible row (1).
+        assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Changed);
         assert_eq!(palette.scroll_offset(), 0);
+        assert_eq!(palette.selected(), 1);
         assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Ignored);
         assert!(palette.scroll_offset() <= palette.selected());
         assert!(palette.selected() < palette.scroll_offset() + vp);

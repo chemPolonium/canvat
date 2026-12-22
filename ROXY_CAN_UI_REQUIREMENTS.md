@@ -48,6 +48,25 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：统一列表滚轮步长与 ListState 鼠标控件（基于 v0.10.3）
+
+- 公开常量 `canvat::WHEEL_STEP = 3`（同 `ScrollState::WHEEL_STEP` /
+  `ListState::WHEEL_STEP`）：列表 / 表格 / 命令面板统一每格 3 行或 3 列。
+- `ScrollState` 新增 `hit(rect, x, y) -> Option<usize>`、
+  `handle_wheel(MouseEvent) -> bool`、`handle_mouse(area, MouseEvent) -> bool`
+  （仅指针位于 `area` 内时处理 `ScrollUp`/`ScrollDown`，每次 3 行），无选中态
+  的弹窗列表可直接调用，不再手写 `match ScrollUp/ScrollDown` 与
+  `scroll_by(±3)`。
+- `ListState` 新增 `ListEvent::{Scrolled, Selected(usize), Activated(usize)}`、
+  `handle_mouse(rect, MouseEvent) -> Option<ListEvent>`（滚轮 3 行并保持
+  `selected` 可见、左键单击选中、`clicks >= 2` 双击激活）、
+  `handle_wheel(MouseEvent) -> bool`、`scroll_to(offset)` / `scroll_by(delta)`
+  （夹取偏移并把 `selected` 调整到可见范围）。
+- `TableState` 垂直滚轮 3 行、`Shift+滚轮` / 横向滚轮 3 列；
+  `CommandPaletteState` 列表滚轮 3 行并保持选中项可见；
+  `ScrollAreaState::handle_mouse` 默认滚轮步长改为 3（`handle_wheel(event,
+  step)` 仍可显式指定步长）；`MenuState` 保持菜单每格 1 项。
+
 ## 2026-12-22：CommandPaletteState 滚轮与 input_mut 重过滤（基于 v0.10.2）
 
 - `CommandPaletteState::handle_mouse(rect, event)` 在列表 `rect` 内支持
