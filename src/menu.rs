@@ -264,6 +264,17 @@ impl MenuState {
         if self.open { self.close() } else { self.open() }
     }
 
+    /// Clear the current highlight without closing the menu. Returns `true`
+    /// if an item was highlighted. Useful after opening a menu via
+    /// [`MenuState::open`] when the host wants no initial highlight (for
+    /// example top-menu-bar hover switching); the next `Key::Down` starts at
+    /// the first enabled action.
+    pub fn clear_highlight(&mut self) -> bool {
+        let had = self.highlighted.is_some();
+        self.highlighted = None;
+        had
+    }
+
     fn move_highlight(&mut self, delta: i32) -> bool {
         let n = self.items.len();
         if n == 0 {
@@ -1542,6 +1553,30 @@ mod tests {
                 .contains("Action 11")
         });
         assert!(last_visible);
+    }
+
+    #[test]
+    fn menu_open_highlights_then_clear_highlight_and_down_restarts() {
+        let mut menu = MenuState::new(vec![
+            MenuItem::section("Group"),
+            MenuItem::action("First"),
+            MenuItem::action("Second"),
+        ]);
+        assert!(menu.open());
+        assert_eq!(menu.highlighted(), Some(1));
+        assert!(menu.clear_highlight());
+        assert_eq!(menu.highlighted(), None);
+        assert!(!menu.clear_highlight());
+        // Keyboard Down starts again at the first enabled action.
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(1));
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(2));
+
+        // open() itself keeps its original first-enabled highlight behavior.
+        let mut menu2 = MenuState::new(sample_items());
+        assert!(menu2.open());
+        assert_eq!(menu2.highlighted(), Some(0));
     }
 
     #[test]

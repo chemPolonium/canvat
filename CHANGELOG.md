@@ -3,6 +3,16 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.13
+
+### Added
+- **`MenuState::clear_highlight()`**: clears the current highlight without
+  closing the menu and returns `true` if an item was highlighted. Allows hosts
+  that open/switch dropdowns on hover to call `open()` and then clear the
+  initial first-item highlight; `open()` behavior is unchanged and the next
+  `Key::Down` still highlights the first enabled action. Added unit test
+  `menu_open_highlights_then_clear_highlight_and_down_restarts`.
+
 ## v0.10.12
 
 ### Fixed
