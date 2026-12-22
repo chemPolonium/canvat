@@ -2002,6 +2002,8 @@ fn table_style() -> TableStyle {
         selected_cell_style: Style::new().fg(AMBER).bg(ROW_SEL).bold().underline(),
         scrollbar_track_style: Style::new().fg(DIM).bg(TABLE_BG),
         scrollbar_thumb_style: Style::new().fg(CYAN).bg(TABLE_BG).bold(),
+        vertical_lines: true,
+        vertical_line: Line::thin(BORDER),
     }
 }
 

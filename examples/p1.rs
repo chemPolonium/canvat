@@ -965,6 +965,8 @@ fn table_style() -> TableStyle {
         selected_cell_style: st(AMBER).bg(Color::hex(0x1D4468)).bold().underline(),
         scrollbar_track_style: st(DIM).bg(TABLE_BG),
         scrollbar_thumb_style: st(CYAN).bg(TABLE_BG).bold(),
+        vertical_lines: true,
+        vertical_line: Line::thin(BORDER),
     }
 }
 

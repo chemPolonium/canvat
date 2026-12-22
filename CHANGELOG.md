@@ -3,6 +3,24 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.5
+
+### Added
+- **Table vertical column rules**: `TableStyle` gains `vertical_lines: bool`
+  (default `true`) and `vertical_line: Line` (default
+  `Line::thin(Color::Reset)`; `Theme::dark()` / `Theme::light()` use
+  `Line::thin(palette.border_soft)`). `TableState::render_vertical_lines`
+  draws the left/right table edges and every visible column boundary on cell
+  boundaries through the boundary-rule layer (`View::vline`), spanning the
+  header and visible body rows, following fixed columns and continuous
+  horizontal-scroll clipping without covering scrollbar lanes. Rules never
+  occupy cells or change column widths/text positions.
+- `TableState::render_rows` and `TableState::render_header` call
+  `render_vertical_lines` automatically, so existing table renderers get
+  default-on vertical lines without changing call sites; set
+  `TableStyle::vertical_lines = false` to disable them. Updated examples,
+  `Theme`, README and tests (including rules-layer vs cell-layer assertions).
+
 ## v0.10.4
 
 ### Added

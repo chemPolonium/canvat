@@ -48,6 +48,27 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：表格竖向边界线（基于 v0.10.5）
+
+`TableStyle` 新增（`TableStyle::default()` 默认开启）：
+
+```rust
+pub struct TableStyle {
+    // ...existing fields...
+    pub vertical_lines: bool, // 默认 true
+    pub vertical_line: Line,  // 默认 Line::thin(Color::Reset)
+}
+```
+
+- `TableState::render_vertical_lines(view, &layout, &style)` 使用边界规则层
+  `View::vline` 在单元格边界绘制竖线，绝不打印 `│` 字符、不占列宽、不移动
+  文本；`render_rows` 与 `render_header` 会自动调用，现有调用点无需修改。
+- 绘制范围：表格左/右边缘 + 每个可见列边界（含固定列与横向滚动裁剪后的
+  可见边界），纵向覆盖表头与可见数据 body 行，不到纵向滚动条车道。
+- 颜色/粗细：`vertical_line: Line` 可配颜色与 1/2/3px 粗细；`Theme::dark()`
+  /`Theme::light()` 默认使用 `ThemePalette::border_soft` 的细线。
+- 关闭：设置 `TableStyle::vertical_lines = false` 即不绘制任何竖线。
+
 ## 2026-12-22：原生选择文件夹对话框 `SelectFolderDialog`（基于 v0.10.4）
 
 `roxy-can` Replay setup 的 “Add folder” 可用 `canvat::SelectFolderDialog`

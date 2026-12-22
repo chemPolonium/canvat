@@ -7,13 +7,16 @@
 //! [`TableState::render_rows`] / [`TableState::render_header`] /
 //! [`TableState::render_scrollbars`] helpers to draw only visible rows and
 //! columns (10,000+ rows are fine). [`TableStyle`] owns alternating row
-//! backgrounds (`row_style` / `row_alt_style`); selected rows override the
-//! stripe through `selected_row_style`.
+//! backgrounds (`row_style` / `row_alt_style`), selected row/cell styles and
+//! default-on vertical column/edge rules (`vertical_lines`,
+//! `vertical_line`) drawn on cell boundaries through the rule layer.
 
 use std::ops::Range;
 
 use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};
+use crate::color::Color;
+use crate::lines::Line;
 use crate::rect::{Align, Rect};
 use crate::scrollbar::ScrollbarStyle;
 use crate::style::{Mods, Style};
@@ -221,6 +224,15 @@ pub struct TableStyle {
     pub scrollbar_track_style: Style,
     /// Scrollbar thumb style (foreground color for the vector thumb).
     pub scrollbar_thumb_style: Style,
+    /// Draw vertical column/border rules on cell boundaries (default `true`).
+    /// Rules are drawn through the boundary-rule layer, never occupying cells
+    /// or changing column widths/text positions.
+    pub vertical_lines: bool,
+    /// Color and weight of vertical table rules when
+    /// [`TableStyle::vertical_lines`] is enabled. `TableStyle::default()` uses
+    /// `Line::thin(Color::Reset)`; [`Theme`](crate::Theme) presets use
+    /// `ThemePalette::border_soft`.
+    pub vertical_line: Line,
 }
 
 impl Default for TableStyle {
@@ -234,6 +246,8 @@ impl Default for TableStyle {
             selected_cell_style: Style::new().bold().underline(),
             scrollbar_track_style: Style::new().dim(),
             scrollbar_thumb_style: Style::new().bold(),
+            vertical_lines: true,
+            vertical_line: Line::thin(Color::Reset),
         }
     }
 }
@@ -1262,19 +1276,73 @@ impl TableState {
     /// its background as `Color::Reset` or use [`TableState::cell_style`] so
     /// the row background shows through.
     pub fn render_rows(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
-        if layout.area.is_empty() || layout.body.is_empty() {
+        if !layout.area.is_empty() && !layout.body.is_empty() {
+            for row in self.visible_rows() {
+                let Some(row_rect) = self.row_rect(layout, row) else {
+                    continue;
+                };
+                let row_style = self.row_style_for(row, style);
+                if row_style == Style::DEFAULT {
+                    continue;
+                }
+                let full_row = Rect::new(layout.area.x, row_rect.y, layout.area.w, row_rect.h);
+                view.fill_style(full_row, row_style);
+            }
+        }
+        self.render_vertical_lines(view, layout, style);
+    }
+
+    /// Draw vertical column and table-edge rules on cell boundaries using the
+    /// boundary-rule layer (`View::vline`).
+    ///
+    /// When [`TableStyle::vertical_lines`] is enabled (default), rules are
+    /// drawn at the table's left/right edges and at every visible column
+    /// boundary, spanning the header and visible data-body rows. Fixed
+    /// columns, continuous horizontal scroll clipping and the scrollbar lanes
+    /// are respected (rules stay within the body/header width and never cover
+    /// the vertical scrollbar lane). Rules never occupy cells or change column
+    /// widths/text positions. [`TableState::render_rows`] and
+    /// [`TableState::render_header`] call this automatically; use this method
+    /// directly for custom table renderers that still want the built-in
+    /// vertical rules.
+    pub fn render_vertical_lines(
+        &self,
+        view: &mut View<'_>,
+        layout: &TableLayout,
+        style: &TableStyle,
+    ) {
+        if !style.vertical_lines || layout.area.is_empty() {
             return;
         }
-        for row in self.visible_rows() {
-            let Some(row_rect) = self.row_rect(layout, row) else {
+        let width = layout.body.w.max(layout.header.w);
+        if width == 0 {
+            return;
+        }
+        let (top, height) = match (!layout.header.is_empty(), !layout.body.is_empty()) {
+            (true, true) => (
+                layout.header.y,
+                layout.header.h.saturating_add(layout.body.h),
+            ),
+            (true, false) => (layout.header.y, layout.header.h),
+            (false, true) => (layout.body.y, layout.body.h),
+            (false, false) => return,
+        };
+        let left = layout.body.x;
+        let mut boundaries = vec![0u16, width];
+        for col in 0..self.columns.len() {
+            let Some((x, w)) = self.column_span(layout, col) else {
                 continue;
             };
-            let row_style = self.row_style_for(row, style);
-            if row_style == Style::DEFAULT {
-                continue;
-            }
-            let full_row = Rect::new(layout.area.x, row_rect.y, layout.area.w, row_rect.h);
-            view.fill_style(full_row, row_style);
+            let start = x.saturating_sub(left).min(width);
+            let end = x.saturating_add(w).saturating_sub(left).min(width);
+            boundaries.push(start);
+            boundaries.push(end);
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        let mut layer = view.region(Rect::new(left, top, width, height));
+        for dx in boundaries {
+            layer.vline(dx, 0, height, style.vertical_line);
         }
     }
 
@@ -1322,6 +1390,7 @@ impl TableState {
             let lx = rect.x.saturating_sub(layout.header.x);
             header.print_aligned(lx, 0, rect.w, &title, col_def.align, eff);
         }
+        self.render_vertical_lines(view, layout, style);
     }
 
     /// Render vertical and horizontal pixel-vector scrollbar lanes when
@@ -1954,6 +2023,137 @@ mod tests {
         assert!(sel.mods.contains(Mods::UNDERLINE));
         let other = table.cell_style(0, 1, plain, &style);
         assert!(other.mods.contains(Mods::REVERSED));
+    }
+
+    #[test]
+    fn table_vertical_lines_default_on_rules_layer_without_cell_changes() {
+        let columns = vec![
+            TableColumn::new("A", 6),
+            TableColumn::new("B", 6),
+            TableColumn::new("C", 6),
+        ];
+        let mut table = TableState::new(columns);
+        table.set_reserve_scrollbars(false);
+        table.set_row_count(3);
+        let area = Rect::new(0, 0, 18, 5);
+        let layout = table.layout(area);
+        assert_eq!(layout.header, Rect::new(0, 0, 18, 1));
+        assert_eq!(layout.body, Rect::new(0, 1, 18, 4));
+
+        let default_style = TableStyle::default();
+        assert!(default_style.vertical_lines);
+        assert_eq!(default_style.vertical_line, Line::thin(Color::Reset));
+
+        // Default style: rules layer gets vertical lines; cells are untouched.
+        let mut enabled = Buffer::new(18, 5);
+        {
+            let mut view = enabled.view();
+            table.render_rows(&mut view, &layout, &default_style);
+            table.render_header(&mut view, &layout, &default_style);
+            view.print(1, 1, "data", Style::new());
+        }
+        let line = Line::medium(Color::rgb(10, 20, 30));
+        let style = TableStyle {
+            vertical_lines: true,
+            vertical_line: line,
+            ..TableStyle::default()
+        };
+        let mut styled = Buffer::new(18, 5);
+        {
+            let mut view = styled.view();
+            table.render_rows(&mut view, &layout, &style);
+            table.render_header(&mut view, &layout, &style);
+            view.print(1, 1, "data", Style::new());
+        }
+        // Disabled: no rules at all, same cell layer as enabled.
+        let off = TableStyle {
+            vertical_lines: false,
+            ..style
+        };
+        let mut disabled = Buffer::new(18, 5);
+        {
+            let mut view = disabled.view();
+            table.render_rows(&mut view, &layout, &off);
+            table.render_header(&mut view, &layout, &off);
+            view.print(1, 1, "data", Style::new());
+        }
+
+        // Boundaries at table edges and every column boundary, spanning the
+        // header and visible data/body rows.
+        for x in [0, 6, 12, 18] {
+            for y in 0..5 {
+                assert_eq!(
+                    styled.vertical_rule(x, y),
+                    Some(line),
+                    "missing rule at ({x}, {y})"
+                );
+                assert_eq!(disabled.vertical_rule(x, y), None);
+            }
+        }
+        for x in [1, 5, 7, 11, 13, 17] {
+            for y in 0..5 {
+                assert_eq!(styled.vertical_rule(x, y), None);
+            }
+        }
+
+        // Rules are boundary geometry, not inserted glyph columns: cell
+        // contents/styles and column widths/positions are identical.
+        for y in 0..5 {
+            for x in 0..18 {
+                assert_ne!(styled.cell(x, y).ch, '│');
+                assert_eq!(enabled.cell(x, y).ch, disabled.cell(x, y).ch);
+                assert_eq!(enabled.cell(x, y).style, disabled.cell(x, y).style);
+            }
+        }
+        assert_eq!(styled.cell(1, 1).ch, 'd');
+        assert_eq!(styled.cell(1, 1).style, disabled.cell(1, 1).style);
+        assert_eq!(styled.cell(0, 0).ch, 'A');
+        assert_eq!(
+            table.columns().iter().map(|c| c.width).collect::<Vec<_>>(),
+            vec![6, 6, 6]
+        );
+        // Custom rule style is respected by the rules layer.
+        assert_eq!(enabled.vertical_rule(6, 0), Some(Line::thin(Color::Reset)));
+    }
+
+    #[test]
+    fn table_vertical_lines_follow_fixed_columns_and_horizontal_scroll() {
+        let columns = (0..4)
+            .map(|i| TableColumn::new(format!("C{i}"), 10))
+            .collect();
+        let mut table = TableState::new(columns);
+        table.set_reserve_scrollbars(false);
+        table.set_fixed_columns(1);
+        table.set_row_count(2);
+        let area = Rect::new(0, 0, 30, 4);
+        table.layout(area);
+        assert!(table.scroll_h_by(4));
+        let layout = table.layout(area);
+        let style = TableStyle {
+            vertical_lines: true,
+            vertical_line: Line::thick(Color::rgb(50, 60, 70)),
+            ..TableStyle::default()
+        };
+        let mut buf = Buffer::new(30, 4);
+        {
+            let mut view = buf.view();
+            table.render_rows(&mut view, &layout, &style);
+            table.render_header(&mut view, &layout, &style);
+        }
+        // Fixed column 0..10, scrolled columns clipped at 10..30:
+        // boundaries at 0, 10 (fixed edge), 16, 26, 30 (viewport edge).
+        for x in [0, 10, 16, 26, 30] {
+            for y in 0..4 {
+                assert_eq!(
+                    buf.vertical_rule(x, y),
+                    Some(style.vertical_line),
+                    "missing rule at ({x}, {y})"
+                );
+            }
+        }
+        for x in [4, 11, 20, 29] {
+            assert_eq!(buf.vertical_rule(x, 1), None);
+        }
     }
 
     #[test]

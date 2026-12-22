@@ -388,6 +388,8 @@ impl Theme {
                     .underline(),
                 scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
                 scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
+                vertical_lines: true,
+                vertical_line: Line::thin(p.border_soft),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -475,6 +477,8 @@ impl Theme {
                     .underline(),
                 scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
                 scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
+                vertical_lines: true,
+                vertical_line: Line::thin(p.border_soft),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -635,6 +639,8 @@ mod tests {
             assert_eq!(theme.table.scrollbar_track_style.fg, p.dim);
             assert_eq!(theme.table.scrollbar_thumb_style.fg, p.accent);
             assert_eq!(theme.table.scrollbar_thumb_style.bg, p.table_row);
+            assert!(theme.table.vertical_lines);
+            assert_eq!(theme.table.vertical_line, Line::thin(p.border_soft));
 
             // Dialog and danger buttons.
             assert_eq!(theme.dialog.background.bg, p.panel);
