@@ -395,15 +395,21 @@ impl TableState {
 
     /// Replace the row count (for example after filtering), clamping
     /// selection and scroll offset.
+    ///
+    /// Repeated calls with the same or a larger row count preserve the user's
+    /// current scroll position: only a selection that is actually clamped
+    /// (because its row no longer exists) is scrolled back into view.
     pub fn set_row_count(&mut self, len: usize) {
         self.rows_len = len;
         self.scroll.set_len(len);
+        let mut selection_clamped = false;
         if len == 0 {
-            self.selected_row = None;
+            selection_clamped = self.selected_row.take().is_some();
         } else if self.selected_row.is_some_and(|r| r >= len) {
             self.selected_row = Some(len - 1);
+            selection_clamped = true;
         }
-        if let Some(r) = self.selected_row {
+        if selection_clamped && let Some(r) = self.selected_row {
             self.scroll.ensure_visible(r);
         }
     }
@@ -2088,6 +2094,66 @@ mod tests {
         table.layout(area);
         assert_eq!(table.row_offset(), 0);
         assert_eq!(table.selected_row(), Some(2));
+    }
+
+    #[test]
+    fn selected_row_not_pinned_by_repeated_set_row_count() {
+        let columns: Vec<TableColumn> = (0..4)
+            .map(|i| TableColumn::new(format!("Col{i}"), 8))
+            .collect();
+        let mut table = TableState::new(columns);
+        table.set_row_count(100);
+        let area = Rect::new(0, 0, 24, 8);
+        table.layout(area);
+        assert!(table.select_row(2));
+        table.layout(area);
+
+        // Wheel the selected row out of view.
+        let wheel = MouseEvent {
+            x: 2,
+            y: 3,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::ScrollDown,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        for _ in 0..20 {
+            table.handle_mouse(area, wheel);
+        }
+        let offset = table.row_offset();
+        assert!(offset > 2);
+        assert!(!table.visible_rows().contains(&2));
+        assert_eq!(table.selected_row(), Some(2));
+
+        // Same/larger row-count updates (e.g. live Trace stream) must not
+        // snap back to the selected row.
+        table.set_row_count(100);
+        assert_eq!(table.row_offset(), offset);
+        assert_eq!(table.selected_row(), Some(2));
+        table.set_row_count(150);
+        assert_eq!(table.row_offset(), offset);
+        assert_eq!(table.selected_row(), Some(2));
+
+        // Shrinking so the selected row is clipped clamps the selection and
+        // ensures the clamped row is visible.
+        assert!(table.select_row(80));
+        table.scroll_rows_to(0);
+        assert!(!table.visible_rows().contains(&80));
+        table.set_row_count(50);
+        assert_eq!(table.selected_row(), Some(49));
+        assert!(table.visible_rows().contains(&49));
+        assert!(table.row_offset() <= 49);
+        assert!(49 < table.row_offset() + table.scroll().viewport() as usize);
+
+        // Empty row count clears selection.
+        table.set_row_count(0);
+        assert_eq!(table.selected_row(), None);
+        assert_eq!(table.row_offset(), 0);
     }
 
     #[test]

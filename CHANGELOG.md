@@ -3,6 +3,18 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.9
+
+### Fixed
+- **`TableState::set_row_count` no longer pins scrolling to the selected
+  row**: it still updates the row count/scroll length, clears selection when
+  `len == 0`, and clamps a selected row that is now out of range, but only
+  calls `ensure_visible` when the selection was actually clamped. Repeated
+  calls with the same or a larger row count (for example while a live Trace
+  stream grows each frame) preserve the user's wheel/scrollbar offset even
+  when the selected row has been scrolled out of view. Added regression test
+  `selected_row_not_pinned_by_repeated_set_row_count`.
+
 ## v0.10.8
 
 ### Added
