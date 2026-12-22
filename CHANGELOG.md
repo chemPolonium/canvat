@@ -3,6 +3,18 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.10
+
+### Added
+- **Cross-column row text rect**: `TableState::row_span_rect(&self, layout: &TableLayout, row: usize) -> Option<Rect>`
+  returns the full visible-body-width rectangle for a visible data row (same
+  geometry as `row_rect`), intended for rendering expanded/detail rows (for
+  example Trace signal sub-rows) as one text line across fixed and scrolled
+  visible columns. It respects vertical scroll/row height/body clipping,
+  excludes the vertical and horizontal scrollbar lanes, and returns `None`
+  for hidden rows. Added tests for fixed columns, horizontal scrolling,
+  scrollbar-lane exclusion, row height and hidden rows.
+
 ## v0.10.9
 
 ### Fixed

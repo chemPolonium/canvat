@@ -48,6 +48,30 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：TableState 跨列整行文本矩形 `row_span_rect`（基于 v0.10.10）
+
+展开的信号子行可调用：
+
+```rust
+if let Some(rect) = table.row_span_rect(&layout, row) {
+    view.print_clipped(
+        rect.x,
+        rect.y,
+        rect.w,
+        &format!("  ↳ {}  {}  raw {}  label ...", signal, value, raw),
+        style,
+    );
+}
+```
+
+- 返回该可数据行横跨当前可见数据列的整行 `Rect`（从 `layout.body.x`
+  到 `layout.body.right()`，即 `body.w` 全宽）：覆盖可见固定列与横向滚动
+  裁剪后的可滚列，遵循 `set_row_height`/纵向滚动/body 底部裁剪。
+- 不包含纵向滚动条车道 `layout.vbar` 与横向滚动条 `layout.hbar`；
+  不可见/越界行返回 `None`。
+- 与现有 `TableState::row_rect` 几何一致；无需通用合并单元格网格或修改
+  `TableColumn`/命中测试，应用自绘文本即可。
+
 ## 2026-12-22：窗口清屏/留白背景色（基于 v0.10.8）
 
 全屏/最大化时角色网格像素尺寸可能小于客户区，网格之外的剩余像素条现在用

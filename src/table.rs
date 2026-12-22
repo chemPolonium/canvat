@@ -862,6 +862,23 @@ impl TableState {
         (h > 0).then(|| Rect::new(layout.body.x, y, layout.body.w, h))
     }
 
+    /// Full-width rectangle for rendering a row as one cross-column text
+    /// region, for example an expanded detail/signal sub-row.
+    ///
+    /// This is the visible-body span equivalent of [`TableState::row_rect`]:
+    /// it starts at `layout.body.x` and covers the full `layout.body.w`,
+    /// spanning both visible fixed columns and the horizontally scrolled /
+    /// clipped scrollable viewport. It respects the current vertical scroll
+    /// offset, [`TableState::row_height`] and clipping at `layout.body.bottom`,
+    /// excludes the vertical scrollbar lane (`layout.vbar`) and horizontal
+    /// scrollbar lane (`layout.hbar`), and returns `None` for rows outside the
+    /// current visible range. Render text directly into this rect with
+    /// [`View::print_clipped`] / [`View::print_spans`] without computing
+    /// per-column cell rectangles.
+    pub fn row_span_rect(&self, layout: &TableLayout, row: usize) -> Option<Rect> {
+        self.row_rect(layout, row)
+    }
+
     /// Visible rectangle of data cell `(row, col)` (clipped at the body and
     /// horizontal viewport edges), or `None` if row/column is not visible.
     pub fn cell_rect(&self, layout: &TableLayout, row: usize, col: usize) -> Option<Rect> {
@@ -1645,6 +1662,61 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         }
+    }
+
+    #[test]
+    fn row_span_rect_spans_visible_columns_and_excludes_scrollbars() {
+        let columns: Vec<TableColumn> = (0..5)
+            .map(|i| TableColumn::new(format!("C{i}"), 10))
+            .collect();
+        let mut table = TableState::new(columns);
+        table.set_row_count(20);
+        table.set_fixed_columns(2);
+        let area = Rect::new(2, 3, 28, 7);
+        table.layout(area);
+        assert!(table.scroll_rows_by(2));
+        assert!(table.scroll_h_by(7));
+        let layout = table.layout(area);
+        assert!(!layout.body.is_empty());
+        assert!(!layout.vbar.is_empty());
+        assert!(!layout.hbar.is_empty());
+
+        let span = table.row_span_rect(&layout, 3).unwrap();
+        assert_eq!(span, table.row_rect(&layout, 3).unwrap());
+        assert_eq!(
+            span,
+            Rect::new(layout.body.x, layout.body.y + 1, layout.body.w, 1)
+        );
+        assert_eq!(span.x, area.x);
+        // Covers fixed + scrolled visible columns and stays out of scrollbar lanes.
+        assert_eq!(span.right(), layout.body.right());
+        assert!(span.right() <= layout.vbar.x);
+        assert!(span.bottom() <= layout.hbar.y);
+        let visible = table.visible_columns(&layout);
+        assert!(visible.len() >= 2);
+        let min_x = visible
+            .iter()
+            .filter_map(|&col| table.cell_rect(&layout, 3, col))
+            .map(|rect| rect.x)
+            .min()
+            .unwrap();
+        let max_right = visible
+            .iter()
+            .filter_map(|&col| table.cell_rect(&layout, 3, col))
+            .map(|rect| rect.right())
+            .max()
+            .unwrap();
+        assert_eq!(min_x, span.x);
+        assert_eq!(max_right, span.right());
+
+        // Hidden rows return None; row height is respected and clipped.
+        assert_eq!(table.row_span_rect(&layout, 0), None);
+        table.set_row_height(2);
+        table.scroll_rows_by(-2);
+        let layout = table.layout(area);
+        let span = table.row_span_rect(&layout, 0).unwrap();
+        assert_eq!(span.h, 2.min(layout.body.h));
+        assert_eq!(table.row_span_rect(&layout, 20), None);
     }
 
     #[test]
