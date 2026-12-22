@@ -48,6 +48,65 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：可复用像素矢量条原语（基于 v0.9.0）
+
+`roxy-can` 不再需要用字符格手工填充进度条或用字符字形近似滚动条：
+`canvat::BarStyle`（`src/bar.rs`）提供统一的方角像素矢量条原语，通过
+`View::vector` 在原生窗口 / 离屏 Direct2D 后端以亚字符（fractional cell）
+精度绘制，终端与 `--dump` 忽略矢量层（需保留字符回退）。
+
+```rust
+use canvat::{BarOrientation, BarSegment, BarStyle, Fill, Color, Style};
+
+// 公共样式：默认颜色与 ScrollbarStyle::default 一致；
+// from_styles 与 ScrollbarStyle::from_styles 使用相同的 Reset/DIM 规则。
+let bar = BarStyle::from_styles(
+    Style::new().fg(Color::hex(0x2E3A50)),
+    Style::new().fg(Color::hex(0x3DD68C)),
+);
+```
+
+- **Trace / 自定义纵向虚拟滚动条**：`BarStyle::draw_thumb(view, rect,
+  BarOrientation::Vertical, start, len)`，`start`/`len` 为车道内亚字符单位
+  （通常宽度 1 列）。`start`/`len` 会自动夹取到内层车道，`len <= 0.0`
+  只画轨道；可用 `.inset(0.25)` 在 1 列车道内绘制更细的滚动条，或用
+  `.end_padding(0.5)` 在两端留白。轨迹和滑块颜色直接取 `Fill`，无渐变、
+  无圆角。`ScrollState` / `ScrollAreaState` / `TableState` 的内置滚动条
+  已委托同一原语（`ScrollbarStyle` 公开 API 保持兼容）；若需要自定义
+  轨道/滑块配色，直接用 `BarStyle` 绘制自己的车道即可。
+- **Values 进度条 / 状态条**：`draw_progress(view, rect, orientation,
+  0.0..=1.0)`，或 `draw_progress_value(view, rect, orientation, value, max)`
+  （`0..=max` 自动夹取，非有限值按 0 处理），也可用独立函数
+  `progress_ratio(value, max)` 先换算。已有 `ProgressState` 可直接调用
+  `ProgressState::render_vector(view, rect, orientation, &BarStyle)`；
+  原来的 `ProgressState::render` / `ProgressOptions` 字符格渲染保留，
+  用于终端 / `--dump` 回退或需要居中百分比文字时。
+- **Replay / Simulation 总时长进度条与多段标记**：`BarStyle::draw_segments`
+  在轨道上按顺序绘制任意多个 `BarSegment::new(start, len, fill)`（亚字符
+  起点/长度，每段独立夹取到内层车道，不会超界），适合总时长进度、阶段
+  配色、事件标记或播放头叠加。例如：
+
+```rust
+let timeline = BarStyle::new(
+    Fill::new(Color::hex(0x182235)),
+    Fill::new(Color::hex(0x5AD2FF)),
+);
+timeline.draw_segments(
+    view,
+    Rect::new(x, y, width, 1),
+    BarOrientation::Horizontal,
+    &[
+        BarSegment::new(0.0, 12.5, Fill::new(Color::hex(0x3D7BFF))),
+        BarSegment::new(14.0, 9.25, Fill::new(Color::hex(0x3DD68C))),
+        BarSegment::new(25.0, 14.75, Fill::new(Color::hex(0xFFC857))),
+    ],
+);
+```
+
+- **注意**：矢量条仅由原生窗口/离屏 Direct2D 渲染；终端与 `--dump`
+  不会显示。保留现有字符回退（`ProgressState::render`、
+  `*_chars` 滚动条辅助）即可。示例见 `examples/vector_bar.rs`。
+
 ## 2026-12-21：Graphic 与表格补齐（基于 v0.7.0）
 
 评估对象：`roxy-can` 原生 Graphic 页与主面板表格。

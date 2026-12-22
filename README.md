@@ -11,7 +11,7 @@
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
-- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle` + `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
+- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle`（委托通用 `BarStyle` 像素矢量条原语）+ `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **代码编辑器**：`CodeEditorState` 提供字符网格优先的多行代码编辑：行号/断点/折叠 gutter、当前行、调试行/诊断行、语法高亮 span、搜索/替换、补全弹窗、函数签名提示、撤销/重做、自动缩进/括号配对、`Ctrl+/` 注释、移动/复制行、鼠标点击/拖拽/双击选词、滚轮滚动与 `reveal(line, col)`；语言能力通过 `CodeLanguage` trait 注入（`SimpleLanguage` 内置 C 类词法高亮与花括号折叠），`CodeEditorStyle::{dark, light}` 提供深浅配色，示例见 `examples/editor.rs`。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}`（`Opaque` 覆盖整个 bounds，`OpaqueLocal` / `.local()` 只覆盖图层自身 `layer.rect`，通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认全屏不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分隔线、禁用和 danger 项）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
@@ -512,6 +512,17 @@ if list.scrollbar_thumb().is_some() {
 
 滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`（终端后端映射 crossterm 横向滚动为 ±120）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，示例 `p1` / `roxy_like` 已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
 
+### 像素矢量条 `BarStyle`
+
+`BarStyle` 是通用、可复用的方角像素矢量条原语（`src/bar.rs`，通过 `View::vector` 绘制），统一覆盖进度条、滚动条滑块与多段条形图。几何全部使用**亚字符（fractional cell）浮点坐标**，原生窗口/离屏 Direct2D 后端按像素抗锯齿渲染，运动/缩放平滑不跳格；终端与 `--dump` 忽略矢量层（**仅矢量**），需要字符回退时使用 `ProgressState::render` 或 `*_chars` 辅助。
+
+- **方向**：`BarOrientation::{Horizontal, Vertical}`，两种方向共享同一套样式与几何代码。
+- **样式**：`BarStyle { track: Fill, fill: Fill, inset: f32, end_padding: f32 }`；`BarStyle::new(track, fill)` 或 `BarStyle::from_styles(track_style, fill_style)`（与 `ScrollbarStyle::from_styles` 相同的 `Reset`/`DIM` 规则）。默认颜色与 `ScrollbarStyle::default` 一致：半透明蓝灰轨道 + 不透明浅蓝填充。`inset` 在交叉轴两侧收缩（在 1 格宽车道内画更细的条），`end_padding` 在主轴向两端留白；无渐变、无圆角、无卡片装饰。`ScrollbarStyle::bar_style()` / `From<ScrollbarStyle> for BarStyle` 可转换。
+- **进度模式**：`draw_progress(view, rect, orientation, ratio)`（`ratio` 夹取到 `0.0..=1.0`，非有限值为 0）；`draw_progress_value(view, rect, orientation, value, max)`（与 `ProgressState` 相同的 `0..=max` 夹取语义）；独立辅助 `progress_ratio(value, max) -> f32`。`ProgressState::render_vector(view, rect, orientation, &BarStyle)` 可用 `ProgressState` 的比值绘制矢量条。
+- **滚动条/滑块模式**：`draw_thumb(view, rect, orientation, start, len)`，`start`/`len` 为相对车道起点的亚字符单位，自动夹取到内层车道；`len <= 0.0` 只画轨道，非有限值安全处理。
+- **多段模式**：`draw_segments(view, rect, orientation, &[BarSegment::new(start, len, fill)])` 在轨道上按顺序绘制任意多段（回放标记、阶段配色、播放头等），每段独立夹取、不会超出车道/图层范围。
+- **关系**：`ScrollbarStyle::draw_vertical` / `draw_horizontal` 已委托给 `BarStyle::draw_thumb`，因此 `ScrollState` / `ListState` / `ScrollAreaState` / `TableState` 内置滚动条都复用新原语，同时保持原有 `ScrollbarStyle` 公开 API 与行为向后兼容。`ProgressState` / `ProgressOptions` 字符格进度条保持可用，适合终端/`--dump` 或需要居中百分比文字的场景；像素平滑进度条用 `BarStyle`。示例见 `examples/vector_bar.rs`。
+
 ### 富文本与 Markdown
 
 `MarkdownDocument` 解析常用 Markdown 子集并由 `MarkdownStyle` 控制格式（标题、链接、粗体、斜体、代码、引用、列表、规则线）：
@@ -576,7 +587,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换，绘制 `[x]`/`[ ]` 与 `[ ON ]`/`[ OFF]` + 标签。
 - **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，绘制 `(*)` / `( )` 选项列。
 - **滑块** `SliderState`：支持单击/拖拽定位、方向键/PageUp/PageDown/Home/End、`set_value` / `set_ratio` / `increment`、`value()` / `ratio()`，绘制 `━` 填充、`●` 滑块与 `─` 轨道。
-- **进度条** `ProgressState` + `ProgressOptions`：`set_value` / `set_ratio`、`ratio()` / `percent()`、`render(view, rect, &ProgressOptions)`（可配置填充/轨道/文字样式、字符与居中百分比）。
+- **进度条** `ProgressState` + `ProgressOptions`：`set_value` / `set_ratio`、`ratio()` / `percent()`、`render(view, rect, &ProgressOptions)`（字符格填充/轨道/居中百分比，可配置字符与样式）；像素平滑矢量进度条使用 `BarStyle::draw_progress` / `draw_progress_value`，或 `ProgressState::render_vector(view, rect, orientation, &BarStyle)`，详见上文“像素矢量条 `BarStyle`”。
 - **标签页** `TabsState`：`new` / `set_tabs`、`selected` / `select` / `move_by`、`handle_key`、`hit`、`handle_mouse`、`render(view, rect, &ControlStyle)`。
 - **统一状态样式** `ControlStyle`：normal / hover / active / focused / disabled，`resolve` 按 disabled → active → hover → focused → normal 顺序解析。
 
@@ -678,7 +689,8 @@ src/
   menu.rs      MenuItem / MenuState / MenuBarState / CommandPaletteState
   overlay.rs   LayerStack 浮层栈、Backdrop/OverlayPolicy、place_overlay 定位
   markdown.rs  MarkdownDocument / MarkdownStyle / LinkRegion 富文本渲染
-  scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助
+  bar.rs       像素矢量条原语 BarStyle / BarOrientation / BarSegment（进度条/滚动条/多段条）
+  scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助（委托 BarStyle）
   theme.rs     Theme 高对比浅色/深色预设组合（含 backdrop/markdown）
   tooltip.rs   TooltipState 延迟换行 tooltip 与 overlay 集成
   split.rs     SplitState 可拖拽分栏/分隔条
@@ -706,6 +718,7 @@ examples/
   p1.rs        P1 交互原语验收工作台（分栏/tooltip/二维滚动/字段/确认框）
   big_text.rs  大字图层演示（Fit/Stretch/CJK/背景/规则线覆盖）
   editor.rs    代码编辑器演示（语法高亮/折叠/断点/搜索/补全/签名）
+  vector_bar.rs 像素矢量条演示（进度条/多段回放时间轴/纵向滑块）
 assets/
   screenshot.png
   bilingual.png
@@ -718,7 +731,7 @@ assets/
 
 ## 已知限制与注意事项
 
-- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层（大字图层在终端后端回退为普通字符，在 `--dump` 中忽略）。内置滚动条默认使用传统矩形矢量样式，终端/`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助。
+- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层（大字图层在终端后端回退为普通字符，在 `--dump` 中忽略）。`BarStyle` 矢量条同样仅由原生窗口/离屏 Direct2D 后端渲染，终端/`--dump` 不显示；内置滚动条默认使用传统矩形矢量样式，终端/`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助，进度条可用 `ProgressState::render` 字符渲染。
 - 默认 viewbox 以字符格为单位；由于字符格通常不是正方形，默认坐标空间中的“圆”会被纵向拉伸。需要屏幕比例正确的圆形/曲线时，用 `vector_with_viewbox` 传入与像素宽高比匹配的 viewbox，或使用 `fill_ellipse`。
 - 矢量描边宽度 `Stroke::width` 为设备像素单位，不随 viewbox 缩放。
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。

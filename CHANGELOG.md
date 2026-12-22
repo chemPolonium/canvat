@@ -3,6 +3,35 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.9.0
+
+### Added
+- **Pixel-vector bar primitive** (`bar.rs`): `BarStyle` /
+  `BarOrientation::{Horizontal, Vertical}` / `BarSegment` draw square,
+  flat-filled vector bars through `View::vector` with fractional-cell
+  geometry (smooth at pixel resolution on the native Direct2D and off-screen
+  backends). Styles hold `track: Fill`, `fill: Fill`, cross-axis `inset` and
+  main-axis `end_padding` (no gradients or rounded chrome); defaults match
+  `ScrollbarStyle::default`. One implementation covers progress meters
+  (`draw_progress(ratio)`, `draw_progress_value(value, max)`, standalone
+  `progress_ratio`), scrollbar/drag thumbs (`draw_thumb(start, len)` in lane
+  cells), and multi-segment bars (`draw_segments(&[BarSegment])`, each segment
+  clamped independently to the inner lane). `BarStyle::from_styles` mirrors
+  `ScrollbarStyle::from_styles`. Added `ProgressState::render_vector` to draw
+  a progress state as a vector bar; `ProgressState::render` /
+  `ProgressOptions` remain the character-cell progress renderer for
+  terminal/`--dump` fallback. Bars are vector-only (ignored by terminal and
+  `--dump` backends). Added `examples/vector_bar.rs`.
+
+### Changed
+- **Scrollbar rendering delegates to `BarStyle`**: `ScrollbarStyle` now wraps
+  the shared bar primitive (`ScrollbarStyle::bar_style()`,
+  `From<ScrollbarStyle> for BarStyle`) and its `draw_vertical` /
+  `draw_horizontal` methods call `BarStyle::draw_thumb`. All built-in
+  `ScrollState` / `ListState` / `ScrollAreaState` / `TableState` scrollbars use
+  the new control while the existing `ScrollbarStyle` public API and behavior
+  stay backward compatible.
+
 ## v0.8.0
 
 ### Added

@@ -9,6 +9,7 @@
 use std::ops::Range;
 
 use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
+use crate::bar::{BarOrientation, BarStyle};
 use crate::buffer::{View, text_width};
 use crate::rect::{Align, Rect};
 use crate::scrollbar::ScrollbarStyle;
@@ -1973,6 +1974,14 @@ impl SliderState {
 }
 
 /// Progress bar state (a value in `0..=max`).
+///
+/// This is the character-cell progress control: [`ProgressState::render`]
+/// draws filled/track cells with glyphs and an optional centered percentage
+/// label, so it works in terminals and `--dump` output. For a pixel-smooth
+/// vector bar with fractional-cell fill and no glyph fallback, use
+/// [`BarStyle::draw_progress`] / [`BarStyle::draw_progress_value`], or call
+/// [`ProgressState::render_vector`] to render this state's ratio with a
+/// [`BarStyle`]. The vector bar is ignored by terminal/`--dump` backends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProgressState {
     max: f64,
@@ -2050,10 +2059,30 @@ impl ProgressState {
         (self.ratio() * 100.0).round().clamp(0.0, 100.0) as u16
     }
 
+    /// Draw this progress state as a pixel-vector [`BarStyle`] bar filling
+    /// `rect` in the given orientation.
+    ///
+    /// The ratio is derived from [`ProgressState::ratio`] (clamped to
+    /// `0.0..=1.0`) and passed to [`BarStyle::draw_progress`]. Bars are
+    /// vector-only and ignored by terminal/`--dump` backends; use
+    /// [`ProgressState::render`] for a character fallback there.
+    pub fn render_vector(
+        &self,
+        view: &mut View<'_>,
+        rect: Rect,
+        orientation: BarOrientation,
+        style: &BarStyle,
+    ) {
+        style.draw_progress(view, rect, orientation, self.ratio() as f32);
+    }
+
     /// Draw the progress bar filling `rect`. Filled cells use
     /// [`ProgressOptions::filled_char`] / `filled_style`, remaining cells use
     /// `track_char` / `track_style`, and the optional centered percentage uses
     /// `label_style`.
+    ///
+    /// This is the character-cell renderer (see [`ProgressState`] for how it
+    /// relates to the pixel-vector [`BarStyle`]).
     pub fn render(&self, view: &mut View<'_>, rect: Rect, options: &ProgressOptions) {
         if rect.is_empty() {
             return;
@@ -2717,6 +2746,29 @@ mod tests {
         }
         let row: String = (0..10).map(|x| buf.cell(x, 0).ch).collect();
         assert!(row.contains("50%"));
+
+        // Vector bar render helper uses the same ratio and draws a vector layer
+        // with track + fill ops.
+        let mut vbuf = Buffer::new(10, 3);
+        {
+            let mut v = vbuf.view();
+            p.render_vector(
+                &mut v,
+                Rect::new(0, 0, 10, 1),
+                BarOrientation::Horizontal,
+                &BarStyle::default(),
+            );
+            p.render_vector(
+                &mut v,
+                Rect::new(2, 0, 1, 3),
+                BarOrientation::Vertical,
+                &BarStyle::default(),
+            );
+        }
+        assert_eq!(vbuf.vectors().len(), 2);
+        assert_eq!(vbuf.vectors()[0].op_count(), 2);
+        assert_eq!(vbuf.vectors()[1].op_count(), 2);
+        assert_eq!(vbuf.cell(0, 0).ch, ' ');
     }
 
     #[test]

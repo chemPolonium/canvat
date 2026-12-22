@@ -29,12 +29,23 @@
 //!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
 //!   viewport/content on the native window backend; `*_chars` fallback
 //!   helpers draw character scrollbars for terminal/`--dump` output.
+//! * **Bar control** — [`BarStyle`] / [`BarOrientation`] / [`BarSegment`] draw
+//!   square pixel-vector bars (track + fractional-cell fill/thumb segments)
+//!   through [`View::vector`]: horizontal or vertical progress meters
+//!   (`draw_progress`, `draw_progress_value`, [`progress_ratio`]),
+//!   scrollbar-style thumbs (`draw_thumb`) and multi-segment bars
+//!   (`draw_segments`), with optional cross-axis `inset` and main-axis
+//!   `end_padding`. [`ScrollbarStyle`] delegates to this primitive. Bars are
+//!   vector-only; terminal/`--dump` output ignores them (use the character
+//!   helpers such as `ScrollState::draw_scrollbar_chars` or
+//!   [`ProgressState::render`] there).
 //! * **Controls** — [`ControlStyle`] (normal / hover / active / focused /
 //!   disabled) plus [`ButtonState`], [`CheckboxState`], [`SwitchState`],
 //!   [`RadioGroupState`], [`SliderState`], [`ProgressState`] /
 //!   [`ProgressOptions`] and [`TabsState`]: stateful controls with mouse
 //!   hover/click/drag and keyboard handling, hit testing and grid rendering
-//!   helpers (no retained widget tree).
+//!   helpers (no retained widget tree). [`ProgressState::render_vector`] draws
+//!   a progress state with a [`BarStyle`] vector bar.
 //! * **Splits & tooltips** — [`SplitState`] resizable two-pane dividers with
 //!   drag, double-click reset, keyboard resizing and collapse/expand;
 //!   [`TooltipState`] hover-delayed, wrapped tooltips placed on the overlay
@@ -177,6 +188,7 @@
 pub mod vector;
 
 pub mod app;
+pub mod bar;
 pub mod big_text;
 pub mod braille;
 pub mod buffer;
@@ -214,6 +226,7 @@ pub use app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
     RepaintHandle, RuntimeConfig, attach_parent_console,
 };
+pub use bar::{BarOrientation, BarSegment, BarStyle, progress_ratio};
 pub use big_text::{BigTextFit, BigTextLayer, BigTextOptions};
 pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};

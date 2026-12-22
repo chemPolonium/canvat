@@ -12,11 +12,16 @@
 //! fallback helpers on [`ScrollState`](crate::ScrollState),
 //! [`ListState`](crate::ListState), [`ScrollAreaState`](crate::ScrollAreaState)
 //! and [`TableState`](crate::TableState).
+//!
+//! [`ScrollbarStyle`] is a thin compatibility wrapper over the general
+//! [`BarStyle`](crate::BarStyle) primitive in [`crate::bar`]: its draw methods
+//! delegate to [`BarStyle::draw_thumb`](crate::BarStyle::draw_thumb) with
+//! [`BarOrientation`](crate::BarOrientation).
 
+use crate::bar::{BarOrientation, BarStyle};
 use crate::buffer::View;
-use crate::color::Color;
 use crate::rect::Rect;
-use crate::style::{Mods, Style};
+use crate::style::Style;
 use crate::vector::Fill;
 
 /// Style for pixel-vector scrollbars drawn by [`ScrollbarStyle`].
@@ -26,6 +31,10 @@ use crate::vector::Fill;
 /// bars (no rounded corners or inset slim track). The thumb length relative to
 /// the track is computed by the scroll state as `viewport / content` (or
 /// `rows / total_rows` for lists/tables).
+///
+/// Drawing delegates to [`BarStyle`] / [`BarOrientation`]; use [`BarStyle`]
+/// directly for progress meters, multi-segment bars, or slim tracks with
+/// `inset` / `end_padding`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarStyle {
     /// Track rectangle fill.
@@ -36,9 +45,10 @@ pub struct ScrollbarStyle {
 
 impl Default for ScrollbarStyle {
     fn default() -> Self {
+        let bar = BarStyle::default();
         Self {
-            track: Fill::new(Color::rgb(70, 86, 108)).alpha(0.65),
-            thumb: Fill::new(Color::rgb(126, 176, 232)),
+            track: bar.track,
+            thumb: bar.fill,
         }
     }
 }
@@ -55,24 +65,17 @@ impl ScrollbarStyle {
     /// falls back to the default vector track/thumb colors, `DIM` reduces
     /// opacity, and the track uses the default translucent opacity.
     pub fn from_styles(track: Style, thumb: Style) -> Self {
-        let default = Self::default();
+        let bar = BarStyle::from_styles(track, thumb);
         Self {
-            track: Self::fill_from_style(track, default.track, default.track.alpha),
-            thumb: Self::fill_from_style(thumb, default.thumb, default.thumb.alpha),
+            track: bar.track,
+            thumb: bar.fill,
         }
     }
 
-    fn fill_from_style(style: Style, fallback: Fill, default_alpha: f32) -> Fill {
-        let color = if style.fg != Color::Reset {
-            style.fg
-        } else {
-            fallback.color
-        };
-        let mut alpha = default_alpha.clamp(0.0, 1.0);
-        if style.mods.contains(Mods::DIM) {
-            alpha = (alpha * 0.72).clamp(0.0, 1.0);
-        }
-        Fill::new(color).alpha(alpha)
+    /// Convert this scrollbar style to the underlying [`BarStyle`] (no inset
+    /// or end padding).
+    pub const fn bar_style(&self) -> BarStyle {
+        BarStyle::new(self.track, self.thumb)
     }
 
     /// Draw a traditional rectangular vertical scrollbar in `rect` (normally
@@ -81,25 +84,8 @@ impl ScrollbarStyle {
     /// (both in fractional cells so it glides smoothly at pixel resolution).
     /// `size <= 0.0` draws only the track.
     pub fn draw_vertical(&self, view: &mut View<'_>, rect: Rect, start: f32, size: f32) {
-        if rect.is_empty() {
-            return;
-        }
-        let lane_w = rect.w as f32;
-        let lane_h = rect.h as f32;
-        let mut canvas = view.vector(rect);
-        if self.track.alpha > 0.0 {
-            canvas.fill_rect(0.0, 0.0, lane_w, lane_h, self.track);
-        }
-        let size = if size.is_finite() {
-            size.clamp(0.0, lane_h)
-        } else {
-            0.0
-        };
-        if self.thumb.alpha > 0.0 && size > 0.0 {
-            let start = if start.is_finite() { start } else { 0.0 };
-            let start = start.clamp(0.0, (lane_h - size).max(0.0));
-            canvas.fill_rect(0.0, start, lane_w, size, self.thumb);
-        }
+        self.bar_style()
+            .draw_thumb(view, rect, BarOrientation::Vertical, start, size);
     }
 
     /// Draw a traditional rectangular horizontal scrollbar in `rect`
@@ -108,25 +94,14 @@ impl ScrollbarStyle {
     /// width `size` (both in fractional cells). `size <= 0.0` draws only the
     /// track.
     pub fn draw_horizontal(&self, view: &mut View<'_>, rect: Rect, start: f32, size: f32) {
-        if rect.is_empty() {
-            return;
-        }
-        let lane_w = rect.w as f32;
-        let lane_h = rect.h as f32;
-        let mut canvas = view.vector(rect);
-        if self.track.alpha > 0.0 {
-            canvas.fill_rect(0.0, 0.0, lane_w, lane_h, self.track);
-        }
-        let size = if size.is_finite() {
-            size.clamp(0.0, lane_w)
-        } else {
-            0.0
-        };
-        if self.thumb.alpha > 0.0 && size > 0.0 {
-            let start = if start.is_finite() { start } else { 0.0 };
-            let start = start.clamp(0.0, (lane_w - size).max(0.0));
-            canvas.fill_rect(start, 0.0, size, lane_h, self.thumb);
-        }
+        self.bar_style()
+            .draw_thumb(view, rect, BarOrientation::Horizontal, start, size);
+    }
+}
+
+impl From<ScrollbarStyle> for BarStyle {
+    fn from(style: ScrollbarStyle) -> Self {
+        style.bar_style()
     }
 }
 
@@ -134,6 +109,7 @@ impl ScrollbarStyle {
 mod tests {
     use super::*;
     use crate::buffer::Buffer;
+    use crate::color::Color;
 
     #[test]
     fn vector_scrollbars_create_layers_and_clamped_thumb() {
@@ -181,5 +157,18 @@ mod tests {
         assert!(custom.track.alpha < default.track.alpha);
         assert_eq!(custom.thumb.color, Color::rgb(40, 50, 60));
         assert_eq!(custom.thumb.alpha, default.thumb.alpha);
+    }
+
+    #[test]
+    fn scrollbar_style_converts_to_bar_style() {
+        let style = ScrollbarStyle::new(
+            Fill::new(Color::rgb(1, 2, 3)),
+            Fill::new(Color::rgb(4, 5, 6)),
+        );
+        let bar: BarStyle = style.into();
+        assert_eq!(bar.track, style.track);
+        assert_eq!(bar.fill, style.thumb);
+        assert_eq!(bar.inset, 0.0);
+        assert_eq!(bar.end_padding, 0.0);
     }
 }
