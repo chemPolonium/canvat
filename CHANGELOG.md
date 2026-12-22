@@ -3,6 +3,22 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.8
+
+### Added
+- **Configurable window clear / letterbox background**: `WindowConfig::background(Color)`
+  (field `WindowConfig::background`, default `Color::Reset` = framework
+  default background) sets the initial color used to clear the full client
+  area, including pixel margins outside the whole-cell grid on
+  fullscreen/maximized/non-integer-fits. `Context::set_background_color(Color)`
+  updates it at runtime (dynamic light/dark theme switches); changing the
+  color invalidates frame history and triggers a full clear/redraw so exposed
+  margins never retain the old color. `Color::Reset` cells also resolve to this
+  color, and `RenderOptions::from_window_config` copies it. `Gfx` now bumps its
+  target generation on client pixel-size changes so fullscreen/maximized
+  resizes clear the newly exposed margins with the background color instead of
+  black. Default behavior (unset/`Color::Reset`) is unchanged.
+
 ## v0.10.7
 
 ### Changed

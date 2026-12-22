@@ -338,6 +338,8 @@ pub struct Context {
     pub(crate) clipboard: Option<String>,
     /// Pending pointer shape change requested by the application.
     pub(crate) cursor: Option<PointerShape>,
+    /// Pending window clear/letterbox background color change.
+    pub(crate) background: Option<crate::Color>,
     /// Pending fullscreen toggle requested by the application.
     pub(crate) fullscreen: Option<bool>,
     /// Pending window title change requested by the application.
@@ -360,6 +362,7 @@ impl Context {
             height,
             clipboard: None,
             cursor: None,
+            background: None,
             fullscreen: None,
             title: None,
             close_cancelled: false,
@@ -397,6 +400,23 @@ impl Context {
     #[allow(dead_code)]
     pub(crate) fn take_cursor(&mut self) -> Option<PointerShape> {
         self.cursor.take()
+    }
+
+    /// Request the window clear / letterbox background color used for pixels
+    /// outside the character grid when the client area is larger than the
+    /// whole-cell grid (for example fullscreen/maximized with a non-integer
+    /// cell fit). Cells whose background is `Color::Reset` also resolve to
+    /// this color when drawn by the native window backend. Changing it
+    /// triggers a full window repaint so no stale color remains at the
+    /// exposed edges; `Color::Reset` restores the framework default
+    /// background. Terminal backend ignores it.
+    pub fn set_background_color(&mut self, color: crate::Color) {
+        self.background = Some(color);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn take_background_color(&mut self) -> Option<crate::Color> {
+        self.background.take()
     }
 
     /// Request toggling borderless fullscreen mode (window backend; terminal

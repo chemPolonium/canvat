@@ -505,6 +505,12 @@ pub struct WindowConfig {
     /// Set to `false` to leave the process DPI awareness untouched and use
     /// `font_height` as raw physical pixels.
     pub dpi_aware: bool,
+    /// Initial window clear / letterbox background color used for pixels
+    /// outside the character grid (fullscreen/maximized/off-grid client area)
+    /// and as fallback for `Color::Reset` cells. Default `Color::Reset`
+    /// resolves to the framework default background. Can be changed at runtime
+    /// with [`Context::set_background_color`](crate::Context::set_background_color).
+    pub background: crate::Color,
 }
 
 impl WindowConfig {
@@ -532,6 +538,7 @@ impl WindowConfig {
             tick_rate: Duration::from_millis(100),
             wheel_lines_per_notch: 1.0,
             dpi_aware: true,
+            background: crate::Color::Reset,
         }
     }
 
@@ -628,6 +635,17 @@ impl WindowConfig {
         self.wheel_lines_per_notch = lines;
         self
     }
+
+    /// Set the initial window clear / letterbox background color used for
+    /// pixels outside the character grid when the client area is larger than
+    /// the whole-cell grid (fullscreen/maximized/window pixels not an exact
+    /// multiple of cells). `Color::Reset` (default) uses the framework
+    /// default background. Can be updated at runtime with
+    /// [`Context::set_background_color`](crate::Context::set_background_color).
+    pub fn background(mut self, color: crate::Color) -> Self {
+        self.background = color;
+        self
+    }
 }
 
 /// Options for off-screen rendering of a [`Buffer`] to an [`Image`].
@@ -684,9 +702,8 @@ impl RenderOptions {
         }
     }
 
-    /// Create options from a [`WindowConfig`] (font family/height/CJK sizing
-    /// and DPI-awareness flag; `dpi` defaults to 96 and background to the
-    /// framework default).
+    /// Create options from a [`WindowConfig`] (font family/height/CJK sizing,
+    /// DPI-awareness flag and background color; `dpi` defaults to 96).
     pub fn from_window_config(config: &WindowConfig) -> Self {
         Self {
             font_height: config.font_height,
@@ -695,7 +712,7 @@ impl RenderOptions {
             cjk_sizing: config.cjk_sizing,
             dpi: 96,
             dpi_aware: config.dpi_aware,
-            background: crate::Color::Reset,
+            background: config.background,
         }
     }
 
@@ -761,7 +778,7 @@ pub fn render_buffer(buffer: &Buffer, options: &RenderOptions) -> crate::Result<
         cjk_family: options.cjk_font_family.clone(),
         cjk_sizing: options.cjk_sizing,
     };
-    let gfx = Gfx::new(
+    let mut gfx = Gfx::new(
         options.font_height,
         options.dpi,
         options.dpi_aware,
@@ -782,10 +799,8 @@ pub fn render_buffer(buffer: &Buffer, options: &RenderOptions) -> crate::Result<
     let height = height as u32;
 
     let dib = OffscreenDib::new(width, height)?;
-    let background = match options.background {
-        crate::Color::Reset => DEFAULT_BG,
-        color => color.resolve(DEFAULT_BG),
-    };
+    let background = resolve_background(options.background);
+    gfx.set_background(background);
     {
         let props = D2D1_RENDER_TARGET_PROPERTIES {
             r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -957,7 +972,8 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         cjk_family: config.cjk_font_family.clone(),
         cjk_sizing: config.cjk_sizing,
     };
-    let gfx = Gfx::new(config.font_height, dpi, config.dpi_aware, font_options)?;
+    let mut gfx = Gfx::new(config.font_height, dpi, config.dpi_aware, font_options)?;
+    gfx.set_background(resolve_background(config.background));
     let cell_w = gfx.fonts.cell_w;
     let cell_h = gfx.fonts.cell_h;
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(ptr::null()) };
@@ -1832,6 +1848,7 @@ struct FrameHistory {
     metrics_gen: u64,
     width: u16,
     height: u16,
+    background: (u8, u8, u8),
     cells: Vec<Cell>,
     h_rules: Vec<Option<Line>>,
     v_rules: Vec<Option<Line>>,
@@ -1874,6 +1891,8 @@ struct Gfx {
     font_options: FontOptions,
     target: Option<Target>,
     target_size: (u32, u32),
+    /// Resolved window clear/letterbox background color.
+    background: (u8, u8, u8),
     /// Cached DirectWrite layouts keyed by text, per font variant
     /// (normal / bold / italic / bold-italic). Used for width-1 characters
     /// the primary face lacks (symbols, fallback text).
@@ -1949,6 +1968,7 @@ impl Gfx {
             font_options,
             target: None,
             target_size: (0, 0),
+            background: DEFAULT_BG,
             text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             cjk_text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             big_text_cache: RefCell::new(HashMap::new()),
@@ -1964,6 +1984,12 @@ impl Gfx {
             history: RefCell::new(FrameHistory::default()),
             prof_acc: RefCell::new(ProfAcc::default()),
         })
+    }
+
+    fn set_background(&mut self, background: (u8, u8, u8)) -> bool {
+        let changed = self.background != background;
+        self.background = background;
+        changed
     }
 
     #[inline]
@@ -2013,6 +2039,11 @@ impl Gfx {
             }
             if resize_failed {
                 self.target = None;
+            } else if self.target.is_some() {
+                // Pixel size changed (for example fullscreen/maximized off-grid
+                // client area): force a full clear + redraw so the exposed
+                // margins get the current window background color.
+                self.target_gen = self.target_gen.wrapping_add(1);
             }
         }
 
@@ -2068,6 +2099,7 @@ impl Gfx {
             || hist.metrics_gen != self.metrics_gen
             || hist.width != buf.width()
             || hist.height != buf.height()
+            || hist.background != self.background
         {
             return FramePlan::Full;
         }
@@ -2308,6 +2340,7 @@ impl Gfx {
         hist.metrics_gen = self.metrics_gen;
         hist.width = buf.width();
         hist.height = buf.height();
+        hist.background = self.background;
         let cells = buf.cells();
         if hist.cells.len() != cells.len() {
             hist.cells.resize(cells.len(), Cell::BLANK);
@@ -2400,7 +2433,7 @@ impl Gfx {
         let draw_result = match plan {
             FramePlan::Skip => Ok(()),
             FramePlan::Full => unsafe {
-                let clear = d2d_color(DEFAULT_BG, 1.0);
+                let clear = d2d_color(self.background, 1.0);
                 rt.Clear(Some(&clear));
                 self.draw_full(rt, brush, buf, cw, ch)
             },
@@ -2484,13 +2517,13 @@ impl Gfx {
             let len = row.len();
             let mut i = 0usize;
             while i < len {
-                let bg = effective_bg(row[i].style);
+                let bg = effective_bg(row[i].style, self.background);
                 let start = i;
                 i += 1;
-                while i < len && effective_bg(row[i].style) == bg {
+                while i < len && effective_bg(row[i].style, self.background) == bg {
                     i += 1;
                 }
-                if skip_default && bg == DEFAULT_BG {
+                if skip_default && bg == self.background {
                     continue;
                 }
                 self.set_brush_key(brush, bg, 1.0);
@@ -2725,7 +2758,7 @@ impl Gfx {
                 rt.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
             }
             if let Some(bg) = layer.options.background {
-                let bg = effective_bg(bg);
+                let bg = effective_bg(bg, self.background);
                 self.set_brush_key(brush, bg, 1.0);
                 unsafe { rt.FillRectangle(&clip_rect, brush) };
             }
@@ -3011,7 +3044,7 @@ impl Gfx {
                 rt.PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
             }
             if let Some(bg) = layer.options.background {
-                let bg = effective_bg(bg);
+                let bg = effective_bg(bg, self.background);
                 self.set_brush_key(brush, bg, 1.0);
                 unsafe { rt.FillRectangle(&text_rect, brush) };
             }
@@ -3524,11 +3557,20 @@ fn d2d_color(rgb: (u8, u8, u8), alpha: f32) -> D2D1_COLOR_F {
 
 /// Background color only (no foreground resolution, no dimming).
 #[inline]
-fn effective_bg(style: Style) -> (u8, u8, u8) {
+fn effective_bg(style: Style, background: (u8, u8, u8)) -> (u8, u8, u8) {
     if style.mods.contains(Mods::REVERSED) {
         style.fg.resolve(DEFAULT_FG)
     } else {
-        style.bg.resolve(DEFAULT_BG)
+        style.bg.resolve(background)
+    }
+}
+
+/// Resolve a configured background color, mapping `Color::Reset` to the
+/// framework default background.
+fn resolve_background(color: crate::Color) -> (u8, u8, u8) {
+    match color {
+        crate::Color::Reset => DEFAULT_BG,
+        color => color.resolve(DEFAULT_BG),
     }
 }
 
@@ -3651,6 +3693,14 @@ impl<A: App> WindowState<A> {
             self.cursor = shape;
             if !self.hwnd.is_null() {
                 self.apply_cursor();
+            }
+        }
+        if let Some(color) = self.ctx.take_background_color() {
+            let resolved = resolve_background(color);
+            if self.gfx.set_background(resolved) {
+                // History mismatch forces a full target clear with the new
+                // background, including exposed margins outside the grid.
+                self.mark_dirty();
             }
         }
         if let Some(enabled) = self.ctx.take_fullscreen()
@@ -4684,7 +4734,8 @@ mod tests {
             .state_path("window.state")
             .icon_path("app.ico")
             .icon_resource(7)
-            .wheel_lines_per_notch(2.5);
+            .wheel_lines_per_notch(2.5)
+            .background(crate::Color::rgb(12, 34, 56));
         assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
         assert_eq!(cfg.cjk_font_family.as_deref(), Some("SimHei"));
         assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
@@ -4706,6 +4757,7 @@ mod tests {
         );
         assert_eq!(cfg.icon_resource, Some(7));
         assert_eq!(cfg.wheel_lines_per_notch, 2.5);
+        assert_eq!(cfg.background, crate::Color::rgb(12, 34, 56));
         assert_eq!(CjkSizing::default(), CjkSizing::Fill);
         let defaults = WindowConfig::new("Test", 80, 24);
         assert!(defaults.font_family.is_none());
@@ -4719,6 +4771,7 @@ mod tests {
         assert!(defaults.icon_path.is_none());
         assert!(defaults.icon_resource.is_none());
         assert_eq!(defaults.wheel_lines_per_notch, 1.0);
+        assert_eq!(defaults.background, crate::Color::Reset);
     }
 
     #[test]
@@ -4881,7 +4934,8 @@ mod tests {
             .font_family("Cascadia Mono")
             .cjk_font_family("Microsoft YaHei")
             .cjk_sizing(CjkSizing::Natural)
-            .dpi_aware(false);
+            .dpi_aware(false)
+            .background(crate::Color::rgb(7, 8, 9));
         let copied = RenderOptions::from_window_config(&cfg);
         assert_eq!(copied.font_height, 18);
         assert_eq!(copied.font_family.as_deref(), Some("Cascadia Mono"));
@@ -4889,6 +4943,177 @@ mod tests {
         assert_eq!(copied.cjk_sizing, CjkSizing::Natural);
         assert_eq!(copied.dpi, 96);
         assert!(!copied.dpi_aware);
+        assert_eq!(copied.background, crate::Color::rgb(7, 8, 9));
+    }
+
+    #[test]
+    fn window_background_resolution_and_context_updates() {
+        use crate::style::Mods;
+        use crate::{Color, Style};
+
+        // Default Color::Reset resolves to the existing framework background.
+        assert_eq!(super::resolve_background(Color::Reset), super::DEFAULT_BG);
+        assert_eq!(
+            super::resolve_background(Color::rgb(12, 34, 56)),
+            (12, 34, 56)
+        );
+        // Cells with Reset bg take the window background; explicit cell
+        // backgrounds stay explicit (including reversed cells).
+        assert_eq!(
+            super::effective_bg(Style::new(), (12, 34, 56)),
+            (12, 34, 56)
+        );
+        assert_eq!(
+            super::effective_bg(Style::new().bg(Color::rgb(9, 8, 7)), (12, 34, 56)),
+            (9, 8, 7)
+        );
+        assert_eq!(
+            super::effective_bg(
+                Style::new()
+                    .fg(Color::rgb(1, 2, 3))
+                    .with_mods(Mods::REVERSED),
+                (12, 34, 56)
+            ),
+            (1, 2, 3)
+        );
+
+        // Context::set_background_color queues a runtime update; Reset is
+        // accepted and resolves to the default background.
+        let mut ctx = crate::app::Context::new(80, 24);
+        assert_eq!(ctx.take_background_color(), None);
+        ctx.set_background_color(Color::rgb(1, 2, 3));
+        assert_eq!(ctx.take_background_color(), Some(Color::rgb(1, 2, 3)));
+        assert_eq!(ctx.take_background_color(), None);
+        ctx.set_background_color(Color::Reset);
+        assert_eq!(ctx.take_background_color(), Some(Color::Reset));
+
+        // Runtime background change is detected by Gfx and invalidates the
+        // presented-frame history (forcing a full clear/redraw).
+        let mut gfx = super::Gfx::new(
+            16,
+            96,
+            true,
+            super::FontOptions {
+                family: None,
+                cjk_family: None,
+                cjk_sizing: CjkSizing::Fill,
+            },
+        )
+        .unwrap();
+        assert_eq!(gfx.background, super::DEFAULT_BG);
+        assert!(!gfx.set_background(super::DEFAULT_BG));
+        assert!(gfx.set_background((12, 34, 56)));
+        assert_eq!(gfx.background, (12, 34, 56));
+        let mut hist = super::FrameHistory::default();
+        assert_ne!(hist.background, gfx.background);
+        hist.background = gfx.background;
+        assert_eq!(hist.background, gfx.background);
+    }
+
+    #[test]
+    fn offscreen_clear_background_covers_area_larger_than_grid() {
+        use crate::{Buffer, Color};
+
+        let mut buf = Buffer::new(2, 1);
+        {
+            let mut view = buf.view();
+            view.fill_bg(view.rect(), Color::rgb(10, 20, 30));
+        }
+        let mut gfx = super::Gfx::new(
+            16,
+            96,
+            true,
+            super::FontOptions {
+                family: None,
+                cjk_family: None,
+                cjk_sizing: CjkSizing::Fill,
+            },
+        )
+        .unwrap();
+        let cw = gfx.fonts.cell_w.max(1) as u32;
+        let ch = gfx.fonts.cell_h.max(1) as u32;
+        let width = cw * 3;
+        let height = ch * 2;
+        let dib = super::OffscreenDib::new(width, height).unwrap();
+
+        let render_with_background = |gfx: &mut super::Gfx, background: Color| {
+            let background = super::resolve_background(background);
+            gfx.set_background(background);
+            let props = super::D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: super::D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: super::D2D1_PIXEL_FORMAT {
+                    format: super::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: super::D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: super::D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: super::D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let rt = unsafe { gfx.d2d.CreateDCRenderTarget(&props) }.unwrap();
+            let bounds = windows::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
+            };
+            unsafe { rt.BindDC(super::D2dHdc(dib.dc), &bounds) }.unwrap();
+            let initial = super::D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            };
+            let brush = unsafe { rt.CreateSolidColorBrush(&initial, None) }.unwrap();
+            gfx.brush_key.set(u64::MAX);
+            unsafe {
+                rt.BeginDraw();
+                rt.SetAntialiasMode(super::D2D1_ANTIALIAS_MODE_ALIASED);
+                rt.SetTextAntialiasMode(super::D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+                let clear = super::d2d_color(background, 1.0);
+                rt.Clear(Some(&clear));
+            }
+            gfx.draw_full(&rt, &brush, &buf, cw as f32, ch as f32)
+                .unwrap();
+            unsafe { rt.EndDraw(None, None) }.unwrap();
+        };
+        let pixel = |x: u32, y: u32| -> [u8; 3] {
+            let idx = (y * width + x) as usize * 4;
+            unsafe {
+                [
+                    *dib.bits.add(idx + 2),
+                    *dib.bits.add(idx + 1),
+                    *dib.bits.add(idx),
+                ]
+            }
+        };
+
+        // Default: framework background fills the extra area outside the grid.
+        render_with_background(&mut gfx, Color::Reset);
+        assert_eq!(pixel(cw / 2, ch / 2), [10, 20, 30]);
+        assert_eq!(
+            pixel(cw * 2 + cw / 2, ch / 2),
+            [
+                super::DEFAULT_BG.0,
+                super::DEFAULT_BG.1,
+                super::DEFAULT_BG.2
+            ]
+        );
+        assert_eq!(
+            pixel(cw / 2, ch + ch / 2),
+            [
+                super::DEFAULT_BG.0,
+                super::DEFAULT_BG.1,
+                super::DEFAULT_BG.2
+            ]
+        );
+
+        // Runtime theme background switch: exposed right/bottom area uses
+        // the new color.
+        render_with_background(&mut gfx, Color::rgb(1, 2, 3));
+        assert_eq!(pixel(cw / 2, ch / 2), [10, 20, 30]);
+        assert_eq!(pixel(cw * 2 + cw / 2, ch / 2), [1, 2, 3]);
+        assert_eq!(pixel(cw / 2, ch + ch / 2), [1, 2, 3]);
     }
 
     #[test]

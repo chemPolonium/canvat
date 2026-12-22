@@ -48,6 +48,24 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：窗口清屏/留白背景色（基于 v0.10.8）
+
+全屏/最大化时角色网格像素尺寸可能小于客户区，网格之外的剩余像素条现在用
+可配置背景色清屏，而不是固定 `DEFAULT_BG` 黑色。
+
+- 初始值：`WindowConfig::new(...).background(Color::hex(0x0A0F18))`
+  （字段 `WindowConfig::background: Color`，默认 `Color::Reset` →
+  框架默认背景，保持旧行为）；`RenderOptions::from_window_config` 同步复制。
+- 运行时更新（light/dark 主题切换）：
+  `ctx.set_background_color(theme.palette.background)`；`Color::Reset`
+  恢复框架默认背景。颜色变化会使帧历史失效并触发一次全量
+  `rt.Clear` 重绘，因此全屏/最大化/窗口尺寸变化后的网格外露区域都会用新
+  颜色覆盖，不会残留旧色或黑条。
+- 单元格 `Style::bg == Color::Reset` 也会解析为该窗口背景色；显式格背景
+  不受影响。窗口客户区像素尺寸变化（全屏/最大化/SetWindowPos）也会强制
+  全量重绘（target generation 失效）。
+- 终端后端忽略该窗口背景色（仍按字符网格输出）。
+
 ## 2026-12-22：表格竖线默认仅表头（基于 v0.10.7）
 
 `TableStyle` 新增 `vertical_body_lines: bool`（默认 `false`）：

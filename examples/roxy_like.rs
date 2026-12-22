@@ -2748,7 +2748,8 @@ fn main() {
                 )
                 // Long tick: background progress updates arrive through the
                 // wake handle (Event::Wake), not through periodic ticks.
-                .tick_rate(Duration::from_secs(3600));
+                .tick_rate(Duration::from_secs(3600))
+                .background(BG_TOP);
                 if let Err(e) = canvat::run_window_with(app, cfg) {
                     eprintln!("window error: {e}");
                     std::process::exit(1);

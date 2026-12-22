@@ -1360,7 +1360,8 @@ fn main() {
                 let app = P1App::new();
                 let cfg = canvat::WindowConfig::new("canvat P1 Workbench", size.0, size.1)
                     .min_size(MIN_W, MIN_H)
-                    .tick_rate(Duration::from_millis(100));
+                    .tick_rate(Duration::from_millis(100))
+                    .background(BG_TOP);
                 if let Err(e) = canvat::run_window_with(app, cfg) {
                     eprintln!("window error: {e}");
                     std::process::exit(1);
