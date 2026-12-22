@@ -3,6 +3,22 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.2
+
+### Added
+- **`CommandPaletteState::refilter()`** is now public: re-runs filtering from
+  the current `TextInputState` text without replacing the text or resetting
+  the input cursor/selection/composition, so callers can edit through
+  `input_mut()` and then refresh results. `set_query()` keeps its existing
+  behavior (replaces text, moves cursor to end, then refilters).
+- **Command palette mouse wheel scrolling**: `CommandPaletteState::handle_mouse`
+  handles `MouseKind::ScrollUp` / `ScrollDown` inside the result list rect,
+  scrolling one row per event and keeping the selection visible (selection
+  stays put while visible and moves to the nearest enabled visible row when
+  the viewport scroll would hide it). Returns `PaletteOutcome::Changed` only
+  when scroll offset/selection actually changed; boundary/outside/empty-list
+  scrolls return `Ignored`; hover and click behavior is unchanged.
+
 ## v0.10.1
 
 ### Added

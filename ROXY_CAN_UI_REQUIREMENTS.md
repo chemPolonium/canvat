@@ -48,6 +48,23 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：CommandPaletteState 滚轮与 input_mut 重过滤（基于 v0.10.2）
+
+- `CommandPaletteState::handle_mouse(rect, event)` 在列表 `rect` 内支持
+  `MouseKind::ScrollUp` / `ScrollDown`：每次滚动一行并保持选中项可见（选区
+  仍在视口内时保持不变，被滚出视口时移动到新视口内最近的可用行）；仅在
+  滚动偏移或选中项真实变化时返回 `PaletteOutcome::Changed`，越界/列表外/
+  空列表返回 `Ignored`。普通 `Move` / `Down(Left)` 行为不变。
+- 新增公开 `CommandPaletteState::refilter()`：根据当前 `input` 文本重新过滤，
+  不替换文本、不重置光标/选区/组合输入；适合先通过 `input_mut()` 编辑
+  （例如逐字输入、粘贴或程序设置文本）后再同步结果。`set_query()` 保持原
+  行为（替换文本、光标移到末尾、重新过滤并把选中项保持在视口内）。
+
+```rust
+palette.input_mut().insert("abc"); // 或 set_text / handle_key 直接编辑
+palette.refilter();                // 保留光标位置，刷新 filtered/selected/scroll
+```
+
 ## 2026-12-22：菜单整行高亮与分组标题（基于 v0.10.1）
 
 roxy-can 原生菜单截图反馈的两点已在框架菜单原语中修复：

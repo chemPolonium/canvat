@@ -891,6 +891,11 @@ impl CommandPaletteState {
     }
 
     /// Mutable query input state.
+    ///
+    /// After editing the text directly through this handle, call
+    /// [`CommandPaletteState::refilter`] to update the filtered list,
+    /// selection and scroll position without replacing the input text or
+    /// losing the cursor/selection.
     pub fn input_mut(&mut self) -> &mut TextInputState {
         &mut self.input
     }
@@ -937,12 +942,25 @@ impl CommandPaletteState {
     }
 
     /// Replace query text, re-filter and select the first enabled result.
+    /// The cursor moves to the end of the new text (via
+    /// `TextInputState::set_text`).
     pub fn set_query(&mut self, query: &str) {
         self.input.set_text(query);
         self.refilter();
     }
 
-    fn refilter(&mut self) {
+    /// Re-run filtering from the current [`CommandPaletteState::input`] text
+    /// without modifying the input state (cursor, selection and composition
+    /// are preserved).
+    ///
+    /// Call this after editing the query through
+    /// [`CommandPaletteState::input_mut`] (for example typing, pasting or
+    /// programmatic edits). Filtered results, selection and scroll are
+    /// refreshed using the same rules as [`CommandPaletteState::set_query`]:
+    /// selection moves to the first enabled match (falling back to position
+    /// `0` when all matches are disabled) and the viewport scroll ensures the
+    /// selection is visible.
+    pub fn refilter(&mut self) {
         let needle = self.input.text().trim().to_lowercase();
         self.filtered.clear();
         for (i, item) in self.items.iter().enumerate() {
@@ -1063,10 +1081,62 @@ impl CommandPaletteState {
         }
     }
 
-    /// Handle mouse hover/click over the result list `rect`.
+    fn scroll_results(&mut self, delta: i32) -> bool {
+        if !self.scroll.scroll_by(delta) {
+            return false;
+        }
+        // Keep the selection inside the visible window after wheel scrolling.
+        // If the scroll pushed it out, move it to the nearest enabled row in
+        // the new window (first row when scrolling down, last when up).
+        let visible = self.scroll.visible_range();
+        if visible.is_empty() || visible.contains(&self.selected) {
+            return true;
+        }
+        let new_sel = if delta >= 0 {
+            visible
+                .clone()
+                .find(|&i| !self.items[self.filtered[i]].disabled)
+        } else {
+            visible
+                .rev()
+                .find(|&i| !self.items[self.filtered[i]].disabled)
+        };
+        if let Some(i) = new_sel {
+            self.selected = i;
+        }
+        true
+    }
+
+    /// Handle mouse hover/click and wheel scrolling over the result list
+    /// `rect`.
+    ///
+    /// `ScrollUp`/`ScrollDown` scroll the list by one row and keep the
+    /// selection visible (the selection stays put while visible, and follows
+    /// the viewport edge when scrolling would hide it). Returns
+    /// [`PaletteOutcome::Changed`] only when the scroll offset or selection
+    /// actually changed; events outside `rect` or at a scroll boundary return
+    /// [`PaletteOutcome::Ignored`]. Hover (`Move`) and left click
+    /// (`Down(Left)`) keep their existing behavior.
     pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> PaletteOutcome {
         if !rect.contains(event.x, event.y) {
             return PaletteOutcome::Ignored;
+        }
+        match event.kind {
+            MouseKind::ScrollUp => {
+                return if self.scroll_results(-1) {
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                };
+            }
+            MouseKind::ScrollDown => {
+                return if self.scroll_results(1) {
+                    PaletteOutcome::Changed
+                } else {
+                    PaletteOutcome::Ignored
+                };
+            }
+            _ => {}
         }
         let row = (event.y - rect.y) as usize;
         let pos = self.scroll.offset() + row;
@@ -1493,6 +1563,175 @@ mod tests {
             let mut v = buf.view();
             bar.render(&mut v, rect, &ControlStyle::default());
         }
+    }
+
+    fn key(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    #[test]
+    fn command_palette_refilter_after_input_mut_preserves_cursor_and_visibility() {
+        let items = vec![
+            CommandItem::new("Save As").group("File"),
+            CommandItem::new("Save Disabled").disabled(),
+            CommandItem::new("Search Commands").group("Help"),
+            CommandItem::new("Open Project"),
+            CommandItem::new("Save All"),
+        ];
+        let mut palette = CommandPaletteState::new(items);
+        palette.set_viewport(2);
+        // Edit directly through input_mut, then move the cursor left once.
+        let cursor_before = {
+            let input = palette.input_mut();
+            input.set_text("sa");
+            assert!(input.handle_key(key(Key::Left), 0));
+            input.cursor()
+        };
+        assert_eq!(cursor_before, 1);
+        palette.refilter();
+        // Query and cursor are preserved (no set_query rebuild).
+        assert_eq!(palette.query(), "sa");
+        assert_eq!(palette.input().cursor(), cursor_before);
+        assert_eq!(palette.filtered(), &[0, 1, 4]);
+        // First filtered entry is enabled (Save As), so it is selected.
+        assert_eq!(palette.selected_item(), Some(0));
+        // Selection remains inside the scrolled window after refilter.
+        let vp = palette.viewport();
+        assert!(palette.scroll_offset() <= palette.selected());
+        assert!(palette.selected() < palette.scroll_offset() + vp as usize);
+
+        // Filter to results whose first match is disabled: selection skips it.
+        palette.input_mut().set_text("save d");
+        let cursor = palette.input().cursor();
+        palette.refilter();
+        assert_eq!(palette.filtered(), &[1]);
+        assert_eq!(palette.selected_item(), Some(1));
+        assert_eq!(palette.input().cursor(), cursor);
+
+        // No matches: filtered empty and scrolling is ignored.
+        palette.input_mut().set_text("zzz");
+        palette.refilter();
+        assert!(palette.filtered().is_empty());
+        let rect = Rect::new(0, 2, 30, 3);
+        palette.set_viewport(3);
+        assert_eq!(
+            palette.handle_mouse(rect, mouse(2, 3, MouseKind::ScrollDown)),
+            PaletteOutcome::Ignored
+        );
+
+        // set_query still replaces text, moves cursor to end and filters.
+        palette.set_query("save");
+        assert_eq!(palette.query(), "save");
+        assert_eq!(palette.input().cursor(), 4);
+        assert_eq!(palette.filtered(), &[0, 1, 4]);
+    }
+
+    #[test]
+    fn command_palette_mouse_scroll_tracks_viewport_and_selection() {
+        let items = (0..8)
+            .map(|i| {
+                if i == 2 {
+                    CommandItem::new(format!("Item {i}")).disabled()
+                } else {
+                    CommandItem::new(format!("Item {i}"))
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut palette = CommandPaletteState::new(items);
+        palette.set_viewport(3);
+        let rect = Rect::new(4, 2, 20, 3);
+        let inside = mouse(6, 3, MouseKind::ScrollDown);
+
+        // Existing hover behavior still works.
+        assert_eq!(
+            palette.handle_mouse(rect, mouse(6, rect.y + 1, MouseKind::Move)),
+            PaletteOutcome::Changed
+        );
+        assert_eq!(palette.selected(), 1);
+        assert_eq!(
+            palette.handle_mouse(rect, mouse(6, rect.y, MouseKind::Move)),
+            PaletteOutcome::Changed
+        );
+        assert_eq!(palette.selected(), 0);
+
+        // Scroll down one row: offset moves, selection 0 is pushed out and
+        // moves to the first enabled visible row (offset 1 -> selection 1).
+        assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Changed);
+        assert_eq!(palette.scroll_offset(), 1);
+        assert_eq!(palette.selected(), 1);
+        let vp = palette.viewport() as usize;
+        assert!(palette.scroll_offset() <= palette.selected());
+        assert!(palette.selected() < palette.scroll_offset() + vp);
+
+        // Scroll again: selection 1 falls out and skips disabled row 2,
+        // landing on the first enabled visible row (3).
+        assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Changed);
+        assert_eq!(palette.scroll_offset(), 2);
+        assert_eq!(palette.selected(), 3);
+        assert!(palette.scroll_offset() <= palette.selected());
+        assert!(palette.selected() < palette.scroll_offset() + vp);
+
+        // Scrolling while selection remains visible keeps selection unchanged.
+        assert_eq!(
+            palette.handle_mouse(rect, mouse(6, 3, MouseKind::ScrollDown)),
+            PaletteOutcome::Changed
+        );
+        assert_eq!(palette.scroll_offset(), 3);
+        assert_eq!(palette.selected(), 3);
+
+        // Hit the bottom scroll boundary -> Ignored.
+        while palette.scroll_offset() < 5 {
+            assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Changed);
+        }
+        assert_eq!(palette.scroll_offset(), 5);
+        assert_eq!(palette.handle_mouse(rect, inside), PaletteOutcome::Ignored);
+        assert_eq!(palette.scroll_offset(), 5);
+
+        // Scroll up back to the top; selection follows only when pushed out.
+        let up = mouse(6, 3, MouseKind::ScrollUp);
+        assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Changed);
+        assert_eq!(palette.scroll_offset(), 4);
+        assert!(palette.scroll_offset() <= palette.selected());
+        assert!(palette.selected() < palette.scroll_offset() + vp);
+        while palette.scroll_offset() > 0 {
+            assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Changed);
+        }
+        assert_eq!(palette.scroll_offset(), 0);
+        assert_eq!(palette.handle_mouse(rect, up), PaletteOutcome::Ignored);
+        assert!(palette.scroll_offset() <= palette.selected());
+        assert!(palette.selected() < palette.scroll_offset() + vp);
+
+        // Scroll outside the list rect is ignored and leaves state untouched.
+        let before_offset = palette.scroll_offset();
+        let before_selected = palette.selected();
+        assert_eq!(
+            palette.handle_mouse(rect, mouse(0, 0, MouseKind::ScrollDown)),
+            PaletteOutcome::Ignored
+        );
+        assert_eq!(palette.scroll_offset(), before_offset);
+        assert_eq!(palette.selected(), before_selected);
+
+        // Keyboard navigation still keeps the selection visible.
+        palette.handle_key(key(Key::PageDown), 0);
+        assert!(palette.scroll_offset() <= palette.selected());
+        assert!(palette.selected() < palette.scroll_offset() + vp);
+
+        // Normal left click still activates the hovered enabled row.
+        let row = palette.selected() - palette.scroll_offset();
+        let y = rect.y + row as u16;
+        let expected = palette.selected_item().unwrap();
+        assert_eq!(
+            palette.handle_mouse(
+                rect,
+                mouse(rect.x + 1, y, MouseKind::Down(MouseButton::Left))
+            ),
+            PaletteOutcome::Activate(expected)
+        );
     }
 
     #[test]
