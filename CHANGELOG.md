@@ -3,6 +3,34 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.1
+
+### Added
+- **Menu section/group headings**: `MenuItem::Section { label }` (constructors
+  `MenuItem::section(label)` and alias `MenuItem::heading(label)`;
+  `MenuItem::is_section`, `MenuItem::label` now returns section labels).
+  Sections are non-selectable, skipped by keyboard navigation, typeahead, mouse
+  hover/click and `Enter`/`Space` activation, do not count toward
+  `MenuState::selectable_count`, and render with their own
+  `PopupStyle::section` style (`Theme` uses accent + bold).
+- **`PopupStyle` grouping fields**: `section: Style` and `separator: Style`
+  (with defaults and `Theme` palette-derived presets) so menus can style group
+  headings and separator rules independently.
+
+### Changed
+- **Continuous full-row menu highlight**: `MenuState::render` now fills the
+  entire selected/highlighted row background (covering the gap between label
+  and hint) before drawing label and hint text with selected foreground, for
+  mouse hover, keyboard highlight and danger items; `hover`/`selected` style
+  semantics (including default reversed styles) are preserved.
+  `CommandPaletteState::render` applies the same continuous selected row fill.
+- **Clearer menu grouping**: `MenuItem::Separator` now renders with the
+  dedicated `separator` style (theme border color) across the inner menu width;
+  section headings use the dedicated `section` style. Layout, max-row,
+  scrolling, hit testing and keyboard navigation keep sections/separators as
+  non-selectable rows. Updated all in-repo `PopupStyle` literals
+  (`examples/roxy_like.rs` now demonstrates section headings and separators).
+
 ## v0.10.0
 
 ### Added

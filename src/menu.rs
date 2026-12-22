@@ -29,7 +29,13 @@ pub enum MenuItem {
         /// Destructive / danger styling.
         danger: bool,
     },
-    /// Non-selectable horizontal separator.
+    /// Non-selectable group heading row (styled by [`PopupStyle::section`]).
+    Section {
+        /// Heading label.
+        label: String,
+    },
+    /// Non-selectable horizontal separator row (styled by
+    /// [`PopupStyle::separator`]).
     Separator,
 }
 
@@ -42,6 +48,18 @@ impl MenuItem {
             disabled: false,
             danger: false,
         }
+    }
+
+    /// Create a non-selectable group heading / section item.
+    pub fn section(label: impl Into<String>) -> Self {
+        Self::Section {
+            label: label.into(),
+        }
+    }
+
+    /// Alias for [`MenuItem::section`].
+    pub fn heading(label: impl Into<String>) -> Self {
+        Self::section(label)
     }
 
     /// Create a separator row.
@@ -73,10 +91,10 @@ impl MenuItem {
         self
     }
 
-    /// Label of an action item.
+    /// Label of an action or section item (`None` for separators).
     pub fn label(&self) -> Option<&str> {
         match self {
-            Self::Action { label, .. } => Some(label),
+            Self::Action { label, .. } | Self::Section { label } => Some(label),
             Self::Separator => None,
         }
     }
@@ -84,6 +102,11 @@ impl MenuItem {
     /// True for separators.
     pub const fn is_separator(&self) -> bool {
         matches!(self, Self::Separator)
+    }
+
+    /// True for non-selectable section/heading items.
+    pub const fn is_section(&self) -> bool {
+        matches!(self, Self::Section { .. })
     }
 
     /// True if this is an enabled action.
@@ -154,14 +177,10 @@ impl MenuState {
         self.items = items;
         self.scroll.set_len(self.items.len());
         if self.open {
-            if let Some(i) = self.highlighted
-                && i >= self.items.len()
-            {
-                self.highlighted = None;
-            }
-            if self.highlighted.is_none() {
-                self.highlighted = self.first_enabled();
-            }
+            let valid = self
+                .highlighted
+                .filter(|&i| i < self.items.len() && self.items[i].is_action_enabled());
+            self.highlighted = valid.or_else(|| self.first_enabled());
         } else {
             self.highlighted = None;
         }
@@ -173,9 +192,18 @@ impl MenuState {
         &self.items
     }
 
-    /// Number of items (including separators).
+    /// Number of item rows (actions, sections and separators).
     pub fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// Number of enabled selectable actions. Sections, separators and
+    /// disabled actions are not counted.
+    pub fn selectable_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.is_action_enabled())
+            .count()
     }
 
     /// True if there are no items.
@@ -472,6 +500,9 @@ impl MenuState {
                     }
                     width = width.max(w);
                 }
+                MenuItem::Section { label } => {
+                    width = width.max(text_width(label).saturating_add(4));
+                }
                 MenuItem::Separator => {
                     width = width.max(4);
                 }
@@ -511,9 +542,17 @@ impl MenuState {
                 break;
             };
             match item {
+                MenuItem::Section { label } => {
+                    if rect.w > 2 {
+                        field.print_clipped(1, row, rect.w.saturating_sub(2), label, style.section);
+                    }
+                }
                 MenuItem::Separator => {
-                    let line = "─".repeat(rect.w.saturating_sub(2) as usize);
-                    field.print_clipped(1, row, rect.w.saturating_sub(2), &line, style.muted);
+                    let inner_w = rect.w.saturating_sub(2);
+                    if inner_w > 0 {
+                        let line = "─".repeat(inner_w as usize);
+                        field.print_clipped(1, row, inner_w, &line, style.separator);
+                    }
                 }
                 MenuItem::Action {
                     label,
@@ -521,7 +560,7 @@ impl MenuState {
                     disabled,
                     danger,
                 } => {
-                    let highlighted = self.highlighted == Some(pos);
+                    let highlighted = !*disabled && self.highlighted == Some(pos);
                     let eff = if *disabled {
                         style.disabled
                     } else if highlighted {
@@ -531,6 +570,11 @@ impl MenuState {
                     } else {
                         style.text
                     };
+                    if highlighted {
+                        // Fill the whole interior row first so selection has
+                        // one continuous background across label, gap and hint.
+                        field.fill_char(Rect::new(0, row, rect.w, 1), ' ', style.selected);
+                    }
                     let w = rect.w;
                     let hint_w = hint.as_ref().map(|h| text_width(h)).unwrap_or(0);
                     let label_w = w
@@ -1068,13 +1112,17 @@ impl CommandPaletteState {
                 break;
             };
             let item = &self.items[item_idx];
+            let highlighted = !item.disabled && pos == self.selected;
             let eff = if item.disabled {
                 style.disabled
-            } else if pos == self.selected {
+            } else if highlighted {
                 style.selected
             } else {
                 style.text
             };
+            if highlighted {
+                field.fill_char(Rect::new(0, row, rect.w, 1), ' ', style.selected);
+            }
             let mut text = String::new();
             if let Some(group) = &item.group {
                 text.push_str(group);
@@ -1100,6 +1148,10 @@ mod tests {
     use super::*;
     use crate::app::MouseButton;
     use crate::buffer::Buffer;
+    use crate::color::Color;
+    use crate::lines::Line;
+    use crate::style::{Mods, Style};
+    use crate::theme::Theme;
 
     fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
         MouseEvent {
@@ -1184,6 +1236,228 @@ mod tests {
             let mut v = buf.view();
             menu.render(&mut v, rect, &PopupStyle::default());
         }
+    }
+
+    fn high_contrast_popup() -> PopupStyle {
+        PopupStyle {
+            background: Style::new()
+                .fg(Color::rgb(220, 220, 220))
+                .bg(Color::rgb(10, 20, 30)),
+            border: Line::thin(Color::rgb(100, 120, 140)),
+            text: Style::new().fg(Color::rgb(220, 220, 220)),
+            hover: Style::new()
+                .fg(Color::rgb(255, 255, 255))
+                .bg(Color::rgb(30, 60, 90))
+                .bold(),
+            selected: Style::new()
+                .fg(Color::rgb(255, 255, 255))
+                .bg(Color::rgb(50, 120, 200))
+                .bold(),
+            disabled: Style::new().fg(Color::rgb(100, 110, 120)),
+            muted: Style::new().fg(Color::rgb(150, 160, 170)),
+            section: Style::new().fg(Color::rgb(255, 200, 80)).bold(),
+            separator: Style::new().fg(Color::rgb(120, 180, 240)),
+            danger: Style::new().fg(Color::rgb(255, 100, 100)).bold(),
+        }
+    }
+
+    #[test]
+    fn menu_highlight_fills_continuous_row_background() {
+        let items = vec![
+            MenuItem::action("Save").hint("Ctrl+S"),
+            MenuItem::action("Delete").danger(),
+        ];
+        let mut menu = MenuState::new(items);
+        menu.open();
+        let rect = Rect::new(0, 0, 24, 2);
+        let style = high_contrast_popup();
+        let mut buf = Buffer::new(24, 2);
+        {
+            let mut v = buf.view();
+            menu.render(&mut v, rect, &style);
+        }
+        // Selected row covers the full interior width, including the gap
+        // between label and right-aligned hint.
+        for x in 0..rect.w {
+            assert_eq!(
+                buf.cell(x, 0).style.bg,
+                style.selected.bg,
+                "selected row cell {x} must have continuous selected bg"
+            );
+        }
+        assert_eq!(buf.cell(1, 0).ch, 'S');
+        assert_eq!(buf.cell(1, 0).style.fg, style.selected.fg);
+        assert_eq!(buf.cell(16, 0).ch, 'C');
+        assert_eq!(buf.cell(16, 0).style.fg, style.selected.fg);
+        assert_eq!(buf.cell(8, 0).ch, ' ');
+        assert_eq!(buf.cell(8, 0).style.bg, style.selected.bg);
+
+        // Keyboard highlight on a danger item uses the same full-row selected
+        // background/foreground.
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        let mut buf2 = Buffer::new(24, 2);
+        {
+            let mut v = buf2.view();
+            menu.render(&mut v, rect, &style);
+        }
+        for x in 0..rect.w {
+            assert_eq!(
+                buf2.cell(x, 1).style.bg,
+                style.selected.bg,
+                "selected danger row cell {x} must have continuous selected bg"
+            );
+        }
+        assert_eq!(buf2.cell(1, 1).ch, 'D');
+        assert_eq!(buf2.cell(1, 1).style.fg, style.selected.fg);
+        assert_eq!(buf2.cell(1, 0).style.bg, style.background.bg);
+
+        // Mouse hover updates the same highlight path.
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(20, 0, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), Some(0));
+        let mut buf3 = Buffer::new(24, 2);
+        {
+            let mut v = buf3.view();
+            menu.render(&mut v, rect, &style);
+        }
+        for x in 0..rect.w {
+            assert_eq!(buf3.cell(x, 0).style.bg, style.selected.bg);
+        }
+
+        // Default reversed popup style also gets one uniform selected row.
+        let default_style = PopupStyle::default();
+        let mut buf4 = Buffer::new(24, 2);
+        {
+            let mut v = buf4.view();
+            menu.render(&mut v, rect, &default_style);
+        }
+        for x in 0..rect.w {
+            assert_eq!(buf4.cell(x, 0).style, default_style.selected);
+        }
+    }
+
+    #[test]
+    fn menu_sections_and_separators_are_visible_and_non_selectable() {
+        let items = vec![
+            MenuItem::section("Recent projects"),
+            MenuItem::action("Recent A").disabled(),
+            MenuItem::separator(),
+            MenuItem::action("Save").hint("Ctrl+S"),
+            MenuItem::separator(),
+            MenuItem::heading("Danger zone"),
+            MenuItem::action("Delete").danger(),
+        ];
+        let mut menu = MenuState::new(items);
+        assert_eq!(menu.len(), 7);
+        assert_eq!(menu.selectable_count(), 2);
+        assert!(menu.items()[0].is_section());
+        assert!(!menu.items()[0].is_action_enabled());
+        assert_eq!(menu.items()[0].label(), Some("Recent projects"));
+        assert!(menu.items()[2].is_separator());
+        assert_eq!(menu.items()[2].label(), None);
+        assert!(menu.items()[5].is_section());
+        assert_eq!(menu.items()[5].label(), Some("Danger zone"));
+
+        menu.open();
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(menu.handle_key(Key::Home), MenuOutcome::Ignored);
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(6));
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(menu.handle_key(Key::End), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(6));
+        // Typeahead skips sections and disabled actions.
+        assert_eq!(menu.handle_key(Key::Char('r')), MenuOutcome::Ignored);
+        assert_eq!(menu.highlighted(), Some(6));
+
+        let rect = Rect::new(0, 0, 28, 7);
+        // Section and separator rows never become highlighted or activate.
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(2, rect.y, MouseKind::Move)),
+            MenuOutcome::Ignored
+        );
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(2, rect.y + 2, MouseKind::Move)),
+            MenuOutcome::Ignored
+        );
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(2, rect.y + 2, MouseKind::Down(MouseButton::Left))
+            ),
+            MenuOutcome::Ignored
+        );
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(2, rect.y + 5, MouseKind::Down(MouseButton::Left))
+            ),
+            MenuOutcome::Ignored
+        );
+        assert!(menu.is_open());
+
+        for style in [Theme::dark().popup, Theme::light().popup] {
+            let mut buf = Buffer::new(28, 7);
+            {
+                let mut v = buf.view();
+                menu.render(&mut v, rect, &style);
+            }
+            // Section labels use the dedicated section style.
+            assert_eq!(buf.cell(1, 0).ch, 'R');
+            assert_eq!(buf.cell(1, 0).style.fg, style.section.fg);
+            assert!(buf.cell(1, 0).style.mods.contains(Mods::BOLD));
+            assert_eq!(buf.cell(1, 5).ch, 'D');
+            assert_eq!(buf.cell(1, 5).style.fg, style.section.fg);
+            // Separator rows render a full inner-width rule with the
+            // dedicated separator style.
+            for x in 1..27 {
+                let cell = buf.cell(x, 2);
+                assert_eq!(cell.ch, '─', "separator cell {x}");
+                assert_eq!(cell.style.fg, style.separator.fg);
+            }
+            // Disabled action is not styled as a section.
+            assert_eq!(buf.cell(1, 1).style.fg, style.disabled.fg);
+            assert_ne!(buf.cell(1, 1).style, style.section);
+        }
+    }
+
+    #[test]
+    fn menu_layout_scroll_and_records_include_sections() {
+        let mut items = vec![MenuItem::section("Long section heading")];
+        for i in 0..12 {
+            items.push(MenuItem::action(format!("Action {i}")));
+            if i % 4 == 3 {
+                items.push(MenuItem::separator());
+            }
+        }
+        let mut menu = MenuState::new(items);
+        menu.open();
+        let bounds = Rect::new(0, 0, 40, 10);
+        let anchor = Rect::new(0, 0, 4, 1);
+        let rect = menu.layout(anchor, bounds, 30, 5, PopupPlacement::Below, 0);
+        assert_eq!(rect.h, 5);
+        assert!(rect.w >= text_width("Long section heading").saturating_add(4));
+        assert_eq!(menu.highlighted(), Some(1));
+        assert_eq!(menu.handle_key(Key::End), MenuOutcome::Changed);
+        let last = menu.len() - 2; // trailing separator after last action
+        assert_eq!(menu.highlighted(), Some(last));
+        assert!(menu.scroll_offset() > 0);
+        let mut buf = Buffer::new(40, 12);
+        {
+            let mut v = buf.view();
+            menu.render(&mut v, rect, &PopupStyle::default());
+        }
+        let last_visible = (rect.y..rect.bottom()).any(|row| {
+            (rect.x..rect.right())
+                .map(|x| buf.cell(x, row).ch)
+                .collect::<String>()
+                .contains("Action 11")
+        });
+        assert!(last_visible);
     }
 
     #[test]

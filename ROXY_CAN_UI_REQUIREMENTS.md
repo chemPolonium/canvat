@@ -48,6 +48,39 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：菜单整行高亮与分组标题（基于 v0.10.1）
+
+roxy-can 原生菜单截图反馈的两点已在框架菜单原语中修复：
+
+1. **选中项整行背景连续**：`MenuState::render`（以及
+   `CommandPaletteState::render`）现在先把选中/高亮项整行内部全宽填充为
+   `PopupStyle::selected` 样式，再绘制 label 与右对齐 hint。鼠标 hover、
+   键盘高亮与 danger 项选中都走同一整行高亮路径，label 与 hint 之间的空白
+   不再断开；默认 `reversed()` 样式同样整行连续。`selected_cell_style`
+   等表格/既有样式语义未改动。
+2. **分组表达**：新增通用分组标题项
+   `MenuItem::section("最近 / Recent")`（别名 `MenuItem::heading`），不可选、
+   键盘/typeahead/鼠标 hover/点击/Enter/Space 均跳过，不参与
+   `MenuState::selectable_count()`，使用独立 `PopupStyle::section` 样式
+   （`Theme` 默认 accent + bold）。`MenuItem::separator()` 使用独立
+   `PopupStyle::separator` 样式（`Theme` 默认 border 色）绘制内宽整行 `─`
+   规则，分组更明显；布局、最大行数、滚动与 hit testing 保持正确。
+
+```rust
+let menu = MenuState::new(vec![
+    MenuItem::section("最近 / Recent"),
+    MenuItem::action("roxy-demo").disabled(),
+    MenuItem::separator(),
+    MenuItem::section("工程 / Project"),
+    MenuItem::action("保存 Save").hint("Ctrl+S"),
+]);
+```
+
+`PopupStyle` 新增字段 `section: Style`、`separator: Style`；自定义
+`PopupStyle` 字面量时需同步添加（`examples/roxy_like.rs` 已更新并演示分组
+标题）。`MenuState::len()` 仍返回全部行（含分组/分隔/禁用），
+`selectable_count()` 返回可选启用 action 数。
+
 ## 2026-12-22：主题调色板 `ThemePalette`（基于 v0.10.0）
 
 `roxy-can` 原生界面不再需要维护自定义浅/深 hex `Palette`：直接使用

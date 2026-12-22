@@ -424,20 +424,27 @@ impl RoxyLikeApp {
 
         let menus = vec![
             MenuState::new(vec![
+                MenuItem::section("工程 / Project"),
                 MenuItem::action("新建工程 New"),
                 MenuItem::action("打开工程… Open…").hint("Ctrl+O"),
                 MenuItem::action("保存工程 Save").hint("Ctrl+S"),
-                MenuItem::action("命令面板 Command palette…").hint("Ctrl+K"),
                 MenuItem::separator(),
+                MenuItem::section("最近 / Recent"),
+                MenuItem::action("roxy-demo (最近打开 Recent)").disabled(),
+                MenuItem::separator(),
+                MenuItem::action("命令面板 Command palette…").hint("Ctrl+K"),
                 MenuItem::action("退出 Exit").danger(),
             ]),
             MenuState::new(vec![
+                MenuItem::section("导入 / Import"),
                 MenuItem::action("导入 ARXML… Import…"),
                 MenuItem::action("导入 DBC… Import…").disabled(),
                 MenuItem::separator(),
+                MenuItem::section("后台 / Background"),
                 MenuItem::action("模拟后台任务 Background task…").hint("2s"),
             ]),
             MenuState::new(vec![
+                MenuItem::section("导出 / Export"),
                 MenuItem::action("导出 CSV… Export…"),
                 MenuItem::action("导出 ARXML… Export…"),
                 MenuItem::separator(),
@@ -445,6 +452,7 @@ impl RoxyLikeApp {
                 MenuItem::action("导出 DBC… Export…").disabled(),
             ]),
             MenuState::new(vec![
+                MenuItem::section("帮助 / Help"),
                 MenuItem::action("快捷键 Shortcuts"),
                 MenuItem::action("关于 About"),
             ]),
@@ -458,10 +466,12 @@ impl RoxyLikeApp {
         editor.set_checked(1, true);
 
         let mut table_actions = MenuState::new(vec![
+            MenuItem::section("行操作 / Row"),
             MenuItem::action("编辑行 Edit…").hint("Enter"),
             MenuItem::action("复制名称 Copy name"),
             MenuItem::action("模拟后台任务 Background task"),
             MenuItem::separator(),
+            MenuItem::section("危险操作 / Danger"),
             MenuItem::action("删除行 Delete").danger(),
         ]);
         table_actions.close();
@@ -1968,6 +1978,8 @@ fn base_control_styles() -> (ControlStyle, ControlStyle, PopupStyle) {
         selected: Style::new().fg(HEADER_BG).bg(CYAN).bold(),
         disabled: Style::new().fg(DIM).dim(),
         muted: Style::new().fg(MUTED).dim(),
+        section: Style::new().fg(CYAN).bold(),
+        separator: Style::new().fg(CYAN).dim(),
         danger: Style::new().fg(RED).bold(),
     };
     (button, field, popup)

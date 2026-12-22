@@ -31,6 +31,10 @@ pub struct PopupStyle {
     pub disabled: Style,
     /// Muted hints, placeholders and separators.
     pub muted: Style,
+    /// Group section/heading rows in menus (non-selectable).
+    pub section: Style,
+    /// Horizontal separator row rule in menus.
+    pub separator: Style,
     /// Destructive/danger item.
     pub danger: Style,
 }
@@ -45,6 +49,8 @@ impl Default for PopupStyle {
             selected: Style::new().reversed().bold(),
             disabled: Style::new().dim(),
             muted: Style::new().dim(),
+            section: Style::new().bold().underline(),
+            separator: Style::new().dim(),
             danger: Style::new().fg(Color::rgb(235, 92, 92)).bold(),
         }
     }

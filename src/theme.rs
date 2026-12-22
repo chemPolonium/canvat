@@ -427,6 +427,8 @@ impl Theme {
                 selected: Style::new().fg(p.background).bg(p.accent).bold(),
                 disabled: Style::new().fg(p.dim).dim(),
                 muted: Style::new().fg(p.muted),
+                section: Style::new().fg(p.accent).bold(),
+                separator: Style::new().fg(p.border),
                 danger: Style::new().fg(p.error).bold(),
             },
             backdrop: Backdrop::Opaque(Style::new().bg(p.background)),
@@ -512,6 +514,8 @@ impl Theme {
                 selected: Style::new().fg(p.background).bg(p.accent).bold(),
                 disabled: Style::new().fg(p.dim).dim(),
                 muted: Style::new().fg(p.muted),
+                section: Style::new().fg(p.accent).bold(),
+                separator: Style::new().fg(p.border),
                 danger: Style::new().fg(p.error).bold(),
             },
             backdrop: Backdrop::Opaque(Style::new().bg(p.background)),
@@ -671,6 +675,9 @@ mod tests {
             assert_eq!(theme.popup.selected.bg, p.accent);
             assert_eq!(theme.popup.disabled.fg, p.dim);
             assert_eq!(theme.popup.muted.fg, p.muted);
+            assert_eq!(theme.popup.section.fg, p.accent);
+            assert!(theme.popup.section.mods.contains(Mods::BOLD));
+            assert_eq!(theme.popup.separator.fg, p.border);
             assert_eq!(theme.popup.danger.fg, p.error);
 
             // Backdrop and markdown.
