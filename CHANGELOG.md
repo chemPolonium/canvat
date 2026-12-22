@@ -3,6 +3,17 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.11
+
+### Fixed
+- **Stale menu hover highlights**: `MenuState::handle_mouse` now clears
+  `highlighted` when an open menu receives `MouseKind::Move` outside its
+  rect (returning `MenuOutcome::Changed` when a highlight was set; scroll and
+  click behavior outside the rect is unchanged). `MenuBarState::close` now
+  clears both `active` and `hovered` and returns `true` if either was set, so
+  closing a menu never leaves a stale title highlight. Added unit tests for
+  both cases.
+
 ## v0.10.10
 
 ### Added

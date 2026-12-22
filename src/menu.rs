@@ -434,8 +434,19 @@ impl MenuState {
     }
 
     /// Handle a mouse event directed at the open menu.
+    ///
+    /// A `MouseKind::Move` outside `rect` clears any hover/keyboard highlight
+    /// (returning [`MenuOutcome::Changed`] when one was set) so hosts can drop
+    /// stale hover highlights when the pointer leaves the dropdown. Other
+    /// events outside `rect` (including scrolling and clicks) are ignored.
     pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> MenuOutcome {
-        if !self.open || !rect.contains(event.x, event.y) {
+        if !self.open {
+            return MenuOutcome::Ignored;
+        }
+        if !rect.contains(event.x, event.y) {
+            if matches!(event.kind, MouseKind::Move) && self.highlighted.take().is_some() {
+                return MenuOutcome::Changed;
+            }
             return MenuOutcome::Ignored;
         }
         match event.kind {
@@ -666,10 +677,12 @@ impl MenuBarState {
         true
     }
 
-    /// Close any active menu.
+    /// Close any active menu and clear the hovered title highlight. Returns
+    /// `true` if either `active` or `hovered` was set.
     pub fn close(&mut self) -> bool {
-        let had = self.active.is_some();
+        let had = self.active.is_some() || self.hovered.is_some();
         self.active = None;
+        self.hovered = None;
         had
     }
 
@@ -1529,6 +1542,72 @@ mod tests {
                 .contains("Action 11")
         });
         assert!(last_visible);
+    }
+
+    #[test]
+    fn menu_move_outside_rect_clears_hover_highlight() {
+        let mut menu = MenuState::new(sample_items());
+        menu.open();
+        let rect = Rect::new(4, 2, 20, 4);
+        assert_eq!(menu.highlighted(), Some(0));
+        // Hover an enabled row inside the menu.
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(rect.x + 1, rect.y + 3, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), Some(3));
+        // Moving outside clears the highlight and reports Changed once.
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), None);
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Move)),
+            MenuOutcome::Ignored
+        );
+        // Scroll/click outside the rect keep their existing ignored behavior.
+        menu.open();
+        let before = menu.highlighted();
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::ScrollDown)),
+            MenuOutcome::Ignored
+        );
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Down(MouseButton::Left))),
+            MenuOutcome::Ignored
+        );
+        assert_eq!(menu.highlighted(), before);
+    }
+
+    #[test]
+    fn menu_bar_close_clears_active_and_hovered() {
+        let mut bar = MenuBarState::new(["File", "Edit", "View"]);
+        let rect = Rect::new(0, 0, 30, 1);
+        assert_eq!(
+            bar.handle_mouse(rect, mouse(2, 0, MouseKind::Move)),
+            MenuBarOutcome::Hover
+        );
+        assert_eq!(bar.hovered(), Some(0));
+        assert!(bar.close());
+        assert_eq!(bar.hovered(), None);
+        assert_eq!(bar.active(), None);
+        assert!(!bar.close());
+
+        // Active + hovered both clear on close.
+        assert_eq!(
+            bar.handle_mouse(rect, mouse(2, 0, MouseKind::Down(MouseButton::Left))),
+            MenuBarOutcome::Open(0)
+        );
+        assert_eq!(
+            bar.handle_mouse(rect, mouse(8, 0, MouseKind::Move)),
+            MenuBarOutcome::Switch(1)
+        );
+        assert_eq!(bar.active(), Some(1));
+        assert_eq!(bar.hovered(), Some(1));
+        assert!(bar.close());
+        assert_eq!(bar.active(), None);
+        assert_eq!(bar.hovered(), None);
     }
 
     #[test]
