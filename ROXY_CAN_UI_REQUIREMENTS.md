@@ -48,6 +48,52 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：主题调色板 `ThemePalette`（基于 v0.10.0）
+
+`roxy-can` 原生界面不再需要维护自定义浅/深 hex `Palette`：直接使用
+`Theme::light()` / `Theme::dark()`，通过公开的 `theme.palette: ThemePalette`
+取原始 token 自绘面板、按钮、状态栏、弹窗与图表；框架内置的
+`control` / `table` / `dialog` / `tooltip` / `field` / `popup` /
+`backdrop` / `markdown` 均由同一套调色板派生。
+
+```rust
+use canvat::{Style, Theme};
+
+let theme = Theme::dark(); // 或 Theme::light()
+let p = theme.palette;
+
+view.fill_bg(panel_rect, p.panel);
+view.fill_bg(status_rect, p.status_bar);
+view.fill_bg(button_rect, p.button);
+view.print(x, y, "LABEL", p.button_style());
+view.print(x, y + 1, "muted", Style::new().fg(p.muted).bg(p.panel));
+let selected = p.selection_row_style();
+let border = p.border;
+let grid = p.chart_grid;
+let series = p.series;         // [Color; 8]
+let state_colors = p.state_series; // [Color; 8]
+let state_bg = p.state_bg;
+let state_label = p.state_label;
+```
+
+- 背景层级 token：`background`、`status_bar`、`panel`、`panel_alt`、
+  `header`、`input`、`popup`、`table_row`、`table_alt`、`button`、
+  `selection_row`。
+- 边框：`border`、`border_soft`。
+- 文本：`text`、`strong`、`muted`、`dim`。
+- 语义色：`accent` / `accent_bg`、`warning` / `warning_bg`、
+  `error` / `error_bg`、`success` / `success_bg`、`info` / `info_bg`。
+- 数据/图表：`chart_grid`、`series: [Color; 8]`、
+  `state_series: [Color; 8]`、`state_bg`、`state_neutral`、
+  `state_label: Style`。
+- 快捷 `Style`：`p.surface(bg)`、`background_style()`、`status_bar_style()`、
+  `panel_style()`、`panel_alt_style()`、`header_style()`、`input_style()`、
+  `popup_style()`、`table_row_style()`、`table_alt_style()`、
+  `button_style()`、`selection_row_style()`。也可单独调用
+  `ThemePalette::dark()` / `ThemePalette::light()`。
+- 浅色主题的按钮 normal 背景（`palette.button`）与面板/表格行有明确对比，
+  不再白按钮融进白面板；危险按钮、错误字段、选中行等也统一使用语义 token。
+
 ## 2026-12-22：可复用像素矢量条原语（基于 v0.9.0）
 
 `roxy-can` 不再需要用字符格手工填充进度条或用字符字形近似滚动条：

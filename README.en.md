@@ -26,7 +26,7 @@
 - **Overlays, menus & selectors**: `LayerStack<F>` / `OverlaySpec` / `OverlayPolicy` manage modal, popup and tooltip z-order, topmost key/mouse routing, outside-click and `Esc` dismissal, anchor flip/clamp placement, per-layer `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}` masks (`Dim` via `View::darken` covering cells/rules/vectors; `Opaque` via `View::cover` erasing underlying cells/rules/vector pieces across the whole bounds; `OpaqueLocal` / `.local()` covering only `layer.rect` while leaving surroundings untouched; modals default to full opaque) and restore-focus tokens (`on_resize` / `on_blur` / `pass_through` policies, `OverlayRoute::ClosedPassThrough`, `place_overlay`, `LayerStack::paint` applying each layer's backdrop); `TooltipState` hover-delayed wrapped tooltips integrated with the overlay layer stack (normal-weight text, a `TooltipStyle::border` boundary rule frame, and pass-through outside click/wheel/drag so the first click reaches the target row); `ConfirmDialog` lightweight modal confirm/message helper (wrapped text, arbitrary buttons, danger styling, focus cycling, `Enter`/`Space`/`Esc`/outside-press outcomes, size/layout/render helpers); `SelectState` (searchable single-select), `MultiSelectState` (searchable checklist with summary), `MenuState` / `MenuItem` (dropdowns and context menus with hints, separators, disabled/danger items), `MenuBarState` and `CommandPaletteState`.
 - **Virtualized tables**: `TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` for column definitions (width/alignment/min/max/sortable/resizable), visible-row virtualization, fixed header and fixed leading columns, vertical scrolling plus continuous cell-based horizontal scrolling (`h_scroll`, `h_scroll_max`, `scroll_h_by`, `scroll_h_to`) with partial column clipping at viewport edges and scrollbars whose thumb size/movement match the same continuous offset, row/cell selection, three-state sorting (none → ascending → descending → none, with `clear_sort_on_third_click(false)` to toggle only between ascending/descending), `↑` / `↓` header sort indicators, click/double-click/right-click, wheel / Shift+wheel / horizontal wheel, header column resize drag and keyboard navigation; `TableStyle::row_style` / `row_alt_style` define alternating full-width row backgrounds painted by `TableState::render_rows` (selected rows override stripes) and mirrored by `cell_style`; cell contents are app-drawn via `cell_rect`.
 - **Rich text / Markdown**: `MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` render ATX headings (six styles), wrapped paragraphs reusing CJK/Latin text layout, bold, italic, inline code, `[label](destination)` links (link style plus clickable `LinkRegion`s), bullet/ordered lists, blockquotes, fenced code blocks and horizontal rules; `MarkdownLayout` reports total height and `link_at(x, y)`.
-- **Theme presets**: `Theme::dark()` / `Theme::light()` provide coherent high-contrast dark and light bundles (`control: ControlStyle`, `table: TableStyle`, `dialog: DialogStyle`, `tooltip: TooltipStyle`, `field: FieldStyle`, `popup: PopupStyle`, `backdrop: Backdrop`, `markdown: MarkdownStyle`) ready to pass to controls, tables, dialogs, tooltips, form fields, modal backdrops, Markdown rendering and popups or customize per field.
+- **Theme presets**: `Theme::dark()` / `Theme::light()` provide coherent high-contrast dark and light bundles with a public `palette: ThemePalette` of domain-neutral raw tokens (app/status/panel/panel_alt/header/input/popup/table row/table alt/button/selection row backgrounds, `border` / `border_soft`, `text` / `strong` / `muted` / `dim`, semantic `accent` / `warning` / `error` / `success` / `info` with `*_bg` surfaces, `chart_grid`, eight-color `series: [Color; 8]`, `state_series: [Color; 8]`, `state_bg` / `state_neutral` / `state_label`). All framework styles (`control: ControlStyle`, `table: TableStyle`, `dialog: DialogStyle`, `tooltip: TooltipStyle`, `field: FieldStyle`, `popup: PopupStyle`, `backdrop: Backdrop`, `markdown: MarkdownStyle`) are derived from that palette, and `ThemePalette` exposes `*_style` helpers (`panel_style`, `button_style`, `table_row_style`, `selection_row_style`, ...) so application-drawn panels, buttons and charts reuse the same tokens.
 - **Native dialogs, drag-drop, lifecycle & wakeups**: `OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter` (Windows modal open/save dialogs, multi-select, filters, default extension, overwrite prompt); `Event::FilesDropped`; `Context::set_title`, `Event::CloseRequested` + `Context::cancel_close`, `WindowConfig::{maximized, placement, state_path}` with `WindowPlacement` geometry/maximized-state persistence and restore, `WindowConfig::{icon_path, icon_resource}`; `Context::repaint_handle()` / `RepaintHandle::request_repaint()` (thread-safe wake + repaint as `Event::Wake`); `MouseEvent::clicks` (double-click) and mouse capture; `Event::Blur`.
 - **Layout**: `Rect`, `Align`, `VAlign`, `Constraint`, `layout_h`, `layout_v`.
 - **Errors**: fallible APIs return `canvat::Result<T>` with `canvat::Error::{Io, Message}`.
@@ -61,6 +61,40 @@ fn main() -> canvat::Result<()> {
     canvat::run_window_with(MyApp, WindowConfig::new("My App", 80, 24))
 }
 ```
+
+## Theme palettes
+
+`Theme::dark()` / `Theme::light()` bundle framework styles with a public raw `palette: ThemePalette`. Every framework style (`control`, `table`, `dialog`, `tooltip`, `field`, `popup`, `backdrop`, `markdown`) is derived from the same palette, so applications can choose one theme and paint their own panels, buttons, status bars, dialogs and charts with matching tokens instead of maintaining a separate hex palette.
+
+```rust
+use canvat::{Style, Theme};
+
+let theme = Theme::dark();
+let p = theme.palette;
+
+// Framework styles:
+button.render(view, rect, "OK", &theme.control);
+table.render_header(view, &layout, &theme.table);
+let modal_policy = OverlayPolicy::modal().backdrop(theme.backdrop);
+
+// Application-drawn surfaces:
+view.fill_bg(panel_rect, p.panel);
+view.fill_bg(status_rect, p.status_bar);
+view.fill_bg(button_rect, p.button);
+view.print(2, 1, "VALUES", Style::new().fg(p.strong).bg(p.panel).bold());
+view.print(2, 2, "muted", Style::new().fg(p.muted).bg(p.panel));
+let border = p.border;
+let soft = p.border_soft;
+let series = p.series[0];
+let state = p.state_series[0];
+```
+
+- **Backgrounds**: `background`, `status_bar`, `panel`, `panel_alt`, `header`, `input`, `popup`, `table_row`, `table_alt`, `button`, `selection_row`.
+- **Borders**: `border`, `border_soft`.
+- **Text**: `text`, `strong`, `muted`, `dim`.
+- **Semantic**: `accent` / `accent_bg`, `warning` / `warning_bg`, `error` / `error_bg`, `success` / `success_bg`, `info` / `info_bg`.
+- **Data/chart**: `chart_grid`, `series: [Color; 8]`, `state_series: [Color; 8]`, `state_bg`, `state_neutral`, `state_label: Style`.
+- **Helpers**: `ThemePalette::{surface, background_style, status_bar_style, panel_style, panel_alt_style, header_style, input_style, popup_style, table_row_style, table_alt_style, button_style, selection_row_style}`; `ThemePalette::dark()` / `ThemePalette::light()` return the raw palettes directly. Light-theme buttons use a distinct blue-gray `button` surface against pale `panel` / table rows, and danger controls, error fields and selection rows share semantic tokens.
 
 ## Pixel-vector bars
 

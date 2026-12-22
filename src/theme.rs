@@ -2,9 +2,29 @@
 //!
 //! [`Theme`] bundles matching [`ControlStyle`], [`TableStyle`],
 //! [`DialogStyle`], [`TooltipStyle`], [`FieldStyle`] and [`PopupStyle`]
-//! presets so applications can style the framework primitives without
-//! redefining every color. Applications remain free to start from a preset
-//! and override individual fields.
+//! presets so applications can style framework primitives without redefining
+//! every color. All framework styles are derived from the theme's raw
+//! [`ThemePalette`], which is also public so applications can paint their own
+//! panels, buttons, status bars and charts with the same colors:
+//!
+//! ```
+//! use canvat::{Style, Theme};
+//!
+//! let theme = Theme::light();
+//! let p = theme.palette;
+//!
+//! // Framework styles are ready to use:
+//! let control = &theme.control;
+//!
+//! // Application-drawn surfaces reuse the same palette:
+//! let panel = p.panel_style();
+//! let button = p.button_style();
+//! let border = Style::new().fg(p.border).bg(p.panel);
+//! let series = p.series[0];
+//! ```
+//!
+//! Applications remain free to start from a preset and override individual
+//! palette tokens or framework style fields.
 
 use crate::color::Color;
 use crate::controls::PopupStyle;
@@ -18,14 +38,286 @@ use crate::table::TableStyle;
 use crate::tooltip::TooltipStyle;
 use crate::widgets::ControlStyle;
 
+/// Raw color tokens shared by [`Theme`] presets and application-drawn UI.
+///
+/// The palette is deliberately domain-neutral: it covers surface hierarchy
+/// (app background, status bar, panels, headers, inputs, popups, tables,
+/// buttons and selection rows), borders, text hierarchy, semantic colors and
+/// chart/data series colors. Every token is a plain [`Color`] (except
+/// `state_label`, which is a [`Style`]) so applications can compose them
+/// directly into [`Style`]s, vector [`Fill`](crate::Fill)s or palette lookups
+/// for self-drawn panels and charts.
+///
+/// Use the `*_style` helpers (for example [`ThemePalette::panel_style`],
+/// [`ThemePalette::button_style`], [`ThemePalette::table_row_style`]) for
+/// ready-made `fg = text, bg = surface` styles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemePalette {
+    /// Application/window background.
+    pub background: Color,
+    /// Status bar background.
+    pub status_bar: Color,
+    /// Primary panel/dialog background.
+    pub panel: Color,
+    /// Alternating/secondary panel background.
+    pub panel_alt: Color,
+    /// Table header and section-header background.
+    pub header: Color,
+    /// Text/numeric input background.
+    pub input: Color,
+    /// Popup/menu/dropdown background.
+    pub popup: Color,
+    /// Primary table row background.
+    pub table_row: Color,
+    /// Alternating table row background.
+    pub table_alt: Color,
+    /// Button normal background.
+    pub button: Color,
+    /// Selected/highlighted row background.
+    pub selection_row: Color,
+    /// Strong border color (dialogs, popups, outlines).
+    pub border: Color,
+    /// Subtle border/grid-rule color.
+    pub border_soft: Color,
+    /// Primary body text color.
+    pub text: Color,
+    /// Bright/emphasized text color.
+    pub strong: Color,
+    /// Muted/secondary text color.
+    pub muted: Color,
+    /// Dim/disabled text color.
+    pub dim: Color,
+    /// Primary accent color (focus, links, active controls).
+    pub accent: Color,
+    /// Accent-tinted background (hover, focus tint, badges).
+    pub accent_bg: Color,
+    /// Warning color.
+    pub warning: Color,
+    /// Warning-tinted background.
+    pub warning_bg: Color,
+    /// Error/danger color.
+    pub error: Color,
+    /// Error-tinted background.
+    pub error_bg: Color,
+    /// Success/ok color.
+    pub success: Color,
+    /// Success-tinted background.
+    pub success_bg: Color,
+    /// Informational color.
+    pub info: Color,
+    /// Informational-tinted background.
+    pub info_bg: Color,
+    /// Chart grid line color.
+    pub chart_grid: Color,
+    /// Eight-color chart/data series palette.
+    pub series: [Color; 8],
+    /// Eight-color state-series palette (run/sim/status lanes).
+    pub state_series: [Color; 8],
+    /// State lane/block background.
+    pub state_bg: Color,
+    /// Neutral/idle state color.
+    pub state_neutral: Color,
+    /// State label style (foreground and emphasis).
+    pub state_label: Style,
+}
+
+impl Default for ThemePalette {
+    fn default() -> Self {
+        Self::dark()
+    }
+}
+
+impl ThemePalette {
+    /// High-contrast dark palette.
+    pub const fn dark() -> Self {
+        Self {
+            background: Color::rgb(5, 9, 16),
+            status_bar: Color::rgb(14, 24, 38),
+            panel: Color::rgb(16, 26, 42),
+            panel_alt: Color::rgb(22, 34, 52),
+            header: Color::rgb(24, 56, 92),
+            input: Color::rgb(8, 14, 24),
+            popup: Color::rgb(16, 26, 42),
+            table_row: Color::rgb(12, 20, 33),
+            table_alt: Color::rgb(18, 30, 48),
+            button: Color::rgb(36, 62, 94),
+            selection_row: Color::rgb(34, 78, 128),
+            border: Color::rgb(96, 150, 205),
+            border_soft: Color::rgb(44, 64, 88),
+            text: Color::rgb(232, 240, 250),
+            strong: Color::rgb(255, 255, 255),
+            muted: Color::rgb(150, 166, 190),
+            dim: Color::rgb(100, 115, 140),
+            accent: Color::rgb(96, 202, 255),
+            accent_bg: Color::rgb(34, 78, 128),
+            warning: Color::rgb(255, 200, 86),
+            warning_bg: Color::rgb(74, 56, 22),
+            error: Color::rgb(255, 110, 110),
+            error_bg: Color::rgb(74, 28, 34),
+            success: Color::rgb(78, 221, 150),
+            success_bg: Color::rgb(20, 58, 42),
+            info: Color::rgb(126, 176, 232),
+            info_bg: Color::rgb(24, 48, 76),
+            chart_grid: Color::rgb(42, 62, 86),
+            series: [
+                Color::rgb(96, 202, 255),
+                Color::rgb(78, 221, 150),
+                Color::rgb(255, 200, 86),
+                Color::rgb(255, 110, 110),
+                Color::rgb(190, 140, 255),
+                Color::rgb(86, 214, 214),
+                Color::rgb(255, 150, 200),
+                Color::rgb(186, 196, 210),
+            ],
+            state_series: [
+                Color::rgb(78, 221, 150),
+                Color::rgb(96, 202, 255),
+                Color::rgb(255, 200, 86),
+                Color::rgb(255, 110, 110),
+                Color::rgb(190, 140, 255),
+                Color::rgb(86, 214, 214),
+                Color::rgb(255, 150, 200),
+                Color::rgb(150, 166, 190),
+            ],
+            state_bg: Color::rgb(22, 34, 52),
+            state_neutral: Color::rgb(100, 115, 140),
+            state_label: Style::new().fg(Color::rgb(245, 249, 255)).bold(),
+        }
+    }
+
+    /// High-contrast light palette.
+    pub const fn light() -> Self {
+        Self {
+            background: Color::rgb(222, 232, 243),
+            status_bar: Color::rgb(204, 218, 234),
+            panel: Color::rgb(236, 243, 251),
+            panel_alt: Color::rgb(226, 235, 246),
+            header: Color::rgb(178, 203, 232),
+            input: Color::rgb(255, 255, 255),
+            popup: Color::rgb(248, 251, 255),
+            table_row: Color::rgb(248, 251, 255),
+            table_alt: Color::rgb(228, 237, 246),
+            button: Color::rgb(176, 199, 228),
+            selection_row: Color::rgb(190, 217, 248),
+            border: Color::rgb(36, 96, 158),
+            border_soft: Color::rgb(156, 181, 209),
+            text: Color::rgb(15, 25, 40),
+            strong: Color::rgb(5, 20, 40),
+            muted: Color::rgb(85, 100, 120),
+            dim: Color::rgb(125, 138, 156),
+            accent: Color::rgb(25, 95, 170),
+            accent_bg: Color::rgb(160, 199, 243),
+            warning: Color::rgb(160, 88, 0),
+            warning_bg: Color::rgb(252, 236, 204),
+            error: Color::rgb(180, 25, 35),
+            error_bg: Color::rgb(255, 228, 231),
+            success: Color::rgb(20, 120, 70),
+            success_bg: Color::rgb(220, 244, 230),
+            info: Color::rgb(12, 118, 138),
+            info_bg: Color::rgb(218, 240, 243),
+            chart_grid: Color::rgb(198, 213, 229),
+            series: [
+                Color::rgb(25, 95, 170),
+                Color::rgb(20, 130, 80),
+                Color::rgb(190, 90, 0),
+                Color::rgb(180, 35, 50),
+                Color::rgb(110, 70, 165),
+                Color::rgb(0, 125, 140),
+                Color::rgb(170, 70, 140),
+                Color::rgb(90, 100, 115),
+            ],
+            state_series: [
+                Color::rgb(20, 120, 70),
+                Color::rgb(25, 95, 170),
+                Color::rgb(160, 88, 0),
+                Color::rgb(180, 25, 35),
+                Color::rgb(110, 70, 165),
+                Color::rgb(0, 125, 140),
+                Color::rgb(170, 70, 140),
+                Color::rgb(125, 138, 156),
+            ],
+            state_bg: Color::rgb(226, 235, 246),
+            state_neutral: Color::rgb(125, 138, 156),
+            state_label: Style::new().fg(Color::rgb(10, 30, 60)).bold(),
+        }
+    }
+
+    /// Text style on an arbitrary background color.
+    pub const fn surface(&self, bg: Color) -> Style {
+        Style::new().fg(self.text).bg(bg)
+    }
+
+    /// Text style on the application background.
+    pub const fn background_style(&self) -> Style {
+        self.surface(self.background)
+    }
+
+    /// Text style on the status bar.
+    pub const fn status_bar_style(&self) -> Style {
+        self.surface(self.status_bar)
+    }
+
+    /// Text style on the primary panel surface.
+    pub const fn panel_style(&self) -> Style {
+        self.surface(self.panel)
+    }
+
+    /// Text style on the alternating/secondary panel surface.
+    pub const fn panel_alt_style(&self) -> Style {
+        self.surface(self.panel_alt)
+    }
+
+    /// Header text style on the header surface.
+    pub const fn header_style(&self) -> Style {
+        Style::new().fg(self.strong).bg(self.header).bold()
+    }
+
+    /// Text style on an input surface.
+    pub const fn input_style(&self) -> Style {
+        self.surface(self.input)
+    }
+
+    /// Text style on a popup surface.
+    pub const fn popup_style(&self) -> Style {
+        self.surface(self.popup)
+    }
+
+    /// Text style for primary table rows.
+    pub const fn table_row_style(&self) -> Style {
+        self.surface(self.table_row)
+    }
+
+    /// Text style for alternating table rows.
+    pub const fn table_alt_style(&self) -> Style {
+        self.surface(self.table_alt)
+    }
+
+    /// Normal button style (dark text on the button surface in light themes,
+    /// light text in dark themes).
+    pub const fn button_style(&self) -> Style {
+        Style::new().fg(self.text).bg(self.button).bold()
+    }
+
+    /// Selected-row style.
+    pub const fn selection_row_style(&self) -> Style {
+        Style::new().fg(self.strong).bg(self.selection_row)
+    }
+}
+
 /// Coherent light/dark visual theme preset.
 ///
 /// [`Theme::dark`] is a high-contrast deep-blue palette, while
-/// [`Theme::light`] is a high-contrast pale/blue palette. Tooltip text is
-/// always normal weight in both presets; pass a custom `TooltipStyle` when a
+/// [`Theme::light`] is a high-contrast pale/blue palette. Every framework
+/// style (`control`, `table`, `dialog`, `tooltip`, `field`, `popup`,
+/// `backdrop`, `markdown`) is derived from the embedded [`ThemePalette`], so
+/// application-drawn panels, buttons and charts can share the same tokens
+/// instead of maintaining a separate hex palette. Tooltip text is always
+/// normal weight in both presets; pass a custom `TooltipStyle` when a
 /// different font modifier is desired.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
+    /// Raw palette tokens shared by the framework styles and app-drawn UI.
+    pub palette: ThemePalette,
     /// Buttons, checkboxes, switches, radios, sliders, progress and tabs.
     pub control: ControlStyle,
     /// Virtualized table headers, selection and scrollbars.
@@ -50,377 +342,197 @@ impl Default for Theme {
     }
 }
 
+const fn controls_from_palette(p: &ThemePalette) -> ControlStyle {
+    ControlStyle {
+        normal: Style::new().fg(p.text).bg(p.button).bold(),
+        hover: Style::new().fg(p.strong).bg(p.accent_bg).bold(),
+        active: Style::new().fg(p.background).bg(p.warning).bold(),
+        focused: Style::new()
+            .fg(p.background)
+            .bg(p.accent)
+            .bold()
+            .underline(),
+        disabled: Style::new().fg(p.dim).bg(p.panel_alt).dim(),
+    }
+}
+
+const fn danger_from_palette(p: &ThemePalette) -> ControlStyle {
+    ControlStyle {
+        normal: Style::new().fg(p.background).bg(p.error).bold(),
+        hover: Style::new().fg(p.error).bg(p.error_bg).bold(),
+        active: Style::new().fg(p.background).bg(p.error).bold(),
+        focused: Style::new().fg(p.error).bg(p.error_bg).bold().underline(),
+        disabled: Style::new().fg(p.dim).bg(p.panel_alt).dim(),
+    }
+}
+
 impl Theme {
     /// High-contrast dark theme preset.
     pub const fn dark() -> Self {
-        let danger = Style::new()
-            .fg(Color::rgb(255, 225, 225))
-            .bg(Color::rgb(120, 36, 48))
-            .bold();
+        let p = ThemePalette::dark();
+        let control = controls_from_palette(&p);
+        let danger = danger_from_palette(&p);
         Self {
-            control: ControlStyle {
-                normal: Style::new()
-                    .fg(Color::rgb(238, 243, 250))
-                    .bg(Color::rgb(30, 48, 72))
-                    .bold(),
-                hover: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(45, 85, 125))
-                    .bold(),
-                active: Style::new()
-                    .fg(Color::rgb(10, 18, 30))
-                    .bg(Color::rgb(255, 198, 86))
-                    .bold(),
-                focused: Style::new()
-                    .fg(Color::rgb(10, 18, 30))
-                    .bg(Color::rgb(96, 202, 255))
-                    .bold()
-                    .underline(),
-                disabled: Style::new()
-                    .fg(Color::rgb(100, 115, 140))
-                    .bg(Color::rgb(22, 32, 48))
-                    .dim(),
-            },
+            palette: p,
+            control,
             table: TableStyle {
-                header_style: Style::new()
-                    .fg(Color::rgb(245, 248, 252))
-                    .bg(Color::rgb(24, 56, 92))
-                    .bold(),
-                header_sort_style: Style::new()
-                    .fg(Color::rgb(18, 28, 42))
-                    .bg(Color::rgb(255, 200, 86))
-                    .bold(),
-                row_style: Style::new()
-                    .fg(Color::rgb(226, 234, 246))
-                    .bg(Color::rgb(12, 20, 33)),
-                row_alt_style: Style::new()
-                    .fg(Color::rgb(226, 234, 246))
-                    .bg(Color::rgb(17, 28, 45)),
-                selected_row_style: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(34, 78, 128)),
+                header_style: Style::new().fg(p.strong).bg(p.header).bold(),
+                header_sort_style: Style::new().fg(p.background).bg(p.warning).bold(),
+                row_style: Style::new().fg(p.text).bg(p.table_row),
+                row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
+                selected_row_style: Style::new().fg(p.strong).bg(p.selection_row),
                 selected_cell_style: Style::new()
-                    .fg(Color::rgb(255, 214, 110))
-                    .bg(Color::rgb(34, 78, 128))
+                    .fg(p.warning)
+                    .bg(p.selection_row)
                     .bold()
                     .underline(),
-                scrollbar_track_style: Style::new()
-                    .fg(Color::rgb(76, 96, 122))
-                    .bg(Color::rgb(12, 22, 34)),
-                scrollbar_thumb_style: Style::new()
-                    .fg(Color::rgb(112, 190, 255))
-                    .bg(Color::rgb(12, 22, 34))
-                    .bold(),
+                scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
+                scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
             },
             dialog: DialogStyle {
-                background: Style::new()
-                    .fg(Color::rgb(236, 242, 250))
-                    .bg(Color::rgb(16, 26, 42)),
-                border: Line::medium(Color::rgb(255, 200, 86)),
-                title: Style::new().fg(Color::rgb(255, 205, 96)).bold(),
-                message: Style::new().fg(Color::rgb(232, 240, 250)),
-                buttons: ControlStyle {
-                    normal: Style::new()
-                        .fg(Color::rgb(245, 249, 255))
-                        .bg(Color::rgb(30, 62, 98))
-                        .bold(),
-                    hover: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(46, 92, 140))
-                        .bold(),
-                    active: Style::new()
-                        .fg(Color::rgb(10, 18, 30))
-                        .bg(Color::rgb(96, 202, 255))
-                        .bold(),
-                    focused: Style::new()
-                        .fg(Color::rgb(10, 18, 30))
-                        .bg(Color::rgb(255, 200, 86))
-                        .bold()
-                        .underline(),
-                    disabled: Style::new()
-                        .fg(Color::rgb(100, 115, 140))
-                        .bg(Color::rgb(22, 32, 48))
-                        .dim(),
-                },
-                danger: ControlStyle {
-                    normal: danger,
-                    hover: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(165, 48, 62))
-                        .bold(),
-                    active: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(215, 68, 82))
-                        .bold(),
-                    focused: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(150, 42, 56))
-                        .bold()
-                        .underline(),
-                    disabled: Style::new()
-                        .fg(Color::rgb(150, 110, 115))
-                        .bg(Color::rgb(42, 30, 34))
-                        .dim(),
-                },
+                background: Style::new().fg(p.text).bg(p.panel),
+                border: Line::medium(p.border),
+                title: Style::new().fg(p.accent).bold(),
+                message: Style::new().fg(p.text),
+                buttons: control,
+                danger,
             },
             tooltip: TooltipStyle {
-                background: Style::new()
-                    .fg(Color::rgb(240, 244, 250))
-                    .bg(Color::rgb(20, 32, 50)),
-                text: Style::new().fg(Color::rgb(240, 244, 250)),
-                border: Line::thin(Color::rgb(255, 200, 86)),
+                background: Style::new().fg(p.text).bg(p.panel_alt),
+                text: Style::new().fg(p.text),
+                border: Line::thin(p.border),
             },
             field: FieldStyle {
-                label: Style::new().fg(Color::rgb(185, 202, 224)),
-                label_focused: Style::new().fg(Color::rgb(255, 205, 96)).bold(),
-                label_disabled: Style::new().fg(Color::rgb(110, 125, 150)),
-                text: Style::new().fg(Color::rgb(242, 246, 252)),
-                text_disabled: Style::new().fg(Color::rgb(110, 125, 150)),
-                text_error: Style::new().fg(Color::rgb(255, 110, 110)).bold(),
-                placeholder: Style::new().fg(Color::rgb(120, 138, 165)),
-                selection: Style::new()
-                    .fg(Color::rgb(10, 18, 30))
-                    .bg(Color::rgb(255, 200, 86))
-                    .bold(),
-                cursor: Style::new()
-                    .fg(Color::rgb(10, 18, 30))
-                    .bg(Color::rgb(96, 202, 255))
-                    .bold(),
-                field: Style::new().bg(Color::rgb(10, 18, 30)),
-                field_focused: Style::new().bg(Color::rgb(26, 48, 74)),
-                field_error: Style::new().bg(Color::rgb(60, 22, 28)),
-                field_disabled: Style::new().bg(Color::rgb(20, 28, 42)),
-                help: Style::new().fg(Color::rgb(130, 148, 175)),
-                error: Style::new().fg(Color::rgb(255, 110, 110)).bold(),
+                label: Style::new().fg(p.muted),
+                label_focused: Style::new().fg(p.accent).bold(),
+                label_disabled: Style::new().fg(p.dim),
+                text: Style::new().fg(p.text),
+                text_disabled: Style::new().fg(p.dim),
+                text_error: Style::new().fg(p.error).bold(),
+                placeholder: Style::new().fg(p.dim),
+                selection: Style::new().fg(p.background).bg(p.accent).bold(),
+                cursor: Style::new().fg(p.background).bg(p.accent).bold(),
+                field: Style::new().bg(p.input),
+                field_focused: Style::new().bg(p.selection_row),
+                field_error: Style::new().bg(p.error_bg),
+                field_disabled: Style::new().bg(p.panel_alt),
+                help: Style::new().fg(p.muted),
+                error: Style::new().fg(p.error).bold(),
             },
             popup: PopupStyle {
-                background: Style::new()
-                    .fg(Color::rgb(238, 243, 250))
-                    .bg(Color::rgb(16, 26, 42)),
-                border: Line::medium(Color::rgb(96, 202, 255)),
-                text: Style::new().fg(Color::rgb(238, 243, 250)),
-                hover: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(34, 76, 120))
-                    .bold(),
-                selected: Style::new()
-                    .fg(Color::rgb(10, 18, 30))
-                    .bg(Color::rgb(255, 200, 86))
-                    .bold(),
-                disabled: Style::new().fg(Color::rgb(110, 125, 150)).dim(),
-                muted: Style::new().fg(Color::rgb(150, 166, 190)),
-                danger: Style::new().fg(Color::rgb(255, 110, 110)).bold(),
+                background: Style::new().fg(p.text).bg(p.popup),
+                border: Line::medium(p.border),
+                text: Style::new().fg(p.text),
+                hover: Style::new().fg(p.strong).bg(p.accent_bg).bold(),
+                selected: Style::new().fg(p.background).bg(p.accent).bold(),
+                disabled: Style::new().fg(p.dim).dim(),
+                muted: Style::new().fg(p.muted),
+                danger: Style::new().fg(p.error).bold(),
             },
-            backdrop: Backdrop::Opaque(Style::new().bg(Color::rgb(5, 9, 16))),
+            backdrop: Backdrop::Opaque(Style::new().bg(p.background)),
             markdown: MarkdownStyle {
-                body: Style::new().fg(Color::rgb(232, 240, 250)),
+                body: Style::new().fg(p.text),
                 headings: [
-                    Style::new().fg(Color::rgb(255, 200, 86)).bold().underline(),
-                    Style::new().fg(Color::rgb(96, 202, 255)).bold().underline(),
-                    Style::new().fg(Color::rgb(96, 202, 255)).bold(),
-                    Style::new().fg(Color::rgb(255, 200, 86)).bold(),
-                    Style::new().fg(Color::rgb(255, 255, 255)).bold(),
-                    Style::new().fg(Color::rgb(150, 166, 190)).bold(),
+                    Style::new().fg(p.accent).bold().underline(),
+                    Style::new().fg(p.accent).bold(),
+                    Style::new().fg(p.info).bold(),
+                    Style::new().fg(p.warning).bold(),
+                    Style::new().fg(p.strong).bold(),
+                    Style::new().fg(p.muted).bold(),
                 ],
                 strong: Style::new().bold(),
                 emphasis: Style::new().italic(),
-                code: Style::new()
-                    .fg(Color::rgb(255, 200, 86))
-                    .bg(Color::rgb(24, 34, 48)),
-                code_block: Style::new()
-                    .fg(Color::rgb(220, 228, 238))
-                    .bg(Color::rgb(16, 24, 36)),
-                quote: Style::new().fg(Color::rgb(150, 166, 190)).italic(),
-                link: Style::new().fg(Color::rgb(96, 202, 255)).underline(),
-                bullet: Style::new().fg(Color::rgb(255, 200, 86)).bold(),
-                rule: Line::thin(Color::rgb(90, 110, 135)),
+                code: Style::new().fg(p.warning).bg(p.panel_alt),
+                code_block: Style::new().fg(p.text).bg(p.status_bar),
+                quote: Style::new().fg(p.muted).italic(),
+                link: Style::new().fg(p.accent).underline(),
+                bullet: Style::new().fg(p.accent).bold(),
+                rule: Line::thin(p.border_soft),
             },
         }
     }
 
     /// High-contrast light theme preset.
     pub const fn light() -> Self {
-        let danger = Style::new()
-            .fg(Color::rgb(255, 244, 244))
-            .bg(Color::rgb(176, 42, 54))
-            .bold();
+        let p = ThemePalette::light();
+        let control = controls_from_palette(&p);
+        let danger = danger_from_palette(&p);
         Self {
-            control: ControlStyle {
-                normal: Style::new()
-                    .fg(Color::rgb(15, 25, 40))
-                    .bg(Color::rgb(224, 232, 244))
-                    .bold(),
-                hover: Style::new()
-                    .fg(Color::rgb(5, 15, 30))
-                    .bg(Color::rgb(184, 210, 240))
-                    .bold(),
-                active: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(25, 90, 165))
-                    .bold(),
-                focused: Style::new()
-                    .fg(Color::rgb(10, 20, 35))
-                    .bg(Color::rgb(150, 205, 250))
-                    .bold()
-                    .underline(),
-                disabled: Style::new()
-                    .fg(Color::rgb(115, 125, 140))
-                    .bg(Color::rgb(236, 240, 246))
-                    .dim(),
-            },
+            palette: p,
+            control,
             table: TableStyle {
-                header_style: Style::new()
-                    .fg(Color::rgb(5, 20, 40))
-                    .bg(Color::rgb(190, 212, 238))
-                    .bold(),
-                header_sort_style: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(22, 92, 168))
-                    .bold(),
-                row_style: Style::new()
-                    .fg(Color::rgb(15, 25, 40))
-                    .bg(Color::rgb(248, 250, 253)),
-                row_alt_style: Style::new()
-                    .fg(Color::rgb(15, 25, 40))
-                    .bg(Color::rgb(232, 239, 248)),
-                selected_row_style: Style::new()
-                    .fg(Color::rgb(10, 30, 60))
-                    .bg(Color::rgb(196, 222, 250)),
+                header_style: Style::new().fg(p.strong).bg(p.header).bold(),
+                header_sort_style: Style::new().fg(p.background).bg(p.warning).bold(),
+                row_style: Style::new().fg(p.text).bg(p.table_row),
+                row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
+                selected_row_style: Style::new().fg(p.strong).bg(p.selection_row),
                 selected_cell_style: Style::new()
-                    .fg(Color::rgb(10, 30, 60))
-                    .bg(Color::rgb(160, 205, 248))
+                    .fg(p.warning)
+                    .bg(p.selection_row)
                     .bold()
                     .underline(),
-                scrollbar_track_style: Style::new()
-                    .fg(Color::rgb(130, 145, 165))
-                    .bg(Color::rgb(224, 232, 244)),
-                scrollbar_thumb_style: Style::new()
-                    .fg(Color::rgb(35, 100, 175))
-                    .bg(Color::rgb(224, 232, 244))
-                    .bold(),
+                scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
+                scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
             },
             dialog: DialogStyle {
-                background: Style::new()
-                    .fg(Color::rgb(15, 25, 40))
-                    .bg(Color::rgb(245, 248, 252)),
-                border: Line::medium(Color::rgb(20, 86, 150)),
-                title: Style::new().fg(Color::rgb(10, 62, 118)).bold(),
-                message: Style::new().fg(Color::rgb(15, 25, 40)),
-                buttons: ControlStyle {
-                    normal: Style::new()
-                        .fg(Color::rgb(10, 25, 45))
-                        .bg(Color::rgb(218, 228, 240))
-                        .bold(),
-                    hover: Style::new()
-                        .fg(Color::rgb(5, 15, 30))
-                        .bg(Color::rgb(185, 212, 240))
-                        .bold(),
-                    active: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(20, 90, 165))
-                        .bold(),
-                    focused: Style::new()
-                        .fg(Color::rgb(10, 25, 45))
-                        .bg(Color::rgb(165, 210, 250))
-                        .bold()
-                        .underline(),
-                    disabled: Style::new()
-                        .fg(Color::rgb(120, 130, 145))
-                        .bg(Color::rgb(235, 239, 245))
-                        .dim(),
-                },
-                danger: ControlStyle {
-                    normal: danger,
-                    hover: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(200, 48, 60))
-                        .bold(),
-                    active: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(130, 20, 32))
-                        .bold(),
-                    focused: Style::new()
-                        .fg(Color::rgb(255, 255, 255))
-                        .bg(Color::rgb(180, 42, 56))
-                        .bold()
-                        .underline(),
-                    disabled: Style::new()
-                        .fg(Color::rgb(150, 120, 125))
-                        .bg(Color::rgb(240, 230, 232))
-                        .dim(),
-                },
+                background: Style::new().fg(p.text).bg(p.panel),
+                border: Line::medium(p.border),
+                title: Style::new().fg(p.accent).bold(),
+                message: Style::new().fg(p.text),
+                buttons: control,
+                danger,
             },
             tooltip: TooltipStyle {
-                background: Style::new()
-                    .fg(Color::rgb(15, 25, 40))
-                    .bg(Color::rgb(248, 250, 252)),
-                text: Style::new().fg(Color::rgb(15, 25, 40)),
-                border: Line::thin(Color::rgb(30, 90, 155)),
+                background: Style::new().fg(p.text).bg(p.panel_alt),
+                text: Style::new().fg(p.text),
+                border: Line::thin(p.border),
             },
             field: FieldStyle {
-                label: Style::new().fg(Color::rgb(45, 65, 90)),
-                label_focused: Style::new().fg(Color::rgb(12, 78, 145)).bold(),
-                label_disabled: Style::new().fg(Color::rgb(125, 135, 150)),
-                text: Style::new().fg(Color::rgb(10, 20, 35)),
-                text_disabled: Style::new().fg(Color::rgb(120, 130, 145)),
-                text_error: Style::new().fg(Color::rgb(180, 25, 35)).bold(),
-                placeholder: Style::new().fg(Color::rgb(120, 135, 155)),
-                selection: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(25, 95, 170))
-                    .bold(),
-                cursor: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(25, 95, 170))
-                    .bold(),
-                field: Style::new().bg(Color::rgb(255, 255, 255)),
-                field_focused: Style::new().bg(Color::rgb(232, 242, 255)),
-                field_error: Style::new().bg(Color::rgb(255, 232, 234)),
-                field_disabled: Style::new().bg(Color::rgb(236, 240, 245)),
-                help: Style::new().fg(Color::rgb(85, 100, 120)),
-                error: Style::new().fg(Color::rgb(180, 25, 35)).bold(),
+                label: Style::new().fg(p.muted),
+                label_focused: Style::new().fg(p.accent).bold(),
+                label_disabled: Style::new().fg(p.dim),
+                text: Style::new().fg(p.text),
+                text_disabled: Style::new().fg(p.dim),
+                text_error: Style::new().fg(p.error).bold(),
+                placeholder: Style::new().fg(p.dim),
+                selection: Style::new().fg(p.background).bg(p.accent).bold(),
+                cursor: Style::new().fg(p.background).bg(p.accent).bold(),
+                field: Style::new().bg(p.input),
+                field_focused: Style::new().bg(p.selection_row),
+                field_error: Style::new().bg(p.error_bg),
+                field_disabled: Style::new().bg(p.panel_alt),
+                help: Style::new().fg(p.muted),
+                error: Style::new().fg(p.error).bold(),
             },
             popup: PopupStyle {
-                background: Style::new()
-                    .fg(Color::rgb(15, 25, 40))
-                    .bg(Color::rgb(250, 252, 255)),
-                border: Line::medium(Color::rgb(20, 86, 150)),
-                text: Style::new().fg(Color::rgb(15, 25, 40)),
-                hover: Style::new()
-                    .fg(Color::rgb(5, 15, 30))
-                    .bg(Color::rgb(205, 225, 248))
-                    .bold(),
-                selected: Style::new()
-                    .fg(Color::rgb(255, 255, 255))
-                    .bg(Color::rgb(25, 95, 170))
-                    .bold(),
-                disabled: Style::new().fg(Color::rgb(130, 140, 155)).dim(),
-                muted: Style::new().fg(Color::rgb(85, 100, 120)),
-                danger: Style::new().fg(Color::rgb(180, 25, 35)).bold(),
+                background: Style::new().fg(p.text).bg(p.popup),
+                border: Line::medium(p.border),
+                text: Style::new().fg(p.text),
+                hover: Style::new().fg(p.strong).bg(p.accent_bg).bold(),
+                selected: Style::new().fg(p.background).bg(p.accent).bold(),
+                disabled: Style::new().fg(p.dim).dim(),
+                muted: Style::new().fg(p.muted),
+                danger: Style::new().fg(p.error).bold(),
             },
-            backdrop: Backdrop::Opaque(Style::new().bg(Color::rgb(236, 242, 250))),
+            backdrop: Backdrop::Opaque(Style::new().bg(p.background)),
             markdown: MarkdownStyle {
-                body: Style::new().fg(Color::rgb(15, 25, 40)),
+                body: Style::new().fg(p.text),
                 headings: [
-                    Style::new().fg(Color::rgb(10, 62, 118)).bold().underline(),
-                    Style::new().fg(Color::rgb(20, 86, 150)).bold().underline(),
-                    Style::new().fg(Color::rgb(20, 86, 150)).bold(),
-                    Style::new().fg(Color::rgb(120, 70, 0)).bold(),
-                    Style::new().fg(Color::rgb(15, 25, 40)).bold(),
-                    Style::new().fg(Color::rgb(85, 100, 120)).bold(),
+                    Style::new().fg(p.accent).bold().underline(),
+                    Style::new().fg(p.accent).bold(),
+                    Style::new().fg(p.info).bold(),
+                    Style::new().fg(p.warning).bold(),
+                    Style::new().fg(p.strong).bold(),
+                    Style::new().fg(p.muted).bold(),
                 ],
                 strong: Style::new().bold(),
                 emphasis: Style::new().italic(),
-                code: Style::new()
-                    .fg(Color::rgb(120, 40, 0))
-                    .bg(Color::rgb(236, 240, 246)),
-                code_block: Style::new()
-                    .fg(Color::rgb(20, 30, 45))
-                    .bg(Color::rgb(232, 238, 246)),
-                quote: Style::new().fg(Color::rgb(85, 100, 120)).italic(),
-                link: Style::new().fg(Color::rgb(20, 90, 170)).underline(),
-                bullet: Style::new().fg(Color::rgb(20, 86, 150)).bold(),
-                rule: Line::thin(Color::rgb(130, 145, 165)),
+                code: Style::new().fg(p.warning).bg(p.panel_alt),
+                code_block: Style::new().fg(p.text).bg(p.status_bar),
+                quote: Style::new().fg(p.muted).italic(),
+                link: Style::new().fg(p.accent).underline(),
+                bullet: Style::new().fg(p.accent).bold(),
+                rule: Line::thin(p.border_soft),
             },
         }
     }
@@ -431,11 +543,40 @@ mod tests {
     use super::*;
     use crate::style::Mods;
 
+    fn luminance(color: Color) -> f32 {
+        let (r, g, b) = color.resolve((0, 0, 0));
+        fn linear(v: u8) -> f32 {
+            let s = v as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    fn opaque_bg(backdrop: Backdrop) -> Color {
+        match backdrop {
+            Backdrop::Opaque(style) | Backdrop::OpaqueLocal(style) => style.bg,
+            other => panic!("expected opaque backdrop, got {other:?}"),
+        }
+    }
+
     #[test]
     fn theme_presets_are_distinct_and_tooltips_normal_weight() {
         let dark = Theme::dark();
         let light = Theme::light();
         assert_eq!(Theme::default(), dark);
+        assert_eq!(ThemePalette::default(), ThemePalette::dark());
+        assert_eq!(dark.palette, ThemePalette::dark());
+        assert_eq!(light.palette, ThemePalette::light());
+        assert_ne!(dark.palette, light.palette);
         assert_ne!(dark.control.normal, light.control.normal);
         assert_ne!(dark.table.header_style, light.table.header_style);
         assert_ne!(dark.table.row_style, dark.table.row_alt_style);
@@ -459,5 +600,222 @@ mod tests {
         assert!(!light.tooltip.text.mods.contains(Mods::BOLD));
         assert_ne!(dark.control.normal.fg, dark.control.normal.bg);
         assert_ne!(light.control.normal.fg, light.control.normal.bg);
+        assert_ne!(dark.control.normal.bg, dark.palette.panel);
+        assert_ne!(light.control.normal.bg, light.palette.panel);
+    }
+
+    #[test]
+    fn palette_tokens_drive_all_framework_styles() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let p = theme.palette;
+
+            // Control states come from palette surfaces/semantic colors.
+            assert_eq!(theme.control.normal.bg, p.button);
+            assert_eq!(theme.control.normal.fg, p.text);
+            assert_eq!(theme.control.hover.bg, p.accent_bg);
+            assert_eq!(theme.control.hover.fg, p.strong);
+            assert_eq!(theme.control.active.bg, p.warning);
+            assert_eq!(theme.control.focused.bg, p.accent);
+            assert_eq!(theme.control.disabled.bg, p.panel_alt);
+            assert_eq!(theme.control.disabled.fg, p.dim);
+
+            // Table styles.
+            assert_eq!(theme.table.header_style.bg, p.header);
+            assert_eq!(theme.table.header_sort_style.bg, p.warning);
+            assert_eq!(theme.table.row_style.bg, p.table_row);
+            assert_eq!(theme.table.row_alt_style.bg, p.table_alt);
+            assert_eq!(theme.table.row_style.fg, p.text);
+            assert_eq!(theme.table.selected_row_style.bg, p.selection_row);
+            assert_eq!(theme.table.selected_cell_style.bg, p.selection_row);
+            assert_eq!(theme.table.scrollbar_track_style.bg, p.table_row);
+            assert_eq!(theme.table.scrollbar_track_style.fg, p.dim);
+            assert_eq!(theme.table.scrollbar_thumb_style.fg, p.accent);
+            assert_eq!(theme.table.scrollbar_thumb_style.bg, p.table_row);
+
+            // Dialog and danger buttons.
+            assert_eq!(theme.dialog.background.bg, p.panel);
+            assert_eq!(theme.dialog.border.color, p.border);
+            assert_eq!(theme.dialog.title.fg, p.accent);
+            assert_eq!(theme.dialog.message.fg, p.text);
+            assert_eq!(theme.dialog.buttons, theme.control);
+            assert_eq!(theme.dialog.danger.normal.bg, p.error);
+            assert_eq!(theme.dialog.danger.hover.bg, p.error_bg);
+            assert_eq!(theme.dialog.danger.hover.fg, p.error);
+
+            // Tooltip.
+            assert_eq!(theme.tooltip.background.bg, p.panel_alt);
+            assert_eq!(theme.tooltip.background.fg, p.text);
+            assert_eq!(theme.tooltip.text.fg, p.text);
+            assert_eq!(theme.tooltip.border.color, p.border);
+
+            // Field.
+            assert_eq!(theme.field.label.fg, p.muted);
+            assert_eq!(theme.field.label_focused.fg, p.accent);
+            assert_eq!(theme.field.text.fg, p.text);
+            assert_eq!(theme.field.text_error.fg, p.error);
+            assert_eq!(theme.field.placeholder.fg, p.dim);
+            assert_eq!(theme.field.selection.bg, p.accent);
+            assert_eq!(theme.field.cursor.bg, p.accent);
+            assert_eq!(theme.field.field.bg, p.input);
+            assert_eq!(theme.field.field_focused.bg, p.selection_row);
+            assert_eq!(theme.field.field_error.bg, p.error_bg);
+            assert_eq!(theme.field.field_disabled.bg, p.panel_alt);
+            assert_eq!(theme.field.help.fg, p.muted);
+            assert_eq!(theme.field.error.fg, p.error);
+
+            // Popup.
+            assert_eq!(theme.popup.background.bg, p.popup);
+            assert_eq!(theme.popup.border.color, p.border);
+            assert_eq!(theme.popup.text.fg, p.text);
+            assert_eq!(theme.popup.hover.bg, p.accent_bg);
+            assert_eq!(theme.popup.selected.bg, p.accent);
+            assert_eq!(theme.popup.disabled.fg, p.dim);
+            assert_eq!(theme.popup.muted.fg, p.muted);
+            assert_eq!(theme.popup.danger.fg, p.error);
+
+            // Backdrop and markdown.
+            assert_eq!(opaque_bg(theme.backdrop), p.background);
+            assert_eq!(theme.markdown.body.fg, p.text);
+            assert_eq!(theme.markdown.headings[0].fg, p.accent);
+            assert_eq!(theme.markdown.headings[2].fg, p.info);
+            assert_eq!(theme.markdown.headings[3].fg, p.warning);
+            assert_eq!(theme.markdown.code.fg, p.warning);
+            assert_eq!(theme.markdown.code.bg, p.panel_alt);
+            assert_eq!(theme.markdown.code_block.bg, p.status_bar);
+            assert_eq!(theme.markdown.quote.fg, p.muted);
+            assert_eq!(theme.markdown.link.fg, p.accent);
+            assert_eq!(theme.markdown.bullet.fg, p.accent);
+            assert_eq!(theme.markdown.rule.color, p.border_soft);
+
+            // Style helpers.
+            assert_eq!(
+                p.background_style(),
+                Style::new().fg(p.text).bg(p.background)
+            );
+            assert_eq!(
+                p.status_bar_style(),
+                Style::new().fg(p.text).bg(p.status_bar)
+            );
+            assert_eq!(p.panel_style(), Style::new().fg(p.text).bg(p.panel));
+            assert_eq!(p.panel_alt_style(), Style::new().fg(p.text).bg(p.panel_alt));
+            assert_eq!(
+                p.header_style(),
+                Style::new().fg(p.strong).bg(p.header).bold()
+            );
+            assert_eq!(p.input_style(), Style::new().fg(p.text).bg(p.input));
+            assert_eq!(p.popup_style(), Style::new().fg(p.text).bg(p.popup));
+            assert_eq!(p.table_row_style(), Style::new().fg(p.text).bg(p.table_row));
+            assert_eq!(p.table_alt_style(), Style::new().fg(p.text).bg(p.table_alt));
+            assert_eq!(
+                p.button_style(),
+                Style::new().fg(p.text).bg(p.button).bold()
+            );
+            assert_eq!(
+                p.selection_row_style(),
+                Style::new().fg(p.strong).bg(p.selection_row)
+            );
+            assert_eq!(p.surface(p.header), Style::new().fg(p.text).bg(p.header));
+        }
+    }
+
+    #[test]
+    fn palette_tokens_are_complete_and_coherent() {
+        for p in [ThemePalette::dark(), ThemePalette::light()] {
+            assert_ne!(p.background, p.panel);
+            assert_ne!(p.panel, p.panel_alt);
+            assert_ne!(p.panel, p.button);
+            assert_ne!(p.header, p.panel);
+            assert_ne!(p.input, p.panel);
+            assert_ne!(p.popup, p.background);
+            assert_ne!(p.table_row, p.table_alt);
+            assert_ne!(p.table_row, p.selection_row);
+            assert_ne!(p.border, p.border_soft);
+            assert_ne!(p.text, p.muted);
+            assert_ne!(p.muted, p.dim);
+            assert_ne!(p.accent, p.accent_bg);
+            assert_ne!(p.warning, p.error);
+            assert_ne!(p.error, p.success);
+            assert_ne!(p.success, p.info);
+            assert_ne!(p.state_bg, p.state_neutral);
+            assert_eq!(p.series.len(), 8);
+            assert_eq!(p.state_series.len(), 8);
+            for color in p.series.into_iter().chain(p.state_series) {
+                assert_ne!(color, Color::Reset);
+            }
+            // No duplicate entries inside each series palette.
+            for (i, a) in p.series.iter().enumerate() {
+                for b in &p.series[i + 1..] {
+                    assert_ne!(a, b);
+                }
+            }
+            for (i, a) in p.state_series.iter().enumerate() {
+                for b in &p.state_series[i + 1..] {
+                    assert_ne!(a, b);
+                }
+            }
+            assert!(p.state_label.mods.contains(Mods::BOLD));
+        }
+    }
+
+    #[test]
+    fn light_and_dark_have_clear_surface_contrast() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let p = theme.palette;
+            let button_panel = contrast(theme.control.normal.bg, p.panel);
+            assert!(
+                button_panel >= 1.45,
+                "button/panel contrast too low: {button_panel}"
+            );
+            let button_row = contrast(theme.control.normal.bg, p.table_row);
+            assert!(
+                button_row >= 1.45,
+                "button/table-row contrast too low: {button_row}"
+            );
+            assert!(
+                contrast(p.table_row, p.table_alt) >= 1.08,
+                "table row/alt contrast too low"
+            );
+            assert!(
+                contrast(p.panel, p.background) >= 1.08,
+                "panel/app-background contrast too low"
+            );
+            assert!(
+                contrast(theme.field.field.bg, p.panel) >= 1.08,
+                "field/panel contrast too low"
+            );
+            assert!(
+                contrast(theme.popup.background.bg, p.background) >= 1.08,
+                "popup/background contrast too low"
+            );
+            assert!(
+                contrast(theme.table.selected_row_style.bg, theme.table.row_style.bg) >= 1.15,
+                "selection/table-row contrast too low"
+            );
+            assert!(
+                contrast(theme.dialog.background.bg, p.background) >= 1.08,
+                "dialog/background contrast too low"
+            );
+            for style in [
+                theme.control.normal,
+                theme.control.hover,
+                theme.control.active,
+                theme.control.focused,
+                theme.dialog.background,
+                theme.tooltip.background,
+                theme.popup.background,
+                theme.table.row_style,
+                theme.table.row_alt_style,
+                theme.table.selected_row_style,
+                theme.table.header_style,
+            ] {
+                assert_ne!(style.fg, style.bg);
+                assert_ne!(style.fg, Color::Reset);
+                assert_ne!(style.bg, Color::Reset);
+            }
+            assert_ne!(theme.field.field.bg, Color::Reset);
+            assert_ne!(theme.field.field_focused.bg, Color::Reset);
+            assert_ne!(theme.field.field_error.bg, Color::Reset);
+            assert_ne!(theme.field.field_disabled.bg, Color::Reset);
+        }
     }
 }

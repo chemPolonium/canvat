@@ -18,7 +18,7 @@
 - **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、三态排序（不排序 → 升序 → 降序 → 不排序，`clear_sort_on_third_click` 可禁用第三次取消）、表头 `↑` / `↓` 排序指示符、单击/双击/右键、滚轮与 `Shift+滚轮`、列宽拖拽和键盘导航；`TableStyle::row_style` / `row_alt_style` 定义整行交替底色，`TableState::render_rows` 按可见行绘制覆盖整个表格宽度（含滚动条轨道外侧）的底色，选中行（`selected_row_style`）优先级高于条纹，`cell_style` 同步应用同一底色；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `FileDialogFilter`（Windows 原生打开/保存对话框，多选、过滤、默认扩展名、覆盖确认）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::maximized` 初始最大化、`WindowPlacement` + `WindowConfig::placement` / `state_path` 窗口位置/整格尺寸/最大化状态持久化与恢复、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
 - **富文本与 Markdown**：`MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` 支持 1–6 级标题格式、段落自动换行（复用 CJK/Latin 换行规则）、粗体、斜体、行内代码、`[文本](目标)` 超链接（链接样式 + 可点击 `LinkRegion`）、无序/有序列表、引用块、围栏代码块和水平规则线；`MarkdownLayout` 提供总高度与 `link_at(x, y)` 命中目标。
-- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；可直接使用或覆盖单个字段。
+- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `palette: ThemePalette`（原始调色板 token）、`control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；所有框架样式均由同一套 `ThemePalette` 构建，应用可直接复用 token 自绘面板/按钮/图表，或覆盖单个字段。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -543,20 +543,44 @@ if let Some(url) = layout.link_at(mouse.x, mouse.y) {
 - 链接渲染为 `LinkRegion { rect, destination }`，点击命中可用 `MarkdownLayout::link_at(x, y)`；应用负责打开目标或复制到剪贴板。
 - 换行复用 `crate::text` 的 CJK/Latin 布局、禁则与空白处理，长链接/粗体片段可跨行拆分并保持各自样式。
 
-### 主题预设
+### 主题预设与调色板
 
-`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。可直接传给按钮、表格、确认框、tooltip、表单字段、模态遮罩与 Markdown 渲染器，也可以从预设开始修改单个字段。
+`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含原始调色板 `palette: ThemePalette` 以及 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。所有框架样式字段都从同一套 `ThemePalette` token 派生，应用只需选择 `Theme::light()` 或 `Theme::dark()`，即可用同一组 token 自绘面板、按钮、状态栏、弹窗和图表，不再维护自己的 hex 调色板。
 
 ```rust
-use canvat::Theme;
+use canvat::{Style, Theme};
 
 let theme = Theme::dark();
+let p = theme.palette;
+
+// 框架样式直接可用：
 button.render(view, rect, "OK", &theme.control);
 table.render_header(view, &layout, &theme.table);
 tooltip.render(view, &theme.tooltip);
 let layout = doc.render(view, rect, &theme.markdown);
 let modal_policy = OverlayPolicy::modal().backdrop(theme.backdrop);
+
+// 自绘界面复用同一套原始 token：
+view.fill_bg(panel_rect, p.panel);
+view.fill_bg(status_rect, p.status_bar);
+view.fill_bg(button_rect, p.button);
+view.print(2, 1, "VALUES", Style::new().fg(p.strong).bg(p.panel).bold());
+view.print(2, 2, "muted", Style::new().fg(p.muted).bg(p.panel));
+let border = p.border;        // 外框/分隔线颜色
+let soft = p.border_soft;     // 柔和网格线颜色
+let selected = p.selection_row_style();
+let chart_grid = p.chart_grid;
+let series = p.series[0];     // 8 色图表系列（series[8]）
+let run_state = p.state_series[0]; // 8 色状态系列（state_series[8]）
 ```
+
+- **背景层级**：`background`（应用背景）、`status_bar`、`panel`、`panel_alt`、`header`、`input`、`popup`、`table_row`、`table_alt`、`button`、`selection_row`。
+- **边框**：`border`（强边框/弹窗/浮层）、`border_soft`（柔和分隔线/规则线）。
+- **文本**：`text`、`strong`（高亮/标题）、`muted`（次要）、`dim`（禁用/占位）。
+- **语义色**：`accent` / `accent_bg`、`warning` / `warning_bg`、`error` / `error_bg`、`success` / `success_bg`、`info` / `info_bg`。
+- **数据/图表**：`chart_grid`、`series: [Color; 8]`、`state_series: [Color; 8]`、`state_bg`、`state_neutral`、`state_label: Style`。
+- **便捷 Style helper**：`ThemePalette::{surface, background_style, status_bar_style, panel_style, panel_alt_style, header_style, input_style, popup_style, table_row_style, table_alt_style, button_style, selection_row_style}`；`ThemePalette::dark()` / `light()` 也可单独取得原始调色板。浅色主题中 `button` 与 `panel` / 表格行有明确色差（不会白按钮融进白面板），危险按钮/错误字段/选中行等统一使用同一语义 token。
+- 可直接传给按钮、表格、确认框、tooltip、表单字段、模态遮罩与 Markdown 渲染器，也可以从预设开始修改 `theme.palette` 或单个样式字段。
 
 ### 图形控件状态与渲染
 
@@ -691,7 +715,7 @@ src/
   markdown.rs  MarkdownDocument / MarkdownStyle / LinkRegion 富文本渲染
   bar.rs       像素矢量条原语 BarStyle / BarOrientation / BarSegment（进度条/滚动条/多段条）
   scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助（委托 BarStyle）
-  theme.rs     Theme 高对比浅色/深色预设组合（含 backdrop/markdown）
+  theme.rs     Theme / ThemePalette 高对比浅色/深色预设与原始调色板（含 backdrop/markdown）
   tooltip.rs   TooltipState 延迟换行 tooltip 与 overlay 集成
   split.rs     SplitState 可拖拽分栏/分隔条
   field.rs     TextFieldState / NumericFieldState 表单与数值字段辅助

@@ -60,7 +60,10 @@
 //!   italic, inline/fenced code, quotes, lists and horizontal rules with link
 //!   hit rectangles ([`MarkdownLayout`] / [`LinkRegion`]); [`Theme`] provides
 //!   high-contrast dark/light presets including control, table, dialog,
-//!   tooltip, field, popup, backdrop and markdown styles.
+//!   tooltip, field, popup, backdrop and markdown styles, all derived from its
+//!   public [`ThemePalette`] raw tokens (backgrounds, panels, borders, text,
+//!   semantic colors, chart grid, eight-color data/state series) so
+//!   application-drawn panels, buttons and charts reuse the same colors.
 //! * **Overlays, menus & selectors** — [`LayerStack`] / [`OverlaySpec`] /
 //!   [`OverlayPolicy`] for modal/popup/tooltip z-order, topmost routing,
 //!   outside-click/Esc dismissal, anchor flip/clamp, per-layer backdrops
@@ -266,7 +269,7 @@ pub use text::{
     wrap_spans_line_count, wrap_text, wrap_text_with,
 };
 pub use text_layer::{TextLayer, TextLayerOptions};
-pub use theme::Theme;
+pub use theme::{Theme, ThemePalette};
 pub use tooltip::{TooltipState, TooltipStyle};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{

@@ -3,6 +3,36 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.0
+
+### Added
+- **Theme palette (`ThemePalette`)** (`theme.rs`): `Theme` gains a public
+  `palette: ThemePalette` field with domain-neutral raw tokens shared by the
+  framework styles and app-drawn UI: surface hierarchy (`background`,
+  `status_bar`, `panel`, `panel_alt`, `header`, `input`, `popup`, `table_row`,
+  `table_alt`, `button`, `selection_row`), borders (`border`, `border_soft`),
+  text (`text`, `strong`, `muted`, `dim`), semantic colors (`accent`,
+  `accent_bg`, `warning`, `warning_bg`, `error`, `error_bg`, `success`,
+  `success_bg`, `info`, `info_bg`) and data/chart tokens (`chart_grid`,
+  `series: [Color; 8]`, `state_series: [Color; 8]`, `state_bg`,
+  `state_neutral`, `state_label: Style`). `ThemePalette::dark()` /
+  `ThemePalette::light()` provide the raw palettes; style helpers
+  (`surface`, `background_style`, `status_bar_style`, `panel_style`,
+  `panel_alt_style`, `header_style`, `input_style`, `popup_style`,
+  `table_row_style`, `table_alt_style`, `button_style`,
+  `selection_row_style`) return ready-made `Style`s. Re-exported as
+  `canvat::ThemePalette`.
+
+### Changed
+- **All `Theme` framework styles derive from `ThemePalette`**:
+  `Theme::dark()` / `Theme::light()` build `control`, `table`, `dialog`,
+  `tooltip`, `field`, `popup`, `backdrop` and `markdown` from the same raw
+  tokens. Light/dark buttons now use a distinct `palette.button` surface with
+  clear contrast against `panel` / table rows (light buttons are no longer
+  near-white on white panels), and danger buttons/popups/fields/table
+  selection share the semantic palette tokens. Added tests asserting palette
+  token consistency and light/dark surface contrast.
+
 ## v0.9.0
 
 ### Added
