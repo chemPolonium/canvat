@@ -3,6 +3,17 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.12
+
+### Fixed
+- **SelectState placeholder background**: `SelectState::render_field` now keeps
+  the effective field background (normal/hover/active/focused/disabled state)
+  for placeholder text while preserving `style.disabled` foreground/modifiers,
+  instead of using `style.disabled.bg` and drawing a mismatched strip inside
+  the field. Selected text continues to use the effective style unchanged.
+  Added a unit test covering normal, hovered, focused, disabled and selected
+  field rendering with differing control backgrounds.
+
 ## v0.10.11
 
 ### Fixed

@@ -545,7 +545,13 @@ impl SelectState {
         let text_style = if self.selected.is_some() {
             effective
         } else {
-            style.disabled
+            // Placeholder keeps the disabled foreground/modifiers but must
+            // stay on the field's effective background (normal/hover/active/
+            // focused/disabled), not `style.disabled.bg`.
+            Style {
+                bg: effective.bg,
+                ..style.disabled
+            }
         };
         if text_w > 0 {
             field.print_clipped(1, 0, text_w, label, text_style);
@@ -1176,6 +1182,96 @@ mod tests {
             let mut v = buf.view();
             select.render_popup(&mut v, layout.rect, &PopupStyle::default());
         }
+    }
+
+    #[test]
+    fn select_placeholder_preserves_effective_field_background() {
+        use crate::style::Mods;
+
+        let normal = Style::new()
+            .fg(Color::rgb(10, 20, 30))
+            .bg(Color::rgb(1, 2, 3));
+        let hover = Style::new()
+            .fg(Color::rgb(11, 21, 31))
+            .bg(Color::rgb(4, 5, 6));
+        let active = Style::new()
+            .fg(Color::rgb(12, 22, 32))
+            .bg(Color::rgb(7, 8, 9));
+        let focused = Style::new()
+            .fg(Color::rgb(13, 23, 33))
+            .bg(Color::rgb(10, 11, 12))
+            .bold();
+        let disabled = Style::new()
+            .fg(Color::rgb(40, 50, 60))
+            .bg(Color::rgb(70, 80, 90))
+            .dim();
+        let style = ControlStyle::new(normal)
+            .hover(hover)
+            .active(active)
+            .focused(focused)
+            .disabled(disabled);
+        let rect = Rect::new(0, 0, 16, 1);
+        let mut select = SelectState::new(["Option A", "Option B"]);
+
+        // Normal unselected placeholder: disabled fg/mods on effective normal bg.
+        let mut buf = Buffer::new(16, 1);
+        {
+            let mut view = buf.view();
+            select.render_field(&mut view, rect, "Pick one", &style);
+        }
+        let placeholder = buf.cell(1, 0);
+        assert_eq!(placeholder.ch, 'P');
+        assert_eq!(placeholder.style.fg, disabled.fg);
+        assert_eq!(placeholder.style.bg, normal.bg);
+        assert!(placeholder.style.mods.contains(Mods::DIM));
+        assert_ne!(placeholder.style.bg, disabled.bg);
+        assert_eq!(buf.cell(0, 0).style.bg, normal.bg);
+        assert_eq!(buf.cell(15, 0).style.bg, normal.bg);
+
+        // Hovered: placeholder follows hover effective bg.
+        assert!(!select.handle_mouse_field(rect, mouse(2, 0, MouseKind::Move)));
+        let mut buf = Buffer::new(16, 1);
+        {
+            let mut view = buf.view();
+            select.render_field(&mut view, rect, "Pick one", &style);
+        }
+        assert_eq!(buf.cell(1, 0).ch, 'P');
+        assert_eq!(buf.cell(1, 0).style.fg, disabled.fg);
+        assert_eq!(buf.cell(1, 0).style.bg, hover.bg);
+        assert!(buf.cell(1, 0).style.mods.contains(Mods::DIM));
+
+        // Focused (hover cleared): placeholder follows focused effective bg.
+        assert!(!select.handle_mouse_field(rect, mouse(30, 0, MouseKind::Move)));
+        select.set_focused(true);
+        let mut buf = Buffer::new(16, 1);
+        {
+            let mut view = buf.view();
+            select.render_field(&mut view, rect, "Pick one", &style);
+        }
+        assert_eq!(buf.cell(1, 0).style.bg, focused.bg);
+        assert_eq!(buf.cell(1, 0).style.fg, disabled.fg);
+
+        // Disabled: effective is disabled style, so bg equals disabled.bg.
+        select.set_enabled(false);
+        let mut buf = Buffer::new(16, 1);
+        {
+            let mut view = buf.view();
+            select.render_field(&mut view, rect, "Pick one", &style);
+        }
+        assert_eq!(buf.cell(1, 0).style.bg, disabled.bg);
+        assert_eq!(buf.cell(1, 0).style.fg, disabled.fg);
+
+        // Selected text keeps using the effective style unchanged.
+        select.set_enabled(true);
+        select.set_selected(Some(0));
+        let mut buf = Buffer::new(16, 1);
+        {
+            let mut view = buf.view();
+            select.render_field(&mut view, rect, "Pick one", &style);
+        }
+        assert_eq!(buf.cell(1, 0).ch, 'O');
+        assert_eq!(buf.cell(1, 0).style.fg, focused.fg);
+        assert_eq!(buf.cell(1, 0).style.bg, focused.bg);
     }
 
     #[test]
