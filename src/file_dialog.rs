@@ -1,11 +1,14 @@
-//! Native Windows open/save file dialogs (feature `window`, Windows).
+//! Native Windows open/save file and folder dialogs (feature `window`,
+//! Windows).
 //!
-//! These are thin modal wrappers around `GetOpenFileNameW` /
-//! `GetSaveFileNameW` with no extra dependencies. Pass
-//! [`Context::raw_window_handle`](crate::Context::raw_window_handle) as the
-//! owner so the dialog disables the parent window, keeps it repainting through
-//! the system modal loop, and restores focus when closed. Cancelling returns
-//! `Ok(None)`.
+//! [`OpenFileDialog`] / [`SaveFileDialog`] are thin modal wrappers around
+//! `GetOpenFileNameW` / `GetSaveFileNameW` with no extra dependencies;
+//! [`SelectFolderDialog`] uses the Windows `IFileOpenDialog` shell item dialog
+//! with `FOS_PICKFOLDERS` / `FOS_FORCEFILESYSTEM` (and `FOS_PATHMUSTEXIST` by
+//! default). Pass [`Context::raw_window_handle`](crate::Context::raw_window_handle)
+//! as the owner so the dialog disables the parent window, keeps it repainting
+//! through the system modal loop, and restores focus when closed. Cancelling
+//! returns `Ok(None)`.
 
 use std::ffi::OsString;
 use std::mem::size_of;
@@ -205,6 +208,66 @@ impl SaveFileDialog {
     /// Show the dialog. Returns `Ok(None)` when cancelled.
     pub fn show(&self, owner: Option<usize>) -> crate::Result<Option<PathBuf>> {
         unsafe { show_save_impl(owner, self) }
+    }
+}
+
+/// Modal "Select folder" dialog configuration.
+///
+/// Uses the Windows shell item dialog (`IFileOpenDialog` with
+/// `FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM`) so the user selects a real
+/// filesystem folder. `must_exist` defaults to `true` and sets
+/// `FOS_PATHMUSTEXIST`; set it to `false` to allow entering a path that does
+/// not exist yet (subject to the system dialog's own validation). Cancelling
+/// returns `Ok(None)`.
+#[derive(Clone, Debug)]
+pub struct SelectFolderDialog {
+    /// Dialog title.
+    pub title: String,
+    /// Initial directory shown when the dialog opens.
+    pub initial_dir: Option<PathBuf>,
+    /// Require the selected folder path to exist (default `true`).
+    pub must_exist: bool,
+}
+
+impl Default for SelectFolderDialog {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            initial_dir: None,
+            must_exist: true,
+        }
+    }
+}
+
+impl SelectFolderDialog {
+    /// Create a folder dialog with `must_exist = true`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the dialog title.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    /// Set the initial directory.
+    pub fn initial_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.initial_dir = Some(dir.into());
+        self
+    }
+
+    /// Require the selected folder path to exist.
+    pub fn must_exist(mut self, must_exist: bool) -> Self {
+        self.must_exist = must_exist;
+        self
+    }
+
+    /// Show the folder dialog. Returns `Ok(None)` when cancelled, or the
+    /// selected filesystem folder path otherwise. `owner` should be
+    /// [`Context::raw_window_handle`](crate::Context::raw_window_handle).
+    pub fn show(&self, owner: Option<usize>) -> crate::Result<Option<PathBuf>> {
+        unsafe { show_folder_impl(owner, self) }
     }
 }
 
@@ -473,6 +536,120 @@ unsafe fn show_save_impl(
     }
 }
 
+fn folder_options(must_exist: bool) -> windows::Win32::UI::Shell::FILEOPENDIALOGOPTIONS {
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+    };
+    let mut options = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+    if must_exist {
+        options |= FOS_PATHMUSTEXIST;
+    }
+    options
+}
+
+struct ComInitGuard {
+    uninit: bool,
+}
+
+impl Drop for ComInitGuard {
+    fn drop(&mut self) {
+        if self.uninit {
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
+unsafe fn pwstr_to_path(p: windows::core::PWSTR) -> PathBuf {
+    if p.0.is_null() {
+        return PathBuf::new();
+    }
+    let mut len = 0usize;
+    while unsafe { *p.0.add(len) } != 0 {
+        len += 1;
+    }
+    let units = unsafe { std::slice::from_raw_parts(p.0, len) };
+    PathBuf::from(OsString::from_wide(units))
+}
+
+unsafe fn show_folder_impl(
+    owner: Option<usize>,
+    dialog: &SelectFolderDialog,
+) -> crate::Result<Option<PathBuf>> {
+    use windows::Win32::Foundation::HWND as WinHwnd;
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree, IBindCtx,
+    };
+    use windows::Win32::UI::Shell::{
+        FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog, IShellItem,
+        SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HRESULT, PCWSTR};
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let _com = ComInitGuard { uninit: hr.is_ok() };
+
+    let folder_dialog: IFileOpenDialog =
+        unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL) }
+            .map_err(|e| format!("select folder dialog failed to create: {}", e.message()))?;
+
+    let current = unsafe { folder_dialog.GetOptions() }.map_err(|e| {
+        format!(
+            "select folder dialog failed to read options: {}",
+            e.message()
+        )
+    })?;
+    let options = (current & !FOS_PATHMUSTEXIST) | folder_options(dialog.must_exist);
+    unsafe { folder_dialog.SetOptions(options) }.map_err(|e| {
+        format!(
+            "select folder dialog failed to set options: {}",
+            e.message()
+        )
+    })?;
+
+    if !dialog.title.is_empty() {
+        let title = wide(&dialog.title);
+        unsafe { folder_dialog.SetTitle(PCWSTR(title.as_ptr())) }
+            .map_err(|e| format!("select folder dialog failed to set title: {}", e.message()))?;
+    }
+    if let Some(dir) = &dialog.initial_dir {
+        let initial = wide_path(dir);
+        if let Ok(item) = unsafe {
+            SHCreateItemFromParsingName::<_, _, IShellItem>(
+                PCWSTR(initial.as_ptr()),
+                None::<&IBindCtx>,
+            )
+        } {
+            let _ = unsafe { folder_dialog.SetFolder(&item) };
+        }
+    }
+
+    let hwnd = WinHwnd(owner.unwrap_or(0) as *mut core::ffi::c_void);
+    match unsafe { folder_dialog.Show(hwnd) } {
+        Ok(()) => {}
+        Err(err) if err.code() == HRESULT::from_win32(1223) => return Ok(None),
+        Err(err) => {
+            return Err(format!("select folder dialog failed: {}", err.message()).into());
+        }
+    }
+
+    let item = unsafe { folder_dialog.GetResult() }.map_err(|e| {
+        format!(
+            "select folder dialog failed to read result: {}",
+            e.message()
+        )
+    })?;
+    let raw = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }
+        .map_err(|e| format!("select folder dialog failed to read path: {}", e.message()))?;
+    let path = unsafe { pwstr_to_path(raw) };
+    unsafe { CoTaskMemFree(Some(raw.0 as *const core::ffi::c_void)) };
+    if path.as_os_str().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(path))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,6 +682,50 @@ mod tests {
                 PathBuf::from("C:\\work").join("a.arxml"),
                 PathBuf::from("C:\\work").join("b.arxml"),
             ]
+        );
+    }
+
+    #[test]
+    fn select_folder_dialog_builder_and_defaults() {
+        let default = SelectFolderDialog::default();
+        assert_eq!(default.title, "");
+        assert_eq!(default.initial_dir, None);
+        assert!(default.must_exist);
+        assert!(SelectFolderDialog::new().must_exist);
+
+        let dialog = SelectFolderDialog::new()
+            .title("Add folder")
+            .initial_dir("C:\\work")
+            .must_exist(false);
+        assert_eq!(dialog.title, "Add folder");
+        assert_eq!(dialog.initial_dir, Some(PathBuf::from("C:\\work")));
+        assert!(!dialog.must_exist);
+    }
+
+    #[test]
+    fn select_folder_dialog_options_and_pwstr_path() {
+        use windows::Win32::UI::Shell::{
+            FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+        };
+        let with_existing = folder_options(true);
+        assert!(with_existing.contains(FOS_PICKFOLDERS));
+        assert!(with_existing.contains(FOS_FORCEFILESYSTEM));
+        assert!(with_existing.contains(FOS_NOCHANGEDIR));
+        assert!(with_existing.contains(FOS_PATHMUSTEXIST));
+        let without_existing = folder_options(false);
+        assert!(without_existing.contains(FOS_PICKFOLDERS));
+        assert!(without_existing.contains(FOS_FORCEFILESYSTEM));
+        assert!(!without_existing.contains(FOS_PATHMUSTEXIST));
+
+        let mut wide: Vec<u16> = "C:\\work\\folders\0".encode_utf16().collect();
+        let pw = windows::core::PWSTR(wide.as_mut_ptr());
+        assert_eq!(
+            unsafe { pwstr_to_path(pw) },
+            PathBuf::from("C:\\work\\folders")
+        );
+        assert_eq!(
+            unsafe { pwstr_to_path(windows::core::PWSTR(std::ptr::null_mut())) },
+            PathBuf::new()
         );
     }
 }

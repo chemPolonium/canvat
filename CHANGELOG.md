@@ -3,6 +3,21 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## v0.10.4
+
+### Added
+- **`SelectFolderDialog`** (`file_dialog.rs`, `window` feature on Windows):
+  native Windows folder picker built on the shell `IFileOpenDialog` with
+  `FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM` (and `FOS_PATHMUSTEXIST` by default)
+  so only real filesystem folders are selected. Builder API:
+  `SelectFolderDialog::new()` / `Default`,
+  `.title(impl Into<String>)`, `.initial_dir(impl Into<PathBuf>)`,
+  `.must_exist(bool)` (default `true`),
+  `.show(owner: Option<usize>) -> crate::Result<Option<PathBuf>>`; cancelled
+  dialogs return `Ok(None)`. Exported from the crate root alongside
+  `OpenFileDialog` / `SaveFileDialog`; the `windows` crate now enables
+  `Win32_System_Com` and `Win32_UI_Shell` for the shell item dialog.
+
 ## v0.10.3
 
 ### Added

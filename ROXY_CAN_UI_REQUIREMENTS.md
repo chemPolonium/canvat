@@ -48,6 +48,36 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-22：原生选择文件夹对话框 `SelectFolderDialog`（基于 v0.10.4）
+
+`roxy-can` Replay setup 的 “Add folder” 可用 `canvat::SelectFolderDialog`
+替代手动输入路径（`window` feature + Windows，与 `OpenFileDialog` /
+`SaveFileDialog` 采用相同的编译条件，非 Windows / feature 关闭时模块不导出）：
+
+```rust
+use canvat::SelectFolderDialog;
+
+let dialog = SelectFolderDialog::new()
+    .title("添加 Replay 文件夹")
+    .initial_dir(&current_dir)
+    .must_exist(true); // 默认 true
+match dialog.show(ctx.raw_window_handle())? {
+    Some(folder) => {
+        // 选择真实文件系统文件夹（IFileOpenDialog + FOS_PICKFOLDERS
+        // | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST）
+    }
+    None => {
+        // 用户取消
+    }
+}
+```
+
+- 公开字段：`title: String`、`initial_dir: Option<PathBuf>`、`must_exist: bool`。
+- Builder：`new()` / `Default`、`title(impl Into<String>)`、
+  `initial_dir(impl Into<PathBuf>)`、`must_exist(bool)`；
+  `show(owner: Option<usize>) -> crate::Result<Option<PathBuf>>`，取消返回
+  `Ok(None)`。`owner` 传 `ctx.raw_window_handle()` 以保留模态父窗口关系。
+
 ## 2026-12-22：统一列表滚轮步长与 ListState 鼠标控件（基于 v0.10.3）
 
 - 公开常量 `canvat::WHEEL_STEP = 3`（同 `ScrollState::WHEEL_STEP` /

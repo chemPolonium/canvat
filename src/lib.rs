@@ -83,7 +83,9 @@
 //!   painted by [`TableState::render_rows`] (selected rows override stripes),
 //!   and [`TableState::cell_style`] applies the same backgrounds per cell.
 //! * **Dialogs, drag-drop & lifecycle** — `OpenFileDialog` /
-//!   `SaveFileDialog` on the native Windows backend, [`Event::FilesDropped`],
+//!   `SaveFileDialog` / `SelectFolderDialog` (Windows shell folder picker via
+//!   `FOS_PICKFOLDERS`) on the native Windows backend,
+//!   [`Event::FilesDropped`],
 //!   dynamic titles (`Context::set_title`), close interception
 //!   (`Event::CloseRequested` + `Context::cancel_close`), window icons,
 //!   startup maximized / geometry persistence ([`WindowPlacement`],
@@ -278,7 +280,7 @@ pub use widgets::{
 };
 
 #[cfg(all(feature = "window", windows))]
-pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog};
+pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog, SelectFolderDialog};
 #[cfg(feature = "term")]
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
