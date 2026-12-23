@@ -909,12 +909,18 @@ impl DropdownButton {
     /// Semantics:
     /// * `Down(Left)` on the trigger while closed opens the menu
     ///   ([`DropdownOutcome::Open`]) and arms a trigger press.
-    /// * Releasing (`Up(Left)`) on the same trigger without dragging keeps the
-    ///   menu open ([`DropdownOutcome::Changed`]); this uses the full trigger
+    /// * Releasing (`Up(Left)`) on the same trigger — or anywhere over a
+    ///   clamped popup that happens to overlap the trigger/cursor — without a
+    ///   real drag keeps the menu open ([`DropdownOutcome::Changed`]) and
+    ///   never activates the item under the cursor. This uses the full trigger
     ///   rectangle, not a 1x1 anchor.
-    /// * Pressing the trigger, dragging over an enabled item and releasing
-    ///   activates it ([`DropdownOutcome::Activate(index)`]); dragging back
-    ///   out and releasing cancels ([`DropdownOutcome::Close`]).
+    /// * While a trigger press is armed, only explicit `Drag(Left)` events
+    ///   drive press-drag highlighting/selection; `Move` events are ignored
+    ///   (so a popup opening under the pointer cannot highlight/activate an
+    ///   item). Dragging outside the trigger into an enabled popup item and
+    ///   releasing activates it ([`DropdownOutcome::Activate(index)`]);
+    ///   dragging back out or back onto the trigger/overlap and releasing
+    ///   cancels ([`DropdownOutcome::Close`]).
     /// * A second `Down(Left)` on the trigger while open toggles it closed;
     ///   `Down(Left)` outside the popup/trigger also closes; releases outside
     ///   close without activation.
@@ -948,22 +954,36 @@ impl DropdownButton {
                     let entered = self.drag_entered_popup;
                     self.trigger_pressed = false;
                     self.drag_entered_popup = false;
-                    if in_popup {
+                    if entered && in_popup && !in_trigger {
                         self.delegate_menu_mouse(event)
-                    } else if in_trigger && !entered {
-                        // Plain click: release on the full trigger rectangle
-                        // keeps the menu open.
+                    } else if entered {
+                        // Dragging into the menu then back out or back onto
+                        // the trigger/overlap cancels.
+                        self.menu.close();
+                        DropdownOutcome::Close
+                    } else if in_trigger || in_popup {
+                        // Plain click: release on the trigger or on a clamped
+                        // popup overlapping it keeps the menu open without
+                        // activating the item under the cursor.
                         DropdownOutcome::Changed
                     } else {
                         self.menu.close();
                         DropdownOutcome::Close
                     }
                 }
-                MouseKind::Drag(MouseButton::Left) | MouseKind::Move => {
-                    if in_popup {
+                MouseKind::Drag(MouseButton::Left) => {
+                    // Only explicit Drag(Left) drives press-drag hover and
+                    // selection. Entering the popup only counts once the drag
+                    // leaves the trigger/overlap area into the popup itself.
+                    if in_popup && !in_trigger {
                         self.drag_entered_popup = true;
                     }
                     self.delegate_menu_mouse(event)
+                }
+                MouseKind::Move => {
+                    // Pointer motion without a drag must not highlight/select
+                    // just because the popup opened under the cursor.
+                    DropdownOutcome::Ignored
                 }
                 MouseKind::ScrollUp | MouseKind::ScrollDown if in_popup => {
                     self.delegate_menu_mouse(event)
@@ -2368,6 +2388,119 @@ mod tests {
             scrolled.handle_mouse(wheel_outside),
             DropdownOutcome::Ignored
         );
+    }
+
+    #[test]
+    fn dropdown_clamped_overlapping_popup_plain_click_does_not_activate() {
+        let items = || {
+            (0..20)
+                .map(|i| MenuItem::action(format!("Action {i}")))
+                .collect::<Vec<_>>()
+        };
+        let trigger = Rect::new(4, 5, 20, 1);
+        let bounds = Rect::new(0, 0, 40, 6);
+        let mut dropdown = DropdownButton::new(items());
+        let popup = dropdown.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        // Clamped long popup flips/clamps over the trigger row where the
+        // cursor still sits (row 5 is an enabled menu item).
+        assert!(popup.contains(trigger.x + 1, trigger.y));
+        assert!(popup.contains(trigger.x + 1, popup.y + 2));
+
+        let cursor = (trigger.x + 1, trigger.y);
+        let press = mouse(cursor.0, cursor.1, MouseKind::Down(MouseButton::Left));
+        let release = mouse(cursor.0, cursor.1, MouseKind::Up(MouseButton::Left));
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert!(dropdown.is_open());
+        assert!(dropdown.is_trigger_pressed());
+        assert_eq!(dropdown.highlighted(), Some(0));
+
+        // Pointer movement without a drag must not highlight the popup item
+        // that opened under the pointer.
+        let moved = mouse(popup.x + 1, popup.y + 2, MouseKind::Move);
+        assert_eq!(dropdown.handle_mouse(moved), DropdownOutcome::Ignored);
+        assert_eq!(dropdown.highlighted(), Some(0));
+        assert!(dropdown.is_trigger_pressed());
+
+        // Releasing at the trigger coords over the overlapping popup keeps the
+        // menu open and must not activate the item under the cursor.
+        assert_eq!(dropdown.handle_mouse(release), DropdownOutcome::Changed);
+        assert!(dropdown.is_open());
+        assert!(!dropdown.is_trigger_pressed());
+        assert_eq!(dropdown.highlighted(), Some(0));
+
+        // After the menu is open, a normal click on an item activates it.
+        let item2 = mouse(popup.x + 1, popup.y + 2, MouseKind::Down(MouseButton::Left));
+        let item2_release = mouse(popup.x + 1, popup.y + 2, MouseKind::Up(MouseButton::Left));
+        let _ = dropdown.handle_mouse(item2);
+        assert_eq!(
+            dropdown.handle_mouse(item2_release),
+            DropdownOutcome::Activate(2)
+        );
+        assert!(!dropdown.is_open());
+
+        // Move + Up over the popup without any Drag also does not activate.
+        let mut moved_dropdown = DropdownButton::new(items());
+        let _ = moved_dropdown.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert_eq!(moved_dropdown.handle_mouse(press), DropdownOutcome::Open);
+        let moved2 = mouse(popup.x + 1, popup.y + 2, MouseKind::Move);
+        assert_eq!(
+            moved_dropdown.handle_mouse(moved2),
+            DropdownOutcome::Ignored
+        );
+        let up_moved = mouse(popup.x + 1, popup.y + 2, MouseKind::Up(MouseButton::Left));
+        assert_eq!(
+            moved_dropdown.handle_mouse(up_moved),
+            DropdownOutcome::Changed
+        );
+        assert!(moved_dropdown.is_open());
+        assert_eq!(moved_dropdown.highlighted(), Some(0));
+
+        // A real Drag into a popup item outside the trigger sets the drag
+        // target; releasing there activates it.
+        let mut dragged = DropdownButton::new(items());
+        let _ = dragged.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert_eq!(dragged.handle_mouse(press), DropdownOutcome::Open);
+        let item2_drag = mouse(popup.x + 1, popup.y + 2, MouseKind::Drag(MouseButton::Left));
+        assert_eq!(dragged.handle_mouse(item2_drag), DropdownOutcome::Changed);
+        assert_eq!(dragged.highlighted(), Some(2));
+        assert_eq!(
+            dragged.handle_mouse(item2_release),
+            DropdownOutcome::Activate(2)
+        );
+        assert!(!dragged.is_open());
+
+        // Drag into popup then back out cancels; dragging back onto the
+        // trigger/overlap also cancels instead of activating.
+        let mut cancelled = DropdownButton::new(items());
+        let _ = cancelled.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert_eq!(cancelled.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(cancelled.handle_mouse(item2_drag), DropdownOutcome::Changed);
+        let out = mouse(39, 5, MouseKind::Drag(MouseButton::Left));
+        assert_eq!(cancelled.handle_mouse(out), DropdownOutcome::Changed);
+        assert_eq!(
+            cancelled.handle_mouse(mouse(39, 5, MouseKind::Up(MouseButton::Left))),
+            DropdownOutcome::Close
+        );
+        assert!(!cancelled.is_open());
+
+        let mut cancelled2 = DropdownButton::new(items());
+        let _ = cancelled2.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert_eq!(cancelled2.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(
+            cancelled2.handle_mouse(item2_drag),
+            DropdownOutcome::Changed
+        );
+        let back_over_trigger = mouse(trigger.x + 1, trigger.y, MouseKind::Drag(MouseButton::Left));
+        let _ = cancelled2.handle_mouse(back_over_trigger);
+        assert_eq!(
+            cancelled2.handle_mouse(mouse(
+                trigger.x + 1,
+                trigger.y,
+                MouseKind::Up(MouseButton::Left)
+            )),
+            DropdownOutcome::Close
+        );
+        assert!(!cancelled2.is_open());
     }
 
     #[test]
