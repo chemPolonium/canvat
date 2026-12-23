@@ -1,16 +1,22 @@
 //! Resizable split panes and divider drag state.
 //!
-//! A [`SplitState`] divides a rectangle into two panes with a one-cell divider.
-//! It tracks a preferred pane size (clamped to configured bounds), supports
-//! dragging the divider, double-click reset, keyboard resizing, and
+//! A [`SplitState`] divides a rectangle into two panes, by default with a
+//! one-cell divider. [`SplitState::overlay_divider`] opts into a zero-cell
+//! divider: the panes tile directly and [`SplitState::render_divider`] draws a
+//! thin vector rule on their boundary instead of consuming a character row or
+//! column. It tracks a preferred pane size (clamped to configured bounds),
+//! supports dragging the divider, double-click reset, keyboard resizing, and
 //! collapsing/expanding. The application keeps its focus/layout logic and uses
 //! [`SplitState::layout`] for geometry and [`SplitState::render_divider`] for
 //! the resize handle.
 
 use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::View;
+use crate::lines::Line;
 use crate::rect::Rect;
 use crate::style::Style;
+
+const OVERLAY_DIVIDER_HIT_TOLERANCE: f32 = 0.25;
 
 /// Which axis a split divides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,7 +45,13 @@ pub struct SplitLayout {
     pub area: Rect,
     /// First pane (left for horizontal, top for vertical).
     pub first: Rect,
-    /// One-cell resize handle between the panes.
+    /// Resize handle between the panes.
+    ///
+    /// By default this is a one-cell row/column between `first` and `second`.
+    /// With [`SplitState::overlay_divider`] enabled it is a zero-thickness
+    /// boundary rectangle (`w == 0` for horizontal splits, `h == 0` for
+    /// vertical splits) positioned on the boundary, while `first` and `second`
+    /// tile `area` directly without a gap.
     pub divider: Rect,
     /// Second pane (right for horizontal, bottom for vertical).
     pub second: Rect,
@@ -83,7 +95,7 @@ struct SplitDrag {
     start_size: u16,
 }
 
-/// Resizable two-pane split state with a one-cell divider.
+/// Resizable two-pane split state.
 ///
 /// The tracked axis size belongs to the first pane for start-anchored splits
 /// ([`SplitState::horizontal`] / [`SplitState::vertical`]) and to the second
@@ -92,6 +104,11 @@ struct SplitDrag {
 /// `min_size` / `max_size` bound the tracked pane, while `min_other` reserves
 /// space for the flexible pane. The preferred size is kept when the container
 /// shrinks, so the pane grows back when space returns.
+///
+/// By default the divider consumes one character cell (a row for vertical
+/// splits and a column for horizontal splits). Call
+/// [`SplitState::overlay_divider`] to tile the panes without a gap and render
+/// a thin vector rule on their shared boundary instead.
 #[derive(Clone, Debug)]
 pub struct SplitState {
     orientation: SplitOrientation,
@@ -103,6 +120,7 @@ pub struct SplitState {
     min_other: u16,
     collapsed: bool,
     hovered: bool,
+    overlay_divider: bool,
     drag: Option<SplitDrag>,
 }
 
@@ -126,6 +144,7 @@ impl SplitState {
             min_other: 0,
             collapsed: false,
             hovered: false,
+            overlay_divider: false,
             drag: None,
         }
     }
@@ -175,6 +194,34 @@ impl SplitState {
     pub fn min_other(mut self, min_other: u16) -> Self {
         self.min_other = min_other;
         self
+    }
+
+    /// Use a zero-cell overlay divider instead of a one-cell row/column.
+    ///
+    /// When enabled, [`SplitState::layout`] tiles `first` and `second` directly
+    /// without a gap (`first + second == area` along the split axis), and
+    /// [`SplitState::render_divider`] draws a thin 1px vector rule on the pane
+    /// boundary using the effective [`SplitStyle`] foreground color. No
+    /// character cell or glyph row is occupied, so the adjacent panes keep
+    /// their full content area.
+    ///
+    /// Hit testing for hover/drag/double-click-reset uses a near-boundary band
+    /// of 1/4 cell around the exact boundary via [`MouseEvent::fx`] /
+    /// [`MouseEvent::fy`]; the rest of the adjacent cell row/column stays
+    /// clickable by the panes. [`SplitState::hit_divider`] uses integer cell
+    /// coordinates and therefore matches the boundary cell itself.
+    pub fn overlay_divider(mut self, enabled: bool) -> Self {
+        self.overlay_divider = enabled;
+        self
+    }
+
+    /// Whether the split uses a zero-cell overlay divider.
+    pub const fn is_overlay_divider(&self) -> bool {
+        self.overlay_divider
+    }
+
+    fn divider_cells(&self) -> u16 {
+        if self.overlay_divider { 0 } else { 1 }
     }
 
     /// Split orientation.
@@ -264,8 +311,11 @@ impl SplitState {
 
     /// Compute pane and divider geometry inside `area`.
     ///
-    /// The returned rectangles always tile `area` minus the one-cell divider
-    /// (when the area is non-empty). If space is tight, `min_other` wins over
+    /// By default the returned rectangles tile `area` minus a one-cell
+    /// divider. With [`SplitState::overlay_divider`] enabled there is no
+    /// divider cell: `first` and `second` tile `area` directly and `divider`
+    /// is a zero-thickness boundary rectangle (`w == 0` for horizontal splits,
+    /// `h == 0` for vertical splits). If space is tight, `min_other` wins over
     /// the tracked pane's preferred/minimum size.
     pub fn layout(&self, area: Rect) -> SplitLayout {
         let empty = |rect: Rect| SplitLayout {
@@ -284,7 +334,7 @@ impl SplitState {
         if axis_len == 0 {
             return empty(area);
         }
-        let divider_len = 1u16.min(axis_len);
+        let divider_len = self.divider_cells().min(axis_len);
         let room = axis_len - divider_len;
         let sized = if self.collapsed {
             0
@@ -347,10 +397,37 @@ impl SplitState {
         }
     }
 
+    fn hit_point(&self, layout: &SplitLayout, x: u16, y: u16, fx: f32, fy: f32) -> bool {
+        if !self.overlay_divider {
+            return !layout.divider.is_empty() && layout.divider.contains(x, y);
+        }
+        let area = layout.area;
+        if area.is_empty() {
+            return false;
+        }
+        match self.orientation {
+            SplitOrientation::Horizontal => {
+                y >= area.y
+                    && y < area.bottom()
+                    && (fx - layout.divider.x as f32).abs() <= OVERLAY_DIVIDER_HIT_TOLERANCE
+            }
+            SplitOrientation::Vertical => {
+                x >= area.x
+                    && x < area.right()
+                    && (fy - layout.divider.y as f32).abs() <= OVERLAY_DIVIDER_HIT_TOLERANCE
+            }
+        }
+    }
+
     /// True if `(x, y)` lies on the divider inside `area`.
+    ///
+    /// For one-cell dividers this checks the divider cell rectangle. For
+    /// overlay dividers it matches the exact boundary cell (integer
+    /// coordinates); use [`SplitState::handle_mouse`] for fractional
+    /// near-boundary hit testing.
     pub fn hit_divider(&self, area: Rect, x: u16, y: u16) -> bool {
         let layout = self.layout(area);
-        !layout.divider.is_empty() && layout.divider.contains(x, y)
+        self.hit_point(&layout, x, y, x as f32, y as f32)
     }
 
     fn pointer_axis(&self, event: MouseEvent) -> u16 {
@@ -364,11 +441,14 @@ impl SplitState {
     ///
     /// A single left press on the divider starts a drag (continued across
     /// subsequent `Drag` events even outside `area` and ended by `Up`); a
-    /// double-click resets the divider to its initial size. Returns a
+    /// double-click resets the divider to its initial size. For overlay
+    /// dividers the pointer only needs to be within 1/4 cell of the exact
+    /// boundary (using [`MouseEvent::fx`] / [`MouseEvent::fy`]), so adjacent
+    /// pane content outside that narrow band remains clickable. Returns a
     /// [`SplitEvent`] when the divider or pane size changed.
     pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<SplitEvent> {
         let layout = self.layout(area);
-        let on_divider = !layout.divider.is_empty() && layout.divider.contains(event.x, event.y);
+        let on_divider = self.hit_point(&layout, event.x, event.y, event.fx(), event.fy());
         match event.kind {
             MouseKind::Move => {
                 self.hovered = on_divider;
@@ -386,7 +466,9 @@ impl SplitState {
                     SplitOrientation::Horizontal => area.w,
                     SplitOrientation::Vertical => area.h,
                 };
-                let max_available = axis_len.saturating_sub(1).saturating_sub(self.min_other);
+                let max_available = axis_len
+                    .saturating_sub(self.divider_cells())
+                    .saturating_sub(self.min_other);
                 let max_size = self.max_size.min(max_available);
                 let min_size = self.min_size.min(max_size);
                 let next = target.clamp(min_size, max_size);
@@ -466,12 +548,15 @@ impl SplitState {
         changed
     }
 
-    /// Draw the divider line into `layout.divider` using `│` for horizontal
-    /// splits and `─` for vertical splits.
+    /// Draw the divider.
+    ///
+    /// By default this writes `│` for horizontal splits and `─` for vertical
+    /// splits into `layout.divider`. With [`SplitState::overlay_divider`]
+    /// enabled it instead draws a thin 1px vector rule on the pane boundary
+    /// using [`View::hline`] / [`View::vline`] and the effective
+    /// [`SplitStyle`] foreground color (`normal`, `hovered` or `dragging`),
+    /// without touching any character cell.
     pub fn render_divider(&self, view: &mut View<'_>, layout: &SplitLayout, style: &SplitStyle) {
-        if layout.divider.is_empty() {
-            return;
-        }
         let effective = if self.drag.is_some() {
             style.dragging
         } else if self.hovered {
@@ -479,6 +564,24 @@ impl SplitState {
         } else {
             style.normal
         };
+        if self.overlay_divider {
+            if layout.area.is_empty() {
+                return;
+            }
+            let line = Line::thin(effective.fg);
+            match self.orientation {
+                SplitOrientation::Horizontal => {
+                    view.vline(layout.divider.x, layout.area.y, layout.area.h, line);
+                }
+                SplitOrientation::Vertical => {
+                    view.hline(layout.area.x, layout.divider.y, layout.area.w, line);
+                }
+            }
+            return;
+        }
+        if layout.divider.is_empty() {
+            return;
+        }
         match self.orientation {
             SplitOrientation::Horizontal => {
                 for y in layout.divider.y..layout.divider.bottom() {
@@ -498,13 +601,21 @@ impl SplitState {
 mod tests {
     use super::*;
     use crate::buffer::Buffer;
+    use crate::color::Color;
 
-    fn mouse(x: u16, y: u16, kind: MouseKind, clicks: u8) -> MouseEvent {
+    fn mouse_frac(
+        x: u16,
+        y: u16,
+        x_frac: u8,
+        y_frac: u8,
+        kind: MouseKind,
+        clicks: u8,
+    ) -> MouseEvent {
         MouseEvent {
             x,
             y,
-            x_frac: 0,
-            y_frac: 0,
+            x_frac,
+            y_frac,
             kind,
             clicks,
             ctrl: false,
@@ -513,6 +624,10 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         }
+    }
+
+    fn mouse(x: u16, y: u16, kind: MouseKind, clicks: u8) -> MouseEvent {
+        mouse_frac(x, y, 0, 0, kind, clicks)
     }
 
     #[test]
@@ -611,5 +726,218 @@ mod tests {
         }
         assert_eq!(buf.cell(0, 21).ch, '─');
         assert_eq!(buf.cell(19, 21).ch, '─');
+    }
+
+    #[test]
+    fn overlay_divider_tiles_without_gap_and_renders_vector_rule() {
+        let area = Rect::new(0, 0, 20, 30);
+        let split = SplitState::vertical(8).overlay_divider(true);
+        assert!(split.is_overlay_divider());
+        let layout = split.layout(area);
+        assert_eq!(layout.first, Rect::new(0, 0, 20, 8));
+        assert_eq!(layout.divider, Rect::new(0, 8, 20, 0));
+        assert_eq!(layout.second, Rect::new(0, 8, 20, 22));
+        assert_eq!(layout.first.h + layout.second.h, area.h);
+        assert_eq!(layout.first.bottom(), layout.second.y);
+
+        // Default behavior still reserves the one-cell divider row.
+        let default_layout = SplitState::vertical(8).layout(area);
+        assert_eq!(default_layout.first, Rect::new(0, 0, 20, 8));
+        assert_eq!(default_layout.divider, Rect::new(0, 8, 20, 1));
+        assert_eq!(default_layout.second, Rect::new(0, 9, 20, 21));
+
+        // Horizontal orientation also opts into a zero-cell column.
+        let h_area = Rect::new(2, 3, 30, 5);
+        let split_h = SplitState::horizontal(10).overlay_divider(true);
+        let h_layout = split_h.layout(h_area);
+        assert_eq!(h_layout.first, Rect::new(2, 3, 10, 5));
+        assert_eq!(h_layout.divider, Rect::new(12, 3, 0, 5));
+        assert_eq!(h_layout.second, Rect::new(12, 3, 20, 5));
+        assert_eq!(h_layout.first.w + h_layout.second.w, h_area.w);
+        assert_eq!(h_layout.first.right(), h_layout.second.x);
+
+        let style = SplitStyle {
+            normal: Style::new().fg(Color::rgb(10, 20, 30)),
+            hovered: Style::new().fg(Color::rgb(40, 50, 60)),
+            dragging: Style::new().fg(Color::rgb(70, 80, 90)),
+        };
+
+        // Vertical split (horizontal separator): cells untouched, rule on the
+        // boundary between rows 7 and 8.
+        let mut buf = Buffer::new(20, 30);
+        {
+            let mut view = buf.view();
+            view.fill_char(view.rect(), '#', Style::new());
+            split.render_divider(&mut view, &layout, &style);
+        }
+        for y in 0..30 {
+            for x in 0..20 {
+                assert_eq!(buf.cell(x, y).ch, '#');
+            }
+        }
+        assert_eq!(buf.horizontal_rule(0, 8), Some(Line::thin(style.normal.fg)));
+        assert_eq!(
+            buf.horizontal_rule(19, 8),
+            Some(Line::thin(style.normal.fg))
+        );
+        assert_eq!(buf.horizontal_rule(0, 7), None);
+
+        // Horizontal split (vertical separator): cells untouched, rule on the
+        // boundary between columns 11 and 12.
+        let mut buf_h = Buffer::new(32, 8);
+        {
+            let mut view = buf_h.view();
+            view.fill_char(view.rect(), '#', Style::new());
+            split_h.render_divider(&mut view, &h_layout, &style);
+        }
+        for y in 0..8 {
+            for x in 0..32 {
+                assert_eq!(buf_h.cell(x, y).ch, '#');
+            }
+        }
+        assert_eq!(
+            buf_h.vertical_rule(12, 3),
+            Some(Line::thin(style.normal.fg))
+        );
+        assert_eq!(
+            buf_h.vertical_rule(12, 7),
+            Some(Line::thin(style.normal.fg))
+        );
+        assert_eq!(buf_h.vertical_rule(12, 2), None);
+    }
+
+    #[test]
+    fn overlay_divider_hover_drag_and_reset_near_boundary() {
+        let area = Rect::new(0, 0, 20, 30);
+        let style = SplitStyle {
+            normal: Style::new().fg(Color::rgb(10, 20, 30)),
+            hovered: Style::new().fg(Color::rgb(40, 50, 60)),
+            dragging: Style::new().fg(Color::rgb(70, 80, 90)),
+        };
+        let mut split = SplitState::vertical(8)
+            .min_size(4)
+            .max_size(12)
+            .overlay_divider(true);
+
+        // Hover just above the boundary (row 7 near its bottom edge).
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(5, 7, 128, 240, MouseKind::Move, 0)),
+            None
+        );
+        assert!(split.is_hovered());
+
+        // Away from the boundary the adjacent pane/header row stays clickable
+        // and is not swallowed by a full one-cell hit row.
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(5, 8, 128, 100, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!split.is_hovered());
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(5, 8, 128, 100, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert!(!split.is_dragging());
+        assert!(!split.hit_divider(area, 5, 7));
+        assert!(split.hit_divider(area, 5, 8));
+        assert!(!split.hit_divider(area, 5, 9));
+
+        // Hover just below the boundary also hits.
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(5, 8, 0, 16, MouseKind::Move, 0)),
+            None
+        );
+        assert!(split.is_hovered());
+
+        // Hovered state uses the hovered style color for the vector rule.
+        let layout = split.layout(area);
+        let mut buf = Buffer::new(20, 30);
+        {
+            let mut view = buf.view();
+            split.render_divider(&mut view, &layout, &style);
+        }
+        assert_eq!(
+            buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.hovered.fg))
+        );
+
+        // Press near the boundary and drag down: resizes while using the
+        // dragging style color.
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(5, 7, 0, 240, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert!(split.is_dragging());
+        {
+            let mut view = buf.view();
+            split.render_divider(&mut view, &layout, &style);
+        }
+        assert_eq!(
+            buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.dragging.fg))
+        );
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(5, 10, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::Resized)
+        );
+        assert_eq!(split.size(), 11);
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(5, 10, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            None
+        );
+        assert!(!split.is_dragging());
+
+        // Double-click near the new boundary restores the initial size.
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(5, 10, 0, 240, MouseKind::Down(MouseButton::Left), 2)
+            ),
+            Some(SplitEvent::Reset)
+        );
+        assert_eq!(split.size(), 8);
+        assert_eq!(split.layout(area).first.h, 8);
+
+        // Horizontal overlay divider uses x_frac for the equivalent vertical
+        // boundary hit/drag behavior.
+        let h_area = Rect::new(0, 0, 30, 10);
+        let mut hsplit = SplitState::horizontal(10).overlay_divider(true);
+        assert_eq!(
+            hsplit.handle_mouse(h_area, mouse_frac(9, 2, 240, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(hsplit.is_hovered());
+        assert_eq!(
+            hsplit.handle_mouse(h_area, mouse_frac(10, 2, 100, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!hsplit.is_hovered());
+        assert_eq!(
+            hsplit.handle_mouse(
+                h_area,
+                mouse_frac(9, 2, 240, 0, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert_eq!(
+            hsplit.handle_mouse(
+                h_area,
+                mouse_frac(13, 2, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::Resized)
+        );
+        assert_eq!(hsplit.size(), 14);
     }
 }

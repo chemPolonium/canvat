@@ -47,7 +47,8 @@
 //!   helpers (no retained widget tree). [`ProgressState::render_vector`] draws
 //!   a progress state with a [`BarStyle`] vector bar.
 //! * **Splits & tooltips** — [`SplitState`] resizable two-pane dividers with
-//!   drag, double-click reset, keyboard resizing and collapse/expand;
+//!   drag, double-click reset, keyboard resizing, collapse/expand and
+//!   zero-cell `.overlay_divider(true)` thin vector separators;
 //!   [`TooltipState`] hover-delayed, wrapped tooltips placed on the overlay
 //!   layer stack.
 //! * **Form fields & dialogs** — [`TextFieldState`] /
