@@ -107,10 +107,13 @@
 //!   [`Context::window_controls_rect`] / [`View::window_controls_rect`],
 //!   register draggable empty regions with [`View::add_window_drag_rect`] /
 //!   [`View::set_window_drag_rect`], while Minimize / Maximize-Restore /
-//!   Close vector controls blend with app row-0 styling; native
-//!   `WS_THICKFRAME` + `WM_NCCALCSIZE` caption drag supplies drag-to-top
-//!   maximize / edge snap / double-click maximize; standalone strip and none
-//!   modes available via [`BorderlessChrome`]), window icons,
+//!   Close vector controls blend with app row-0 styling; the window keeps the
+//!   native `WS_OVERLAPPEDWINDOW` style plus DWM non-client rendering
+//!   (`DWMWA_NCRENDERING_POLICY`, Win11 `DWMWA_WINDOW_CORNER_PREFERENCE`,
+//!   `DwmExtendFrameIntoClientArea`) so shadow/rounded corners stay native
+//!   while native caption drag supplies drag-to-top maximize / edge snap /
+//!   double-click maximize; standalone strip and none modes available via
+//!   [`BorderlessChrome`]), window icons,
 //!   startup maximized / geometry persistence ([`WindowPlacement`],
 //!   `WindowConfig::{maximized, placement, state_path}`), high-resolution
 //!   wheel accumulation (`WindowConfig::wheel_lines_per_notch`, horizontal

@@ -75,11 +75,18 @@
 //! `Context::repaint_handle()` posts a coalesced wake message that
 //! dispatches [`Event::Wake`] and schedules a repaint from any thread.
 //!
-//! Borderless mode (`WindowConfig::borderless(true)`) creates a frameless
-//! `WS_POPUP | WS_THICKFRAME` window with `WM_NCCALCSIZE` frame removal so
-//! the client area fills the window while native Windows move / drag-to-top
-//! maximize / edge snap / resize cursor behavior stays available through
-//! custom `WM_NCHITTEST` regions. The default
+//! Borderless mode (`WindowConfig::borderless(true)`) keeps the native
+//! `WS_OVERLAPPEDWINDOW` top-level frame style (caption, thick frame, min/max
+//! boxes, system menu) so Windows 10/11 DWM keeps its native non-client
+//! rendering: rounded corners, thin border, drop shadow, resize borders and
+//! native snap / minimize / maximize animations. `WM_NCCALCSIZE` returns `0`
+//! for the client area so the native caption is hidden and the client covers
+//! the whole window; DWM attributes request non-client rendering, Win11
+//! rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`, square
+//! when maximized/fullscreen) and a 1px frame extension to preserve the
+//! shadow/border. Custom `WM_NCHITTEST` supplies caption hit-testing (native
+//! move, drag-to-top maximize, edge snap, double-click maximize/restore) and
+//! edge/corner resize hit-testing. The default
 //! [`BorderlessChrome::Integrated`] mode reserves **no** extra row: the
 //! application's `Context::width × Context::height` grid and row `0` are the
 //! window's full top row and `Context::titlebar_rows() == 0`. The framework
@@ -155,11 +162,16 @@ use windows::Win32::Graphics::Gdi::HDC as D2dHdc;
 use windows::core::{HSTRING, PCWSTR};
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMNCRP_ENABLED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
@@ -182,8 +194,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_MOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING,
     WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
-    WS_VISIBLE,
+    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::app::{
@@ -555,10 +566,15 @@ pub struct WindowConfig {
     pub min_cols: u16,
     /// Minimum window height in character rows (default: 1).
     pub min_rows: u16,
-    /// Create a borderless (`WS_POPUP`) window with full framework borderless
-    /// support: native caption drag/snap/maximize (with `WS_THICKFRAME` +
-    /// `WM_NCCALCSIZE` and custom hit testing), double-click maximize/restore,
-    /// edge/corner resizing with whole-cell snapping, and the Minimize /
+    /// Create a borderless window with full framework borderless support.
+    ///
+    /// Keeps the native `WS_OVERLAPPEDWINDOW` top-level frame style and DWM
+    /// non-client rendering (Windows 10/11 shadow, thin border, Win11 rounded
+    /// corners and native snap/minimize/maximize animations), hides the
+    /// native caption via `WM_NCCALCSIZE` (client covers the whole window) and
+    /// uses custom `WM_NCHITTEST` caption/resize regions: native caption
+    /// drag/snap/drag-to-top maximize, double-click maximize/restore,
+    /// edge/corner resize with whole-cell snapping, and the Minimize /
     /// Maximize-Restore / Close vector controls.
     ///
     /// Chrome placement is chosen by [`WindowConfig::borderless_chrome`]:
@@ -1102,16 +1118,18 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         } else {
             0
         };
-    let base_style = if config.borderless {
-        WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
-    } else if config.fullscreen {
+    // Borderless mode keeps the native top-level frame style (WS_CAPTION,
+    // WS_THICKFRAME, min/max boxes) so DWM still supplies Windows 10/11
+    // shadow, thin border, rounded corners and snap/maximize animations; we
+    // remove the non-client caption area in WM_NCCALCSIZE and supply our own
+    // hit-test/caption regions. WM_NCCALCSIZE returning 0 makes the client
+    // area cover the whole window, so startup sizing stays frame-free.
+    let base_style = if config.fullscreen && !config.borderless {
         WS_POPUP
     } else {
         WS_OVERLAPPEDWINDOW
     };
-    // WM_NCCALCSIZE removes the borderless WS_THICKFRAME frame so the client
-    // area equals the window rectangle; keep startup/client math frame-free.
-    let adjust_style = if config.borderless {
+    let adjust_style = if config.borderless || config.fullscreen {
         WS_POPUP
     } else {
         base_style
@@ -1383,6 +1401,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         if start_fullscreen {
             state.set_fullscreen_mode(hwnd, true);
         }
+        state.apply_dwm_frame(hwnd);
         SetTimer(hwnd, TIMER_ID, state.timer_ms, None);
     }
     state.mark_dirty();
@@ -3749,6 +3768,65 @@ fn resolve_background(color: crate::Color) -> (u8, u8, u8) {
     }
 }
 
+/// Re-apply native DWM frame attributes for borderless windows.
+///
+/// Borderless windows keep the normal `WS_OVERLAPPEDWINDOW` top-level style
+/// so DWM owns rounded corners, thin border, shadow and animations. These
+/// calls request non-client rendering explicitly, prefer Win11 rounded
+/// corners (ignored on older Windows) and extend a 1px frame into the client
+/// so the shadow/border survive while our content fills the client area. In
+/// fullscreen/maximized square corners are requested so the window stays
+/// flush with the monitor/work area.
+fn apply_dwm_frame_attributes(hwnd: HWND, borderless: bool, fullscreen: bool, maximized: bool) {
+    if !borderless || hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if fullscreen {
+            let corner = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &corner as *const i32 as *const core::ffi::c_void,
+                size_of::<i32>() as u32,
+            );
+            let margins = MARGINS {
+                cxLeftWidth: 0,
+                cxRightWidth: 0,
+                cyTopHeight: 0,
+                cyBottomHeight: 0,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+            return;
+        }
+        let policy = DWMNCRP_ENABLED;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY as u32,
+            &policy as *const i32 as *const core::ffi::c_void,
+            size_of::<i32>() as u32,
+        );
+        let corner = if maximized {
+            DWMWCP_DONOTROUND
+        } else {
+            DWMWCP_ROUND
+        };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner as *const i32 as *const core::ffi::c_void,
+            size_of::<i32>() as u32,
+        );
+        let margins = MARGINS {
+            cxLeftWidth: 1,
+            cxRightWidth: 1,
+            cyTopHeight: 1,
+            cyBottomHeight: 1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
+}
+
 /// Clamp/validate a configured wheel sensitivity.
 fn normalized_wheel_lines(lines: f32) -> f32 {
     if lines.is_finite() && lines > 0.0 {
@@ -4249,6 +4327,15 @@ impl<A: App> WindowState<A> {
         self.ctx.window_controls_rect = self.app_controls_rect();
     }
 
+    fn apply_dwm_frame(&self, hwnd: HWND) {
+        apply_dwm_frame_attributes(
+            hwnd,
+            self.borderless,
+            self.fullscreen,
+            self.is_maximized(hwnd),
+        );
+    }
+
     fn is_maximized(&self, hwnd: HWND) -> bool {
         if hwnd.is_null() {
             self.last_maximized
@@ -4687,6 +4774,7 @@ impl<A: App> WindowState<A> {
                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
             }
+            self.apply_dwm_frame(hwnd);
         } else {
             self.fullscreen = false;
             self.sync_window_context();
@@ -4706,6 +4794,7 @@ impl<A: App> WindowState<A> {
                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
             }
+            self.apply_dwm_frame(hwnd);
         }
         self.mark_dirty();
     }
@@ -4745,6 +4834,9 @@ impl<A: App> WindowState<A> {
             self.last_maximized = zoomed;
         }
         let maximized_changed = !self.fullscreen && was_maximized != zoomed;
+        if maximized_changed {
+            self.apply_dwm_frame(hwnd);
+        }
         if !maximized {
             let cols = nearest_cells(cw, cell_w).max(self.min_cols as i32);
             let total_rows =
@@ -4921,10 +5013,13 @@ impl<A: App> WindowState<A> {
                 0
             }
             WM_NCCALCSIZE if self.borderless && wparam != 0 => {
-                // The borderless WS_THICKFRAME style enables native Windows
-                // move/snap/maximize behavior; remove its non-client frame so
-                // the client area fills the whole window. Our own hit testing
-                // supplies caption/button/resize regions.
+                // The window keeps the native WS_OVERLAPPEDWINDOW frame style
+                // so DWM retains Win10/11 shadow, thin border, rounded corners
+                // and snap/maximize animations. Returning 0 without calling
+                // DefWindowProc lets the client area cover the whole window
+                // (removing the native caption bar and letting the app/canvat
+                // draw titlebar row 0), while our WM_NCHITTEST supplies
+                // caption/button/resize regions.
                 0
             }
             WM_SIZE => {
@@ -5128,6 +5223,7 @@ impl<A: App> WindowState<A> {
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
+                self.apply_dwm_frame(hwnd);
                 self.mark_dirty();
                 0
             }
