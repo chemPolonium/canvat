@@ -115,7 +115,10 @@
 //!   double-click maximize; standalone strip and none modes available via
 //!   [`BorderlessChrome`]), window icons,
 //!   startup maximized / geometry persistence ([`WindowPlacement`],
-//!   `WindowConfig::{maximized, placement, state_path}`), high-resolution
+//!   `WindowConfig::{maximized, placement, state_path}`) sharing one
+//!   `key=value` state file with application keys ([`PersistedState`] for
+//!   pre-run loading, [`Context::state_value`] / `set_state_value` at
+//!   runtime, saved with placement on exit), high-resolution
 //!   wheel accumulation (`WindowConfig::wheel_lines_per_notch`, horizontal
 //!   [`MouseKind::ScrollLeft`] / [`MouseKind::ScrollRight`],
 //!   [`MouseEvent::wheel_x`] / [`MouseEvent::wheel_y`]),
@@ -317,8 +320,8 @@ pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
 pub use window::{
     BORDERLESS_CONTROL_CELLS, BORDERLESS_CONTROLS_WIDTH, BORDERLESS_TITLEBAR_ROWS,
-    BorderlessChrome, CjkSizing, RenderOptions, WindowConfig, WindowPlacement, render_buffer,
-    render_buffer_rgba, run_window, run_window_with,
+    BorderlessChrome, CjkSizing, PersistedState, RenderOptions, WindowConfig, WindowPlacement,
+    render_buffer, render_buffer_rgba, run_window, run_window_with,
 };
 #[cfg(all(feature = "window", feature = "image", windows))]
 pub use window::{render_buffer_png, save_buffer_png};

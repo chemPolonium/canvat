@@ -1,6 +1,7 @@
 //! Application model: backend-independent events, the `App` trait and the
 //! runtime configuration shared by the terminal and window backends.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -358,6 +359,15 @@ pub struct Context {
     /// Framework window-controls rectangle in application-grid coordinates
     /// (integrated borderless mode only, not fullscreen).
     pub(crate) window_controls_rect: Option<Rect>,
+    /// Application-defined persisted `key=value` entries loaded from
+    /// [`WindowConfig::state_path`](crate::WindowConfig::state_path) and
+    /// saved back together with the placement on window exit.
+    pub(crate) state_values: BTreeMap<String, String>,
+}
+
+/// Keys in the shared window state file reserved for [`WindowPlacement`].
+pub(crate) fn is_reserved_state_key(key: &str) -> bool {
+    matches!(key, "x" | "y" | "cols" | "rows" | "maximized")
 }
 
 impl Context {
@@ -378,6 +388,7 @@ impl Context {
             window_handle: None,
             titlebar_rows: 0,
             window_controls_rect: None,
+            state_values: BTreeMap::new(),
         }
     }
 
@@ -516,6 +527,62 @@ impl Context {
             Some(rect) => rect.w,
             None => 0,
         }
+    }
+
+    /// Read an application-defined persisted state value loaded from
+    /// [`WindowConfig::state_path`](crate::WindowConfig::state_path).
+    ///
+    /// Values are available from the first `App::update` (before the first
+    /// frame/draw), so applications can apply settings such as `"theme"`
+    /// without flashing defaults. Updates made with
+    /// [`Context::set_state_value`] are written back into the same state file
+    /// as the window placement on normal window exit. Reserved window
+    /// placement keys (`x`, `y`, `cols`, `rows`, `maximized`) are ignored
+    /// here and return `None`.
+    pub fn state_value(&self, key: &str) -> Option<&str> {
+        if is_reserved_state_key(key) || key.is_empty() {
+            None
+        } else {
+            self.state_values.get(key).map(String::as_str)
+        }
+    }
+
+    /// Set or replace an application-defined persisted state value that will
+    /// be saved into the shared [`WindowConfig::state_path`](crate::WindowConfig::state_path)
+    /// file alongside the placement on window exit. Returns the previous
+    /// value for `key`, if any. Empty/reserved placement keys are ignored and
+    /// return `None`.
+    ///
+    /// Keys/values should be single-line (no `\n`/`\r`); keys should not
+    /// contain `=` and are trimmed on reload.
+    pub fn set_state_value(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Option<String> {
+        let key = key.into();
+        if key.is_empty() || is_reserved_state_key(&key) {
+            return None;
+        }
+        self.state_values.insert(key, value.into())
+    }
+
+    /// Remove an application-defined persisted state key. Returns the
+    /// previous value, if any.
+    pub fn remove_state_value(&mut self, key: &str) -> Option<String> {
+        if is_reserved_state_key(key) {
+            None
+        } else {
+            self.state_values.remove(key)
+        }
+    }
+
+    /// Iterate over all application-defined persisted state key/value pairs
+    /// (never includes reserved placement keys). Sorted by key.
+    pub fn state_values(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.state_values
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
     }
 
     /// Current grid size as `(width, height)` in cells.

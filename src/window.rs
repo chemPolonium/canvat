@@ -64,7 +64,10 @@
 //! `Context::cancel_close` keeps the window open; `WindowConfig::maximized`
 //! starts maximized, while `WindowConfig::placement` / `WindowConfig::state_path`
 //! restore and persist [`WindowPlacement`] (position, whole-cell size and
-//! maximized state); `WindowConfig::icon_path` /
+//! maximized state); the same `WindowConfig::state_path` file also stores
+//! application keys ([`PersistedState::load`] before `run_window_with`,
+//! [`Context::state_value`] / [`Context::set_state_value`] at runtime, saved
+//! with placement on exit); `WindowConfig::icon_path` /
 //! [`WindowConfig::icon_resource`] load the window/taskbar icon;
 //! `WM_DROPFILES` delivers [`Event::FilesDropped`]; `WM_*DBLCLK` sets
 //! `MouseEvent::clicks = 2` and button presses capture the mouse until
@@ -125,7 +128,7 @@
 //! screenshots and exports from headless/CLI contexts.
 
 use std::cell::{Cell as StdCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::{ManuallyDrop, size_of};
@@ -203,7 +206,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
-    RepaintHandle, tick_interval,
+    RepaintHandle, is_reserved_state_key, tick_interval,
 };
 use crate::big_text::{BigTextFit, BigTextLayer};
 use crate::buffer::{Buffer, Cell, View, char_width};
@@ -455,6 +458,10 @@ pub enum CjkSizing {
 }
 
 /// Saved window geometry and startup state for [`WindowConfig::state_path`].
+///
+/// In the shared state file these five keys (`x`, `y`, `cols`, `rows`,
+/// `maximized`) are reserved for placement; all other keys are preserved as
+/// application state by [`PersistedState`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowPlacement {
     /// Outer window left coordinate in screen pixels.
@@ -478,54 +485,18 @@ impl WindowPlacement {
     }
 
     /// Parse a placement from `key=value` lines (`x`, `y`, `cols`, `rows`,
-    /// `maximized`).
+    /// `maximized`). Unknown application keys are ignored; use
+    /// [`PersistedState::parse`] to read placement and application keys
+    /// together from the same state file.
     pub fn parse(text: &str) -> Option<Self> {
-        let mut x = None;
-        let mut y = None;
-        let mut cols = None;
-        let mut rows = None;
-        let mut maximized = false;
-        for line in text.lines() {
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let value = value.trim();
-            match key.trim() {
-                "x" => x = value.parse().ok(),
-                "y" => y = value.parse().ok(),
-                "cols" => cols = value.parse().ok(),
-                "rows" => rows = value.parse().ok(),
-                "maximized" => {
-                    maximized = matches!(value, "1" | "true" | "TRUE" | "yes");
-                }
-                _ => {}
-            }
-        }
-        let cols: u16 = cols?;
-        let rows: u16 = rows?;
-        if cols == 0 || rows == 0 {
-            return None;
-        }
-        Some(Self {
-            x: x?,
-            y: y?,
-            cols,
-            rows,
-            maximized,
-        })
+        PersistedState::parse(text).placement()
     }
 
     /// Save the placement as `key=value` text, creating parent directories if
-    /// needed.
+    /// needed. To save application keys together with the placement, use
+    /// [`PersistedState::save`].
     pub fn save(&self, path: impl AsRef<std::path::Path>) -> crate::Result<()> {
-        let path = path.as_ref();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, self.to_string())?;
-        Ok(())
+        save_state_text(path.as_ref(), &self.to_string())
     }
 }
 
@@ -537,6 +508,181 @@ impl fmt::Display for WindowPlacement {
         writeln!(f, "rows={}", self.rows)?;
         writeln!(f, "maximized={}", u8::from(self.maximized))
     }
+}
+
+/// Shared persisted state file contents: [`WindowPlacement`] geometry plus
+/// application-defined `key=value` entries, all stored in one file used by
+/// [`WindowConfig::state_path`].
+///
+/// The file is the same simple `key=value` text format as [`WindowPlacement`]
+/// (`x`, `y`, `cols`, `rows`, `maximized` are reserved placement keys; all
+/// other keys are preserved as application state). Missing, unreadable or
+/// malformed placement lines fall back gracefully to `placement() == None`
+/// while valid application keys are still available.
+///
+/// Applications can load this before constructing/running the app to apply
+/// persisted settings (for example `theme`) before the first frame:
+///
+/// ```
+/// use canvat::{PersistedState, WindowConfig};
+///
+/// let path = std::path::PathBuf::from("roxy.state");
+/// let saved = PersistedState::load(&path);
+/// let theme = saved.value("theme").unwrap_or("dark");
+/// assert_eq!(theme, "dark");
+/// let config = WindowConfig::new("ROXY", 120, 34).state_path(path);
+/// let _ = config;
+/// ```
+///
+/// Inside `App::update`, the same keys are available through
+/// [`Context::state_value`] and updates via [`Context::set_state_value`] are
+/// saved back with the placement on normal window exit. Reserved placement
+/// keys are not exposed as application values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersistedState {
+    placement: Option<WindowPlacement>,
+    values: BTreeMap<String, String>,
+}
+
+impl PersistedState {
+    /// Create an empty persisted state.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Load state from a `key=value` file. Missing/unreadable files return an
+    /// empty state; malformed lines/placement values are ignored gracefully.
+    pub fn load(path: impl AsRef<std::path::Path>) -> Self {
+        std::fs::read_to_string(path)
+            .map(|text| Self::parse(&text))
+            .unwrap_or_default()
+    }
+
+    /// Parse state from `key=value` lines.
+    ///
+    /// Lines without `=` are skipped; keys/values are trimmed. The reserved
+    /// keys `x`, `y`, `cols`, `rows`, `maximized` form [`PersistedState::placement`]
+    /// (requiring valid `x`, `y`, `cols > 0`, `rows > 0`; otherwise placement
+    /// is `None`). Every other non-empty key is preserved in [`PersistedState::values`].
+    pub fn parse(text: &str) -> Self {
+        let mut x = None;
+        let mut y = None;
+        let mut cols = None;
+        let mut rows = None;
+        let mut maximized = false;
+        let mut values = BTreeMap::new();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let value = value.trim();
+            match key {
+                "x" => x = value.parse().ok(),
+                "y" => y = value.parse().ok(),
+                "cols" => cols = value.parse().ok(),
+                "rows" => rows = value.parse().ok(),
+                "maximized" => {
+                    maximized = matches!(value, "1" | "true" | "TRUE" | "yes");
+                }
+                key if key.is_empty() || is_reserved_state_key(key) => {}
+                key => {
+                    values.insert(key.to_string(), value.to_string());
+                }
+            }
+        }
+        let placement = match (x, y, cols, rows) {
+            (Some(x), Some(y), Some(cols), Some(rows)) if cols > 0 && rows > 0 => {
+                Some(WindowPlacement {
+                    x,
+                    y,
+                    cols,
+                    rows,
+                    maximized,
+                })
+            }
+            _ => None,
+        };
+        Self { placement, values }
+    }
+
+    /// Loaded [`WindowPlacement`], if the file contained a valid placement.
+    pub const fn placement(&self) -> Option<WindowPlacement> {
+        self.placement
+    }
+
+    /// Set or clear the placement that will be written by [`PersistedState::save`].
+    pub fn set_placement(&mut self, placement: Option<WindowPlacement>) {
+        self.placement = placement;
+    }
+
+    /// Application state value for `key` (reserved placement keys return
+    /// `None`).
+    pub fn value(&self, key: &str) -> Option<&str> {
+        if key.is_empty() || is_reserved_state_key(key) {
+            None
+        } else {
+            self.values.get(key).map(String::as_str)
+        }
+    }
+
+    /// Set or replace an application state value; returns the previous value.
+    /// Empty keys and reserved placement keys are ignored.
+    pub fn set_value(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Option<String> {
+        let key = key.into();
+        if key.is_empty() || is_reserved_state_key(&key) {
+            return None;
+        }
+        self.values.insert(key, value.into())
+    }
+
+    /// Remove an application state value; returns the previous value.
+    pub fn remove_value(&mut self, key: &str) -> Option<String> {
+        if is_reserved_state_key(key) {
+            None
+        } else {
+            self.values.remove(key)
+        }
+    }
+
+    /// All application state values, sorted by key (never includes reserved
+    /// placement keys).
+    pub const fn values(&self) -> &BTreeMap<String, String> {
+        &self.values
+    }
+
+    /// Save placement (if any) and all application keys into one `key=value`
+    /// file, creating parent directories if needed (same write behavior as
+    /// [`WindowPlacement::save`]).
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> crate::Result<()> {
+        save_state_text(path.as_ref(), &self.to_string())
+    }
+}
+
+impl fmt::Display for PersistedState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(placement) = self.placement {
+            write!(f, "{placement}")?;
+        }
+        for (key, value) in &self.values {
+            writeln!(f, "{key}={value}")?;
+        }
+        Ok(())
+    }
+}
+
+fn save_state_text(path: &std::path::Path, text: &str) -> crate::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, text)?;
+    Ok(())
 }
 
 /// Options for the native Direct2D window backend.
@@ -603,9 +749,15 @@ pub struct WindowConfig {
     /// Explicit initial window placement; overrides `cols`, `rows`, `x/y` and
     /// `maximized` when set.
     pub placement: Option<WindowPlacement>,
-    /// Optional file path used to load a [`WindowPlacement`] on startup (when
-    /// `placement` is `None`) and save the current normal geometry/maximized
-    /// state when the window closes.
+    /// Optional path of the shared `key=value` window state file. Geometry
+    /// ([`WindowPlacement`] keys `x`/`y`/`cols`/`rows`/`maximized`) is loaded
+    /// on startup (when `placement` is `None`) and saved with the current
+    /// normal geometry/maximized state when the window closes. Application
+    /// keys in the same file are available pre-run via
+    /// [`PersistedState::load`], are populated into [`Context`] for
+    /// [`Context::state_value`], and updates via
+    /// [`Context::set_state_value`] are written back together with the
+    /// placement on exit; unknown keys are preserved.
     pub state_path: Option<PathBuf>,
     /// Optional `.ico` file path used as the window/taskbar icon.
     pub icon_path: Option<PathBuf>,
@@ -1138,9 +1290,12 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     } else {
         base_style
     };
-    let saved_placement = config
-        .placement
-        .or_else(|| config.state_path.as_deref().and_then(WindowPlacement::load));
+    let persisted_state = config
+        .state_path
+        .as_deref()
+        .map(PersistedState::load)
+        .unwrap_or_default();
+    let saved_placement = config.placement.or_else(|| persisted_state.placement());
     let mut cols = config.cols.max(1);
     let mut rows = config.rows.max(1);
     let mut start_maximized = config.maximized;
@@ -1250,6 +1405,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         })
     };
     let mut initial_ctx = Context::new(cols, rows);
+    initial_ctx.state_values = persisted_state.values().clone();
     initial_ctx.titlebar_rows = if config.fullscreen {
         0
     } else {
@@ -1430,7 +1586,11 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
             rows: state.last_normal_rows.max(1),
             maximized: state.last_maximized,
         };
-        let _ = placement.save(path);
+        let persisted = PersistedState {
+            placement: Some(placement),
+            values: state.ctx.state_values.clone(),
+        };
+        let _ = persisted.save(path);
     }
     ACTIVE.with(|c| c.set(ptr::null_mut()));
     unsafe {
@@ -6354,6 +6514,174 @@ mod tests {
         ));
         placement.save(&path).unwrap();
         assert_eq!(WindowPlacement::load(&path), Some(placement));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn persisted_state_roundtrips_placement_and_app_keys_in_one_file() {
+        let mut state = super::PersistedState::new();
+        assert_eq!(state.placement(), None);
+        assert!(state.values().is_empty());
+        let placement = WindowPlacement {
+            x: -40,
+            y: 25,
+            cols: 132,
+            rows: 40,
+            maximized: true,
+        };
+        state.set_placement(Some(placement));
+        assert_eq!(state.set_value("theme", "light"), None);
+        assert_eq!(state.set_value("theme", "dark"), Some("light".to_string()));
+        assert_eq!(state.set_value("project", "a=b c"), None);
+        // Reserved placement keys are never treated as app state.
+        assert_eq!(state.set_value("cols", "999"), None);
+        assert_eq!(state.set_value("", "x"), None);
+        assert_eq!(state.value("theme"), Some("dark"));
+        assert_eq!(state.value("project"), Some("a=b c"));
+        assert_eq!(state.value("cols"), None);
+        assert_eq!(state.values().len(), 2);
+
+        let path =
+            std::env::temp_dir().join(format!("canvat-persisted-state-{}.txt", std::process::id()));
+        state.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("x=-40"));
+        assert!(text.contains("cols=132"));
+        assert!(text.contains("maximized=1"));
+        assert!(text.contains("theme=dark"));
+        assert!(text.contains("project=a=b c"));
+
+        let loaded = super::PersistedState::load(&path);
+        assert_eq!(loaded.placement(), Some(placement));
+        assert_eq!(loaded.value("theme"), Some("dark"));
+        assert_eq!(loaded.value("project"), Some("a=b c"));
+        assert_eq!(loaded, state);
+        // Legacy placement loader still reads geometry from the shared file.
+        assert_eq!(WindowPlacement::load(&path), Some(placement));
+
+        // Removing a key round-trips, and malformed state file fallback is safe.
+        let mut edited = loaded.clone();
+        assert_eq!(edited.remove_value("theme"), Some("dark".to_string()));
+        assert_eq!(edited.remove_value("theme"), None);
+        edited.save(&path).unwrap();
+        let reloaded = super::PersistedState::load(&path);
+        assert_eq!(reloaded.value("theme"), None);
+        assert_eq!(reloaded.value("project"), Some("a=b c"));
+        assert_eq!(reloaded.placement(), Some(placement));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn persisted_state_backward_compat_and_graceful_fallback() {
+        let placement = WindowPlacement {
+            x: 10,
+            y: 20,
+            cols: 80,
+            rows: 24,
+            maximized: false,
+        };
+        // Placement-only legacy file: placement parses, no app keys.
+        let legacy = placement.to_string();
+        let parsed = super::PersistedState::parse(&legacy);
+        assert_eq!(parsed.placement(), Some(placement));
+        assert!(parsed.values().is_empty());
+        assert_eq!(WindowPlacement::parse(&legacy), Some(placement));
+
+        // Missing file falls back to empty state.
+        let missing =
+            std::env::temp_dir().join(format!("canvat-missing-state-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&missing);
+        let loaded = super::PersistedState::load(&missing);
+        assert_eq!(loaded, super::PersistedState::default());
+
+        // Malformed placement lines do not prevent valid app keys loading.
+        let text = "garbage line\nx=bad\ny=2\ncols=0\nrows=abc\ntheme=light\nunknown key=keep me\n";
+        let parsed = super::PersistedState::parse(text);
+        assert_eq!(parsed.placement(), None);
+        assert_eq!(parsed.value("theme"), Some("light"));
+        assert_eq!(parsed.value("unknown key"), Some("keep me"));
+        assert_eq!(WindowPlacement::parse(text), None);
+
+        // Unknown keys survive parse/display/parse; duplicate app keys use the
+        // last value; empty values are preserved.
+        let text = "theme=light\ntheme=dark\nempty=\nflag=yes\nx=1\ny=2\ncols=100\nrows=30\nmaximized=TRUE\n";
+        let parsed = super::PersistedState::parse(text);
+        assert_eq!(parsed.value("theme"), Some("dark"));
+        assert_eq!(parsed.value("empty"), Some(""));
+        assert_eq!(parsed.value("flag"), Some("yes"));
+        assert_eq!(
+            parsed
+                .placement()
+                .map(|p| (p.x, p.y, p.cols, p.rows, p.maximized)),
+            Some((1, 2, 100, 30, true))
+        );
+        let reparsed = super::PersistedState::parse(&parsed.to_string());
+        assert_eq!(reparsed, parsed);
+
+        // Placement-only save from WindowPlacement still writes valid legacy text.
+        let path =
+            std::env::temp_dir().join(format!("canvat-legacy-state-{}.txt", std::process::id()));
+        placement.save(&path).unwrap();
+        assert_eq!(WindowPlacement::load(&path), Some(placement));
+        let loaded = super::PersistedState::load(&path);
+        assert_eq!(loaded.placement(), Some(placement));
+        assert!(loaded.values().is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn persisted_app_state_is_available_before_run_and_mutable_in_context() {
+        let path =
+            std::env::temp_dir().join(format!("canvat-pre-run-state-{}.txt", std::process::id()));
+        let placement = WindowPlacement {
+            x: 5,
+            y: 6,
+            cols: 90,
+            rows: 28,
+            maximized: false,
+        };
+        let mut saved = super::PersistedState::new();
+        saved.set_placement(Some(placement));
+        saved.set_value("theme", "light");
+        saved.set_value("custom", "keep");
+        saved.save(&path).unwrap();
+
+        // Host can read persisted keys before constructing/running the app and
+        // before WindowConfig/run_window_with is called.
+        let preloaded = super::PersistedState::load(&path);
+        let startup_theme = preloaded.value("theme").unwrap_or("dark");
+        assert_eq!(startup_theme, "light");
+        assert_eq!(preloaded.placement(), Some(placement));
+        let cfg = WindowConfig::new("ROXY", 120, 34).state_path(&path);
+        assert_eq!(cfg.state_path.as_deref(), Some(path.as_path()));
+
+        // Startup populates Context with the same persisted keys before the
+        // first update/draw; app can query and update them during update.
+        let mut ctx = crate::app::Context::new(90, 28);
+        ctx.state_values = preloaded.values().clone();
+        assert_eq!(ctx.state_value("theme"), Some("light"));
+        assert_eq!(ctx.state_value("custom"), Some("keep"));
+        assert_eq!(
+            ctx.set_state_value("theme", "dark"),
+            Some("light".to_string())
+        );
+        assert_eq!(ctx.state_value("theme"), Some("dark"));
+        assert_eq!(ctx.set_state_value("rows", "100"), None);
+        assert_eq!(ctx.state_value("rows"), None);
+        let pairs: Vec<(&str, &str)> = ctx.state_values().collect();
+        assert_eq!(pairs, vec![("custom", "keep"), ("theme", "dark")]);
+
+        // Saving at exit merges updated app values with placement and preserves
+        // untouched keys.
+        let persisted = super::PersistedState {
+            placement: Some(placement),
+            values: ctx.state_values.clone(),
+        };
+        persisted.save(&path).unwrap();
+        let loaded = super::PersistedState::load(&path);
+        assert_eq!(loaded.placement(), Some(placement));
+        assert_eq!(loaded.value("theme"), Some("dark"));
+        assert_eq!(loaded.value("custom"), Some("keep"));
         let _ = std::fs::remove_file(&path);
     }
 
