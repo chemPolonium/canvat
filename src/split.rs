@@ -16,7 +16,8 @@ use crate::lines::Line;
 use crate::rect::Rect;
 use crate::style::Style;
 
-const DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE: f32 = 0.5;
+const DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE_HORIZONTAL: f32 = 0.5;
+const DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE_VERTICAL: f32 = 0.25;
 
 /// Which axis a split divides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -135,6 +136,10 @@ impl SplitState {
     /// Create a split state with explicit orientation, anchor and initial
     /// tracked pane size.
     pub fn new(orientation: SplitOrientation, anchor: SplitAnchor, initial: u16) -> Self {
+        let overlay_hit_tolerance = match orientation {
+            SplitOrientation::Horizontal => DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE_HORIZONTAL,
+            SplitOrientation::Vertical => DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE_VERTICAL,
+        };
         Self {
             orientation,
             anchor,
@@ -146,7 +151,7 @@ impl SplitState {
             collapsed: false,
             hovered: false,
             overlay_divider: false,
-            overlay_hit_tolerance: DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE,
+            overlay_hit_tolerance,
             drag: None,
         }
     }
@@ -209,22 +214,31 @@ impl SplitState {
     ///
     /// Hit testing for hover/drag/double-click-reset uses a near-boundary band
     /// around the exact boundary via [`MouseEvent::fx`] / [`MouseEvent::fy`],
-    /// defaulting to 1/2 cell on each side and configurable with
-    /// [`SplitState::overlay_divider_hit_tolerance`]. The rest of the adjacent
-    /// cell row/column stays clickable by the panes.
-    /// [`SplitState::hit_divider`] uses integer cell coordinates and therefore
-    /// matches the boundary cell itself.
+    /// configurable with [`SplitState::overlay_divider_hit_tolerance`]. The
+    /// default is 1/2 cell left/right for horizontal splits (a vertical
+    /// divider) and 1/4 cell up/down for vertical splits (a horizontal
+    /// divider). [`SplitState::hit_divider`] uses integer cell coordinates and
+    /// therefore matches the boundary cell itself.
+    ///
+    /// Divider adjustment is intentionally low priority: hosts should let
+    /// clickable content (tabs, buttons, table headers, ...) test and consume
+    /// the pointer first, then forward unclaimed events with
+    /// [`SplitState::handle_mouse_low_priority`] (or guard calls to
+    /// [`SplitState::handle_mouse`] themselves).
     pub fn overlay_divider(mut self, enabled: bool) -> Self {
         self.overlay_divider = enabled;
         self
     }
 
     /// Configure the near-boundary hit band for overlay dividers, in cells on
-    /// each side of the exact boundary (default `0.5`, i.e. 1/2 cell).
+    /// each side of the exact boundary.
     ///
-    /// For example, `.overlay_divider_hit_tolerance(0.25)` narrows the band to
-    /// a quarter cell on each side. Non-finite or negative values are treated
-    /// as `0.0` (exact boundary only).
+    /// Defaults: `0.5` (1/2 cell left and right) for [`SplitOrientation::Horizontal`]
+    /// (a vertical divider line), and `0.25` (1/4 cell up and down) for
+    /// [`SplitOrientation::Vertical`] (a horizontal divider line).
+    ///
+    /// Non-finite or negative values are treated as `0.0` (exact boundary
+    /// only).
     pub fn overlay_divider_hit_tolerance(mut self, tolerance: f32) -> Self {
         self.overlay_hit_tolerance = if tolerance.is_finite() {
             tolerance.max(0.0)
@@ -235,7 +249,7 @@ impl SplitState {
     }
 
     /// Configured near-boundary hit band for overlay dividers, in cells on
-    /// each side of the boundary (default `0.5`).
+    /// each side of the boundary (default `0.5` horizontal / `0.25` vertical).
     pub const fn overlay_hit_tolerance(&self) -> f32 {
         self.overlay_hit_tolerance
     }
@@ -448,11 +462,18 @@ impl SplitState {
     ///
     /// For one-cell dividers this checks the divider cell rectangle. For
     /// overlay dividers it matches the exact boundary cell (integer
-    /// coordinates); use [`SplitState::handle_mouse`] for fractional
-    /// near-boundary hit testing.
+    /// coordinates); use [`SplitState::hit_divider_mouse`] or
+    /// [`SplitState::handle_mouse`] for fractional near-boundary hit testing.
     pub fn hit_divider(&self, area: Rect, x: u16, y: u16) -> bool {
         let layout = self.layout(area);
         self.hit_point(&layout, x, y, x as f32, y as f32)
+    }
+
+    /// True if `event` would hit the divider inside `area`, including
+    /// fractional sub-cell coordinates for overlay dividers.
+    pub fn hit_divider_mouse(&self, area: Rect, event: MouseEvent) -> bool {
+        let layout = self.layout(area);
+        self.hit_point(&layout, event.x, event.y, event.fx(), event.fy())
     }
 
     fn pointer_axis(&self, event: MouseEvent) -> u16 {
@@ -468,11 +489,14 @@ impl SplitState {
     /// subsequent `Drag` events even outside `area` and ended by `Up`); a
     /// double-click resets the divider to its initial size. For overlay
     /// dividers the pointer only needs to be within the configured hit
-    /// tolerance (default 1/2 cell, see
+    /// tolerance (default 1/2 cell left/right, 1/4 cell up/down; see
     /// [`SplitState::overlay_divider_hit_tolerance`]) of the exact boundary
-    /// (using [`MouseEvent::fx`] / [`MouseEvent::fy`]), so adjacent pane
-    /// content outside that band remains clickable. Returns a
+    /// (using [`MouseEvent::fx`] / [`MouseEvent::fy`]). Returns a
     /// [`SplitEvent`] when the divider or pane size changed.
+    ///
+    /// This method assumes the divider already owns the pointer. For low
+    /// priority routing below tabs/buttons, use
+    /// [`SplitState::handle_mouse_low_priority`].
     pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<SplitEvent> {
         let layout = self.layout(area);
         let on_divider = self.hit_point(&layout, event.x, event.y, event.fx(), event.fy());
@@ -531,6 +555,29 @@ impl SplitState {
             }
             _ => None,
         }
+    }
+
+    /// Low-priority variant of [`SplitState::handle_mouse`] for routing
+    /// divider adjustment below clickable content.
+    ///
+    /// Give interactive widgets (tabs, buttons, table headers, ...) the first
+    /// chance to handle the event and pass `content_claimed = true` when they
+    /// took it. While the split is not already dragging, a claimed event clears
+    /// hover state and is ignored, so the divider never steals a click, hover
+    /// or focus from content inside its near-boundary band. While
+    /// [`SplitState::is_dragging`] is true events still continue the active
+    /// drag regardless of `content_claimed`.
+    pub fn handle_mouse_low_priority(
+        &mut self,
+        area: Rect,
+        event: MouseEvent,
+        content_claimed: bool,
+    ) -> Option<SplitEvent> {
+        if content_claimed && !self.is_dragging() {
+            self.hovered = false;
+            return None;
+        }
+        self.handle_mouse(area, event)
     }
 
     /// Handle resize keys for a focused divider.
@@ -629,6 +676,7 @@ mod tests {
     use super::*;
     use crate::buffer::Buffer;
     use crate::color::Color;
+    use crate::widgets::TabsState;
 
     fn mouse_frac(
         x: u16,
@@ -1090,5 +1138,85 @@ mod tests {
             None
         );
         assert!(!exact.is_hovered());
+    }
+
+    #[test]
+    fn overlay_divider_orientation_defaults_and_low_priority_content_routing() {
+        let v_area = Rect::new(0, 0, 20, 10);
+        let mut vsplit = SplitState::vertical_end(4).overlay_divider(true);
+        assert_eq!(vsplit.overlay_hit_tolerance(), 0.25);
+        let vlayout = vsplit.layout(v_area);
+        assert_eq!(vlayout.divider.y, 6);
+
+        // Vertical split (horizontal divider): default ±1/4 cell up/down.
+        assert!(vsplit.hit_divider_mouse(v_area, mouse_frac(5, 5, 0, 192, MouseKind::Move, 0)));
+        assert!(vsplit.hit_divider_mouse(v_area, mouse_frac(5, 6, 0, 64, MouseKind::Move, 0)));
+        assert!(!vsplit.hit_divider_mouse(v_area, mouse_frac(5, 5, 0, 191, MouseKind::Move, 0)));
+        assert!(!vsplit.hit_divider_mouse(v_area, mouse_frac(5, 6, 0, 65, MouseKind::Move, 0)));
+
+        // Horizontal split (vertical divider): default ±1/2 cell left/right.
+        let h_area = Rect::new(0, 0, 30, 10);
+        let mut hsplit = SplitState::horizontal(10).overlay_divider(true);
+        assert_eq!(hsplit.overlay_hit_tolerance(), 0.5);
+
+        // Clickable tabs in the second pane's first row share `divider.y`.
+        // Content is offered the event first; the low-priority split path
+        // ignores claimed events even inside its near-boundary band.
+        let mut tabs = TabsState::new(["A", "B"]);
+        let tabs_rect = Rect::new(1, vlayout.divider.y, 12, 1);
+        let tab_event = mouse_frac(
+            tabs_rect.x + 4,
+            tabs_rect.y,
+            64,
+            16,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        );
+        assert!(vsplit.hit_divider_mouse(v_area, tab_event));
+        let claimed = tabs.hit(tabs_rect, tab_event.x, tab_event.y).is_some();
+        assert!(claimed);
+        assert!(tabs.handle_mouse(tabs_rect, tab_event));
+        assert_eq!(tabs.selected(), 1);
+        assert_eq!(
+            vsplit.handle_mouse_low_priority(v_area, tab_event, claimed),
+            None
+        );
+        assert!(!vsplit.is_dragging());
+        assert!(!vsplit.is_hovered());
+
+        // Claimed hover also clears/does not show divider hover.
+        let near_first_side = mouse_frac(5, 5, 0, 240, MouseKind::Move, 0);
+        assert_eq!(vsplit.handle_mouse(v_area, near_first_side), None);
+        assert!(vsplit.is_hovered());
+        assert_eq!(
+            vsplit.handle_mouse_low_priority(v_area, tab_event, true),
+            None
+        );
+        assert!(!vsplit.is_hovered());
+        assert!(!vsplit.is_dragging());
+
+        // Unclaimed divider interaction still hover/drag/resets normally.
+        assert_eq!(
+            vsplit.handle_mouse_low_priority(v_area, near_first_side, false),
+            None
+        );
+        assert!(vsplit.is_hovered());
+        let press = mouse_frac(5, 5, 0, 240, MouseKind::Down(MouseButton::Left), 1);
+        assert_eq!(vsplit.handle_mouse_low_priority(v_area, press, false), None);
+        assert!(vsplit.is_dragging());
+        let up = mouse_frac(5, 5, 0, 0, MouseKind::Up(MouseButton::Left), 0);
+        assert_eq!(vsplit.handle_mouse_low_priority(v_area, up, true), None);
+        assert!(!vsplit.is_dragging());
+
+        // The same claimed-hit priority applies to the vertical divider's
+        // second-pane first column.
+        let h_event = mouse_frac(10, 2, 16, 0, MouseKind::Down(MouseButton::Left), 1);
+        assert!(hsplit.hit_divider_mouse(h_area, h_event));
+        assert_eq!(
+            hsplit.handle_mouse_low_priority(h_area, h_event, true),
+            None
+        );
+        assert!(!hsplit.is_dragging());
+        assert!(!hsplit.is_hovered());
     }
 }

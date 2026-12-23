@@ -23,6 +23,8 @@ use crate::scrollbar::ScrollbarStyle;
 use crate::style::{Mods, Style};
 use crate::widgets::ScrollState;
 
+const HEADER_RESIZE_HALF_WIDTH: f32 = 0.5;
+
 /// One table column definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableColumn {
@@ -110,7 +112,8 @@ pub enum TableHit {
         /// Column index.
         col: usize,
     },
-    /// Resize handle on the right edge of a resizable header cell.
+    /// Resize handle around the right boundary of a resizable header cell
+    /// (±1/2 character cell on each side of the divider line).
     HeaderResize {
         /// Column index.
         col: usize,
@@ -764,7 +767,9 @@ impl TableState {
         was_dragging
     }
 
-    /// Pointer shape appropriate for the table at viewport position `(x, y)`.
+    /// Pointer shape appropriate for the table at cell position `(x, y)`
+    /// (integer-cell approximation; use [`TableState::pointer_shape_at_mouse`]
+    /// for half-cell header resize precision).
     ///
     /// Returns [`PointerShape::ResizeHorizontal`] when `(x, y)` hits the
     /// resizable header-column boundary (`TableHit::HeaderResize`, the same
@@ -784,12 +789,40 @@ impl TableState {
         }
     }
 
+    /// Fractional-pointer variant of [`TableState::pointer_shape_at`].
+    ///
+    /// Uses [`MouseEvent::fx`] / [`MouseEvent::fy`] so the header column
+    /// resize handle covers ±1/2 character cell around the divider line.
+    pub fn pointer_shape_at_mouse(&self, layout: &TableLayout, event: MouseEvent) -> PointerShape {
+        if matches!(self.drag, Some(Drag::ColumnResize { .. })) {
+            return PointerShape::ResizeHorizontal;
+        }
+        if matches!(
+            self.hit_mouse(layout, event),
+            Some(TableHit::HeaderResize { .. })
+        ) {
+            PointerShape::ResizeHorizontal
+        } else {
+            PointerShape::Arrow
+        }
+    }
+
     /// Apply [`TableState::pointer_shape_at`] to the cursor request on `ctx`
     /// (`ResizeHorizontal` over resize handles/active column-resize drag,
-    /// otherwise default `Arrow`). Use [`TableState::pointer_shape_at`]
-    /// directly when combining table shapes with other widgets' cursors.
+    /// otherwise default `Arrow`). Use [`TableState::pointer_shape_at_mouse`]
+    /// for fractional pointer events.
     pub fn apply_pointer_shape(&self, ctx: &mut Context, layout: &TableLayout, x: u16, y: u16) {
         ctx.set_cursor(self.pointer_shape_at(layout, x, y));
+    }
+
+    /// Fractional-pointer variant of [`TableState::apply_pointer_shape`].
+    pub fn apply_pointer_shape_mouse(
+        &self,
+        ctx: &mut Context,
+        layout: &TableLayout,
+        event: MouseEvent,
+    ) {
+        ctx.set_cursor(self.pointer_shape_at_mouse(layout, event));
     }
 
     fn column_span(&self, layout: &TableLayout, col: usize) -> Option<(u16, u16)> {
@@ -916,8 +949,36 @@ impl TableState {
         (row < self.rows_len && layout.body.contains(layout.body.x, y)).then_some(row)
     }
 
-    /// Hit-test `(x, y)` inside `layout`.
-    pub fn hit(&self, layout: &TableLayout, x: u16, y: u16) -> Option<TableHit> {
+    fn header_resize_col(&self, layout: &TableLayout, fx: f32) -> Option<usize> {
+        if layout.header.is_empty() {
+            return None;
+        }
+        let header_x0 = layout.header.x as f32;
+        let header_x1 = layout.header.right() as f32;
+        if fx < header_x0 || fx > header_x1 {
+            return None;
+        }
+        for col in 0..self.columns.len() {
+            let col_def = &self.columns[col];
+            if !col_def.resizable {
+                continue;
+            }
+            let Some((cx, cw)) = self.column_span(layout, col) else {
+                continue;
+            };
+            let full_width_visible = cw == col_def.width;
+            if !full_width_visible || cw < 2 {
+                continue;
+            }
+            let boundary = cx.saturating_add(cw) as f32;
+            if (fx - boundary).abs() <= HEADER_RESIZE_HALF_WIDTH {
+                return Some(col);
+            }
+        }
+        None
+    }
+
+    fn hit_at(&self, layout: &TableLayout, x: u16, y: u16, fx: f32) -> Option<TableHit> {
         if layout.area.is_empty() || !layout.area.contains(x, y) {
             return None;
         }
@@ -928,13 +989,10 @@ impl TableState {
             return Some(TableHit::HScrollbar);
         }
         if !layout.header.is_empty() && layout.header.contains(x, y) {
-            let col = self.column_at(layout, x)?;
-            let rect = self.header_cell_rect(layout, col)?;
-            let col_def = &self.columns[col];
-            let full_width_visible = rect.w == col_def.width;
-            if col_def.resizable && full_width_visible && rect.w >= 2 && x == rect.right() - 1 {
+            if let Some(col) = self.header_resize_col(layout, fx) {
                 return Some(TableHit::HeaderResize { col });
             }
+            let col = self.column_at(layout, x)?;
             return Some(TableHit::HeaderCell { col });
         }
         if !layout.body.is_empty() && layout.body.contains(x, y) {
@@ -943,6 +1001,25 @@ impl TableState {
             return Some(TableHit::Cell { row, col });
         }
         None
+    }
+
+    /// Hit-test `(x, y)` inside `layout` (integer-cell approximation).
+    ///
+    /// Header column resize handles cover ±1/2 character cell around the
+    /// divider line; at integer coordinates the adjacent cells on both sides
+    /// are approximated using their cell centers, so both hit the handle. Use
+    /// [`TableState::hit_mouse`] for fractional precision from
+    /// [`MouseEvent::fx`] / [`MouseEvent::fy`].
+    pub fn hit(&self, layout: &TableLayout, x: u16, y: u16) -> Option<TableHit> {
+        self.hit_at(layout, x, y, x as f32 + 0.5)
+    }
+
+    /// Fractional-pointer variant of [`TableState::hit`].
+    ///
+    /// Uses [`MouseEvent::fx`] / [`MouseEvent::fy`] so header column resize
+    /// handles cover half a character cell on each side of the divider line.
+    pub fn hit_mouse(&self, layout: &TableLayout, event: MouseEvent) -> Option<TableHit> {
+        self.hit_at(layout, event.x, event.y, event.fx())
     }
 
     fn can_h_scroll(&self) -> bool {
@@ -1157,7 +1234,7 @@ impl TableState {
             }
         }
 
-        let hit = self.hit(&layout, event.x, event.y)?;
+        let hit = self.hit_mouse(&layout, event)?;
         match hit {
             TableHit::VScrollbar => match event.kind {
                 MouseKind::Down(MouseButton::Left) => self
@@ -1644,17 +1721,20 @@ mod tests {
     use crate::buffer::Buffer;
     use crate::style::Mods;
 
-    fn mouse_click(x: u16, y: u16, right: bool, clicks: u8) -> MouseEvent {
+    fn mouse_frac(
+        x: u16,
+        y: u16,
+        x_frac: u8,
+        y_frac: u8,
+        kind: MouseKind,
+        clicks: u8,
+    ) -> MouseEvent {
         MouseEvent {
             x,
             y,
-            x_frac: 0,
-            y_frac: 0,
-            kind: MouseKind::Down(if right {
-                MouseButton::Right
-            } else {
-                MouseButton::Left
-            }),
+            x_frac,
+            y_frac,
+            kind,
             clicks,
             ctrl: false,
             alt: false,
@@ -1662,6 +1742,21 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         }
+    }
+
+    fn mouse_click(x: u16, y: u16, right: bool, clicks: u8) -> MouseEvent {
+        mouse_frac(
+            x,
+            y,
+            0,
+            0,
+            MouseKind::Down(if right {
+                MouseButton::Right
+            } else {
+                MouseButton::Left
+            }),
+            clicks,
+        )
     }
 
     #[test]
@@ -1781,7 +1876,14 @@ mod tests {
 
         // Active column-resize drag keeps the resize pointer even when the
         // pointer leaves the header/table.
-        let down = mouse_click(resize_x, h0.y, false, 1);
+        let down = mouse_frac(
+            resize_x,
+            h0.y,
+            200,
+            0,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        );
         assert_eq!(table.handle_mouse(area, down), None);
         assert!(table.is_dragging());
         assert_eq!(
@@ -1923,6 +2025,122 @@ mod tests {
     }
 
     #[test]
+    fn table_header_resize_uses_half_cell_each_side_of_divider() {
+        use crate::app::{Context, PointerShape};
+        let mut table = TableState::new(vec![
+            TableColumn::new("ID", 6),
+            TableColumn::new("Name", 10),
+        ]);
+        table.set_row_count(5);
+        let area = Rect::new(0, 0, 30, 8);
+        let layout = table.layout(area);
+        let h0 = table.header_cell_rect(&layout, 0).unwrap();
+        let boundary = h0.right();
+        let y = h0.y;
+        let down = |x, x_frac| mouse_frac(x, y, x_frac, 0, MouseKind::Down(MouseButton::Left), 1);
+
+        // ±1/2 cell around the divider: right half of the last character of
+        // column 0 and left half of the first character of column 1 resize
+        // column 0.
+        assert_eq!(
+            table.hit_mouse(&layout, down(boundary - 1, 128)),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.hit_mouse(&layout, down(boundary, 0)),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.hit_mouse(&layout, down(boundary, 128)),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        // Just beyond on either side falls back to the header cells.
+        assert_eq!(
+            table.hit_mouse(&layout, down(boundary - 1, 127)),
+            Some(TableHit::HeaderCell { col: 0 })
+        );
+        assert_eq!(
+            table.hit_mouse(&layout, down(boundary, 129)),
+            Some(TableHit::HeaderCell { col: 1 })
+        );
+        assert_eq!(
+            table.pointer_shape_at_mouse(&layout, down(boundary - 1, 128)),
+            PointerShape::ResizeHorizontal
+        );
+        assert_eq!(
+            table.pointer_shape_at_mouse(&layout, down(boundary, 128)),
+            PointerShape::ResizeHorizontal
+        );
+        assert_eq!(
+            table.pointer_shape_at_mouse(&layout, down(boundary, 129)),
+            PointerShape::Arrow
+        );
+
+        // Integer-cell API approximates via cell centers: both cells adjacent
+        // to the divider hit the resize handle, while the earlier cell past
+        // the last character falls back to a header cell.
+        assert_eq!(
+            table.hit(&layout, boundary - 1, y),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.hit(&layout, boundary, y),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.hit(&layout, boundary - 2, y),
+            Some(TableHit::HeaderCell { col: 0 })
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, boundary - 1, y),
+            PointerShape::ResizeHorizontal
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, boundary, y),
+            PointerShape::ResizeHorizontal
+        );
+        assert_eq!(
+            table.pointer_shape_at(&layout, boundary - 2, y),
+            PointerShape::Arrow
+        );
+
+        let mut ctx = Context::new(80, 24);
+        table.apply_pointer_shape_mouse(&mut ctx, &layout, down(boundary - 1, 200));
+        assert_eq!(ctx.take_cursor(), Some(PointerShape::ResizeHorizontal));
+
+        // Dragging can start from the left half (right edge of column 0) or
+        // the right half (left edge of column 1).
+        assert_eq!(table.handle_mouse(area, down(boundary - 1, 200)), None);
+        assert!(table.is_dragging());
+        assert_eq!(
+            table.handle_mouse(
+                area,
+                mouse_frac(boundary + 2, y, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(TableEvent::ColumnResized { col: 0, width: 9 })
+        );
+        assert_eq!(
+            table.handle_mouse(
+                area,
+                mouse_frac(boundary + 2, y, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            None
+        );
+        assert!(!table.is_dragging());
+
+        assert!(table.set_column_width(0, 6));
+        assert_eq!(table.handle_mouse(area, down(boundary, 50)), None);
+        assert!(table.is_dragging());
+        assert_eq!(
+            table.handle_mouse(
+                area,
+                mouse_frac(boundary + 3, y, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(TableEvent::ColumnResized { col: 0, width: 9 })
+        );
+    }
+
+    #[test]
     fn table_mouse_click_double_right_header_sort_and_resize() {
         let mut table = TableState::new(vec![
             TableColumn::new("ID", 6),
@@ -1987,12 +2205,13 @@ mod tests {
             table.hit(&layout, resize_x, h0.y),
             Some(TableHit::HeaderResize { col: 0 })
         );
+        let resize_start_x = h0.right();
         assert_eq!(
-            table.handle_mouse(area, mouse_click(resize_x, h0.y, false, 1)),
+            table.handle_mouse(area, mouse_click(resize_start_x, h0.y, false, 1)),
             None
         );
         let drag = MouseEvent {
-            x: resize_x + 3,
+            x: resize_start_x + 3,
             y: h0.y,
             x_frac: 0,
             y_frac: 0,

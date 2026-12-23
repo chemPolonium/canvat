@@ -574,7 +574,7 @@ impl P1App {
                 self.on_table_event(ev);
             }
             let layout = self.table.layout(geo.table_area);
-            ctx.set_cursor(self.table.pointer_shape_at(&layout, m.x, m.y));
+            ctx.set_cursor(self.table.pointer_shape_at_mouse(&layout, m));
             return;
         }
         if self.log_scroll.is_dragging() {
@@ -598,7 +598,7 @@ impl P1App {
         let over_table_resize = geo.table_area.contains(m.x, m.y) && {
             let layout = self.table.layout(geo.table_area);
             matches!(
-                self.table.pointer_shape_at(&layout, m.x, m.y),
+                self.table.pointer_shape_at_mouse(&layout, m),
                 PointerShape::ResizeHorizontal
             )
         };

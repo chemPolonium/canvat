@@ -1713,7 +1713,7 @@ impl RoxyLikeApp {
                 self.handle_table_mouse_event(event, m, bounds, ctx);
             }
             let table_layout = self.table.layout(layout.table);
-            ctx.set_cursor(self.table.pointer_shape_at(&table_layout, m.x, m.y));
+            ctx.set_cursor(self.table.pointer_shape_at_mouse(&table_layout, m));
             return;
         }
 
@@ -1722,7 +1722,7 @@ impl RoxyLikeApp {
         let over_table_resize = layout.table.contains(m.x, m.y) && {
             let table_layout = self.table.layout(layout.table);
             matches!(
-                self.table.pointer_shape_at(&table_layout, m.x, m.y),
+                self.table.pointer_shape_at_mouse(&table_layout, m),
                 PointerShape::ResizeHorizontal
             )
         };
