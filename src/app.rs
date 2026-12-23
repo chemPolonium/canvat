@@ -350,6 +350,9 @@ pub struct Context {
     pub(crate) repaint: RepaintHandle,
     /// Raw native window handle (`HWND` as `usize`) when available.
     pub(crate) window_handle: Option<usize>,
+    /// Framework-owned chrome rows above the application grid (0 or 1 in
+    /// borderless windows with titlebar enabled and not fullscreen).
+    pub(crate) titlebar_rows: u16,
 }
 
 impl Context {
@@ -368,6 +371,7 @@ impl Context {
             close_cancelled: false,
             repaint: RepaintHandle::noop(),
             window_handle: None,
+            titlebar_rows: 0,
         }
     }
 
@@ -470,6 +474,19 @@ impl Context {
     #[allow(dead_code)]
     pub(crate) fn set_window_handle(&mut self, handle: Option<usize>) {
         self.window_handle = handle;
+    }
+
+    /// Number of framework-owned titlebar rows reserved at the top of the
+    /// native window above the application grid (for example `1` in a normal
+    /// borderless window with the built-in titlebar, `0` in framed windows,
+    /// fullscreen, or when the borderless titlebar is disabled).
+    ///
+    /// These rows are outside the application's character grid: [`Context::height`]
+    /// and [`App::draw`] coordinates start at application row `0` *below* the
+    /// reserved strip, so menus/controls at application row `0` are never
+    /// overlapped by framework chrome.
+    pub const fn titlebar_rows(&self) -> u16 {
+        self.titlebar_rows
     }
 
     /// Current grid size as `(width, height)` in cells.

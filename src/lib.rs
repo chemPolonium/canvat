@@ -101,7 +101,13 @@
 //!   `FOS_PICKFOLDERS`) on the native Windows backend,
 //!   [`Event::FilesDropped`],
 //!   dynamic titles (`Context::set_title`), close interception
-//!   (`Event::CloseRequested` + `Context::cancel_close`), window icons,
+//!   (`Event::CloseRequested` + `Context::cancel_close`), borderless windows
+//!   (`WindowConfig::borderless(true)` adds a framework-owned one-row caption
+//!   strip above the app grid with Minimize / Maximize-Restore / Close
+//!   controls, hover/pressed feedback, caption drag + double-click
+//!   maximize/restore, edge/corner resizing with whole-cell snapping, and
+//!   [`Context::titlebar_rows`] reporting the reserved space; fullscreen hides
+//!   the strip), window icons,
 //!   startup maximized / geometry persistence ([`WindowPlacement`],
 //!   `WindowConfig::{maximized, placement, state_path}`), high-resolution
 //!   wheel accumulation (`WindowConfig::wheel_lines_per_notch`, horizontal
@@ -304,8 +310,8 @@ pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog, SelectFo
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
 pub use window::{
-    CjkSizing, RenderOptions, WindowConfig, WindowPlacement, render_buffer, render_buffer_rgba,
-    run_window, run_window_with,
+    BORDERLESS_CONTROL_CELLS, BORDERLESS_TITLEBAR_ROWS, CjkSizing, RenderOptions, WindowConfig,
+    WindowPlacement, render_buffer, render_buffer_rgba, run_window, run_window_with,
 };
 #[cfg(all(feature = "window", feature = "image", windows))]
 pub use window::{render_buffer_png, save_buffer_png};

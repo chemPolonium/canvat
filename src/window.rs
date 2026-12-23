@@ -75,6 +75,30 @@
 //! `Context::repaint_handle()` posts a coalesced wake message that
 //! dispatches [`Event::Wake`] and schedules a repaint from any thread.
 //!
+//! Borderless mode (`WindowConfig::borderless(true)`, with
+//! [`WindowConfig::borderless_titlebar`] defaulting to `true`) creates a
+//! frameless `WS_POPUP` window with a framework-owned one-row
+//! ([`BORDERLESS_TITLEBAR_ROWS`]) caption strip **above** the application
+//! grid. The app's `Context::width × Context::height` grid and row `0` are
+//! unchanged (the app view is shifted down by the reserved strip in the
+//! native window); [`Context::titlebar_rows`] reports the current reserved
+//! rows (`1` in normal borderless mode, `0` when fullscreen, framed, or when
+//! the strip is disabled). The strip shows the title on the left and
+//! Minimize, Maximize/Restore (the glyph follows `IsZoomed`) and Close
+//! controls on the right with hover/pressed feedback and an arrow cursor;
+//! clicks on the strip/buttons are consumed by the backend and never leak to
+//! the app. Close posts `WM_CLOSE` so [`Event::CloseRequested`] /
+//! `Context::cancel_close` confirmation still works; Minimize uses normal OS
+//! minimize; Maximize/Restore toggles the native maximized state to the
+//! monitor work area (`WM_GETMINMAXINFO`) with restore rect/min-size/DPI
+//! snapping preserved. Dragging the caption moves the window, double-clicking
+//! toggles maximize/restore, and the outer edges/corners resize with
+//! whole-cell snapping. Fullscreen hides the strip/buttons (`titlebar_rows ==
+//! 0`) and gives the app the full monitor grid; exiting fullscreen restores
+//! the strip. `WindowPlacement` still stores the app content `cols × rows`
+//! and normal outer position; the extra chrome row is added automatically on
+//! the native window.
+//!
 //! The same Direct2D + DirectWrite drawing path can be used without a window:
 //! [`render_buffer`] renders a [`Buffer`] into an RGBA [`crate::Image`] using
 //! [`RenderOptions`], and with the `image` feature [`render_buffer_png`] /
@@ -139,16 +163,18 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTCLIENT,
-    IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT, IsIconic,
-    IsZoomed, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, SIZE_MAXIMIZED,
-    SPI_GETWORKAREA, SW_SHOW, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SetCursor, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
-    UnregisterClassW, WM_CLOSE, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT,
-    WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT,
+    IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
+    SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_MOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING,
+    WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
 };
 
 use crate::app::{
@@ -156,13 +182,13 @@ use crate::app::{
     RepaintHandle, tick_interval,
 };
 use crate::big_text::{BigTextFit, BigTextLayer};
-use crate::buffer::{Buffer, Cell, char_width};
+use crate::buffer::{Buffer, Cell, View, char_width};
 use crate::image::Image;
 use crate::lines::Line;
 use crate::rect::{Align, Rect, VAlign};
 use crate::style::{Mods, Style};
 use crate::text_layer::TextLayer;
-use crate::vector::{Path, PathCmd, VectorLayer, VectorOp};
+use crate::vector::{Fill, Path, PathCmd, Stroke, VectorLayer, VectorOp};
 
 // Minimal window-class registration without disabling GDI-only bindings.
 #[repr(C)]
@@ -215,7 +241,23 @@ unsafe extern "system" {
     fn DestroyIcon(icon: *mut core::ffi::c_void) -> i32;
     fn SetCapture(hwnd: HWND) -> HWND;
     fn ReleaseCapture() -> i32;
+    fn GetCursorPos(point: *mut POINT) -> i32;
+    fn TrackMouseEvent(event: *mut TrackMouseEventData) -> i32;
 }
+
+#[repr(C)]
+struct TrackMouseEventData {
+    cb_size: u32,
+    dw_flags: u32,
+    hwnd_track: HWND,
+    dw_hover_time: u32,
+}
+
+const TME_LEAVE: u32 = 0x0000_0002;
+const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+const WM_NCMOUSEMOVE: u32 = 0x00A0;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[link(name = "shell32")]
 unsafe extern "system" {
@@ -334,6 +376,14 @@ const CJK_FONT_CANDIDATES: [&str; 5] = [
     "SimSun",
     "MS Gothic",
 ];
+
+/// Horizontal width in cells of one borderless chrome control button.
+pub const BORDERLESS_CONTROL_CELLS: u16 = 3;
+
+/// Number of framework-owned caption/titlebar rows reserved above the
+/// application grid in borderless mode (also reported by
+/// [`Context::titlebar_rows`]).
+pub const BORDERLESS_TITLEBAR_ROWS: u16 = 1;
 
 /// How CJK fallback glyphs are sized and positioned within their two-cell
 /// span.
@@ -467,8 +517,19 @@ pub struct WindowConfig {
     pub min_cols: u16,
     /// Minimum window height in character rows (default: 1).
     pub min_rows: u16,
-    /// Create a borderless (`WS_POPUP`) window.
+    /// Create a borderless (`WS_POPUP`) window with the framework-owned
+    /// caption/titlebar strip and Minimize / Maximize-Restore / Close controls
+    /// (drag caption to move, double-click to toggle maximize, drag edges and
+    /// corners to resize, whole-cell snapping preserved). The strip is one
+    /// extra character row outside the application grid (`cols × rows` stays
+    /// the application grid; row `0` remains the application's own top row).
+    /// Set [`WindowConfig::borderless_titlebar`] to `false` to omit the strip.
     pub borderless: bool,
+    /// Show the framework-owned borderless titlebar strip and window controls
+    /// (default `true`; only used when [`WindowConfig::borderless`] is `true`).
+    /// The strip occupies [`BORDERLESS_TITLEBAR_ROWS`] rows above the app
+    /// grid and is hidden while fullscreen.
+    pub borderless_titlebar: bool,
     /// Start in borderless fullscreen mode on the primary monitor.
     pub fullscreen: bool,
     /// Start maximized (ignored when a saved/restored placement is used and
@@ -529,6 +590,7 @@ impl WindowConfig {
             min_cols: 1,
             min_rows: 1,
             borderless: false,
+            borderless_titlebar: true,
             fullscreen: false,
             maximized: false,
             placement: None,
@@ -573,9 +635,18 @@ impl WindowConfig {
         self
     }
 
-    /// Use a borderless window style.
+    /// Use a borderless window style with the built-in caption strip,
+    /// window controls, move/resize edges and double-click maximize/restore.
     pub fn borderless(mut self, borderless: bool) -> Self {
         self.borderless = borderless;
+        self
+    }
+
+    /// Enable or disable the framework-owned borderless titlebar strip
+    /// (default `true`). When disabled the window is still borderless but
+    /// draws no caption/buttons and reserves no extra rows.
+    pub fn borderless_titlebar(mut self, enabled: bool) -> Self {
+        self.borderless_titlebar = enabled;
         self
     }
 
@@ -980,7 +1051,14 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
     let cell_h = gfx.fonts.cell_h;
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(ptr::null()) };
 
-    let base_style = if config.borderless || config.fullscreen {
+    let initial_chrome_rows = if config.borderless && config.borderless_titlebar {
+        BORDERLESS_TITLEBAR_ROWS
+    } else {
+        0
+    };
+    let base_style = if config.borderless {
+        WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU
+    } else if config.fullscreen {
         WS_POPUP
     } else {
         WS_OVERLAPPEDWINDOW
@@ -1022,8 +1100,9 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
             unsafe { AdjustWindowRectEx(&mut adj, base_style, 0, 0) };
             let frame_w = (adj.right - adj.left).max(0);
             let frame_h = (adj.bottom - adj.top).max(0);
+            let max_total_rows = ((wa.bottom - wa.top - frame_h).max(0) / cell_h).max(1);
             let max_cols = ((wa.right - wa.left - frame_w).max(0) / cell_w).max(1);
-            let max_rows = ((wa.bottom - wa.top - frame_h).max(0) / cell_h).max(1);
+            let max_rows = (max_total_rows - initial_chrome_rows as i32).max(1);
             cols = cols.min(max_cols.min(u16::MAX as i32) as u16);
             rows = rows.min(max_rows.min(u16::MAX as i32) as u16);
         }
@@ -1096,6 +1175,11 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         })
     };
     let mut initial_ctx = Context::new(cols, rows);
+    initial_ctx.titlebar_rows = if config.fullscreen {
+        0
+    } else {
+        initial_chrome_rows
+    };
     initial_ctx.set_repaint_handle(waker);
 
     let mut state = Box::new(WindowState::<A> {
@@ -1104,7 +1188,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         hwnd: ptr::null_mut(),
         cols,
         rows,
-        buf: Buffer::new(cols, rows),
+        buf: Buffer::new(cols, rows.saturating_add(initial_chrome_rows)),
         client_px: (0, 0),
         gfx,
         timer_ms: tick_ms,
@@ -1117,6 +1201,12 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         min_cols,
         min_rows,
         cursor: PointerShape::Arrow,
+        borderless: config.borderless,
+        titlebar_enabled: config.borderless && config.borderless_titlebar,
+        title: config.title.clone(),
+        chrome_hot: None,
+        chrome_pressed: None,
+        chrome_tracking: false,
         fullscreen: false,
         windowed_style: 0,
         windowed_rect: RECT::default(),
@@ -1162,7 +1252,7 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
         left: 0,
         top: 0,
         right: cols as i32 * cell_w,
-        bottom: rows as i32 * cell_h,
+        bottom: (rows as i32 + initial_chrome_rows as i32) * cell_h,
     };
     unsafe { AdjustWindowRectEx(&mut wr, base_style, 0, 0) };
     let win_w = (wr.right - wr.left).max(64);
@@ -3619,6 +3709,283 @@ fn accumulate_wheel_steps(acc: &mut f32, delta: i16, lines_per_notch: f32) -> i3
 }
 
 // ---------------------------------------------------------------------------
+// Borderless caption strip geometry & colors (pure, unit-tested)
+// ---------------------------------------------------------------------------
+
+/// Width in pixels of the invisible borderless resize grip along each edge.
+const BORDERLESS_RESIZE_PX: i32 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChromeButton {
+    Minimize,
+    MaximizeRestore,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChromeResizeEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl ChromeResizeEdge {
+    const fn hit_code(self) -> u32 {
+        match self {
+            Self::Left => HTLEFT,
+            Self::Right => HTRIGHT,
+            Self::Top => HTTOP,
+            Self::Bottom => HTBOTTOM,
+            Self::TopLeft => HTTOPLEFT,
+            Self::TopRight => HTTOPRIGHT,
+            Self::BottomLeft => HTBOTTOMLEFT,
+            Self::BottomRight => HTBOTTOMRIGHT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BorderlessHit {
+    Client,
+    Caption,
+    Button(ChromeButton),
+    Resize(ChromeResizeEdge),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BorderlessChromeGeometry {
+    strip: Rect,
+    title: Rect,
+    minimize: Rect,
+    maximize_restore: Rect,
+    close: Rect,
+}
+
+impl BorderlessChromeGeometry {
+    const fn button_rect(&self, button: ChromeButton) -> Rect {
+        match button {
+            ChromeButton::Minimize => self.minimize,
+            ChromeButton::MaximizeRestore => self.maximize_restore,
+            ChromeButton::Close => self.close,
+        }
+    }
+
+    fn button_at(&self, x: u16, y: u16) -> Option<ChromeButton> {
+        if self.close.contains(x, y) {
+            Some(ChromeButton::Close)
+        } else if self.maximize_restore.contains(x, y) {
+            Some(ChromeButton::MaximizeRestore)
+        } else if self.minimize.contains(x, y) {
+            Some(ChromeButton::Minimize)
+        } else {
+            None
+        }
+    }
+
+    fn in_strip(&self, x: u16, y: u16) -> bool {
+        self.strip.contains(x, y)
+    }
+}
+
+fn borderless_chrome_geometry(cols: u16, chrome_rows: u16) -> BorderlessChromeGeometry {
+    let strip = Rect::new(0, 0, cols, chrome_rows);
+    if cols == 0 || chrome_rows == 0 {
+        let empty = Rect::new(0, 0, 0, 0);
+        return BorderlessChromeGeometry {
+            strip,
+            title: empty,
+            minimize: empty,
+            maximize_restore: empty,
+            close: empty,
+        };
+    }
+    let btn_w = if cols >= BORDERLESS_CONTROL_CELLS.saturating_mul(3) {
+        BORDERLESS_CONTROL_CELLS
+    } else {
+        (cols / 3).max(1)
+    };
+    let close_w = btn_w.min(cols);
+    let close_x = cols.saturating_sub(close_w);
+    let max_x = close_x.saturating_sub(btn_w);
+    let max_w = btn_w.min(close_x);
+    let min_x = max_x.saturating_sub(btn_w);
+    let min_w = btn_w.min(max_x);
+    let title_x = 1u16.min(cols);
+    let title_end = min_x.saturating_sub(1);
+    let title_w = title_end.saturating_sub(title_x);
+    BorderlessChromeGeometry {
+        strip,
+        title: Rect::new(title_x, 0, title_w, chrome_rows),
+        minimize: Rect::new(min_x, 0, min_w, chrome_rows),
+        maximize_restore: Rect::new(max_x, 0, max_w, chrome_rows),
+        close: Rect::new(close_x, 0, close_w, chrome_rows),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn borderless_hit_test(
+    cols: u16,
+    client_w: i32,
+    client_h: i32,
+    cell_w: i32,
+    cell_h: i32,
+    chrome_rows: u16,
+    maximized: bool,
+    fullscreen: bool,
+    px: i32,
+    py: i32,
+) -> BorderlessHit {
+    if fullscreen || px < 0 || py < 0 || px >= client_w || py >= client_h {
+        return BorderlessHit::Client;
+    }
+    let cell_w = cell_w.max(1);
+    let cell_h = cell_h.max(1);
+    let chrome_px_h = chrome_rows as i32 * cell_h;
+    let in_chrome_y = chrome_rows > 0 && py < chrome_px_h;
+    if in_chrome_y && px < cols as i32 * cell_w {
+        let cx = (px / cell_w).clamp(0, cols.saturating_sub(1) as i32) as u16;
+        let cy = (py / cell_h).clamp(0, chrome_rows.saturating_sub(1) as i32) as u16;
+        let geometry = borderless_chrome_geometry(cols, chrome_rows);
+        if geometry.in_strip(cx, cy)
+            && let Some(button) = geometry.button_at(cx, cy)
+        {
+            return BorderlessHit::Button(button);
+        }
+    }
+    if !maximized && client_w > 0 && client_h > 0 {
+        let mx = BORDERLESS_RESIZE_PX.min((client_w / 3).max(1));
+        let my = BORDERLESS_RESIZE_PX.min((client_h / 3).max(1));
+        let left = px < mx;
+        let right = px >= client_w - mx;
+        let top = py < my;
+        let bottom = py >= client_h - my;
+        let edge = match (left, right, top, bottom) {
+            (true, _, true, _) => Some(ChromeResizeEdge::TopLeft),
+            (_, true, true, _) => Some(ChromeResizeEdge::TopRight),
+            (true, _, _, true) => Some(ChromeResizeEdge::BottomLeft),
+            (_, true, _, true) => Some(ChromeResizeEdge::BottomRight),
+            (true, _, _, _) => Some(ChromeResizeEdge::Left),
+            (_, true, _, _) => Some(ChromeResizeEdge::Right),
+            (_, _, true, _) => Some(ChromeResizeEdge::Top),
+            (_, _, _, true) => Some(ChromeResizeEdge::Bottom),
+            _ => None,
+        };
+        if let Some(edge) = edge {
+            return BorderlessHit::Resize(edge);
+        }
+    }
+    if in_chrome_y {
+        return BorderlessHit::Caption;
+    }
+    BorderlessHit::Client
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChromeColors {
+    background: (u8, u8, u8),
+    text: (u8, u8, u8),
+    border: (u8, u8, u8),
+    hover: (u8, u8, u8),
+    pressed: (u8, u8, u8),
+    close_hover: (u8, u8, u8),
+    close_pressed: (u8, u8, u8),
+    close_text: (u8, u8, u8),
+}
+
+fn blend_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
+    let mix = |x: u8, y: u8| {
+        ((x as f32) * (1.0 - t) + (y as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
+}
+
+fn borderless_chrome_colors(background: (u8, u8, u8)) -> ChromeColors {
+    let luma = (0.2126 * background.0 as f32
+        + 0.7152 * background.1 as f32
+        + 0.0722 * background.2 as f32)
+        / 255.0;
+    if luma < 0.5 {
+        ChromeColors {
+            background: blend_rgb(background, (255, 255, 255), 0.08),
+            text: (236, 240, 246),
+            border: blend_rgb(background, (255, 255, 255), 0.22),
+            hover: blend_rgb(background, (255, 255, 255), 0.16),
+            pressed: blend_rgb(background, (255, 255, 255), 0.28),
+            close_hover: (196, 43, 28),
+            close_pressed: (154, 30, 20),
+            close_text: (255, 255, 255),
+        }
+    } else {
+        ChromeColors {
+            background: blend_rgb(background, (0, 0, 0), 0.06),
+            text: (28, 34, 42),
+            border: blend_rgb(background, (0, 0, 0), 0.22),
+            hover: blend_rgb(background, (0, 0, 0), 0.10),
+            pressed: blend_rgb(background, (0, 0, 0), 0.20),
+            close_hover: (196, 43, 28),
+            close_pressed: (154, 30, 20),
+            close_text: (255, 255, 255),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_chrome_icon(
+    view: &mut View<'_>,
+    rect: Rect,
+    button: ChromeButton,
+    maximized: bool,
+    fg: crate::Color,
+    bg: crate::Color,
+    cell_w: i32,
+    cell_h: i32,
+) {
+    let w = (rect.w as i32 * cell_w.max(1)) as f32;
+    let h = (rect.h as i32 * cell_h.max(1)) as f32;
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let mut canvas = view.vector_with_viewbox(rect, w, h);
+    let stroke = Stroke::new(fg, 1.5);
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    match button {
+        ChromeButton::Minimize => {
+            let half = (w * 0.18).clamp(3.0, 8.0);
+            let y = cy + h * 0.06;
+            canvas.line(cx - half, y, cx + half, y, stroke);
+        }
+        ChromeButton::Close => {
+            let r = (h * 0.18).min(w * 0.22).clamp(3.0, 7.0);
+            canvas.line(cx - r, cy - r, cx + r, cy + r, stroke);
+            canvas.line(cx - r, cy + r, cx + r, cy - r, stroke);
+        }
+        ChromeButton::MaximizeRestore => {
+            if maximized {
+                let s = (h * 0.28).min(w * 0.30).clamp(4.0, 10.0);
+                let fx = cx - s * 0.65;
+                let fy = cy - s * 0.35;
+                let bx = fx + s * 0.35;
+                let by = fy - s * 0.35;
+                canvas.stroke_rect(bx, by, s, s, stroke);
+                canvas.fill_rect(fx, fy, s, s, Fill::new(bg));
+                canvas.stroke_rect(fx, fy, s, s, stroke);
+            } else {
+                let s = (h * 0.34).min(w * 0.34).clamp(4.0, 11.0);
+                canvas.stroke_rect(cx - s * 0.5, cy - s * 0.5, s, s, stroke);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Window state & message handling
 // ---------------------------------------------------------------------------
 
@@ -3648,6 +4015,12 @@ struct WindowState<A: App> {
     min_cols: u16,
     min_rows: u16,
     cursor: PointerShape,
+    borderless: bool,
+    titlebar_enabled: bool,
+    title: String,
+    chrome_hot: Option<ChromeButton>,
+    chrome_pressed: Option<ChromeButton>,
+    chrome_tracking: bool,
     fullscreen: bool,
     windowed_style: isize,
     windowed_rect: RECT,
@@ -3677,6 +4050,229 @@ struct WindowState<A: App> {
 }
 
 impl<A: App> WindowState<A> {
+    const fn chrome_rows(&self) -> u16 {
+        if self.borderless && self.titlebar_enabled && !self.fullscreen {
+            BORDERLESS_TITLEBAR_ROWS
+        } else {
+            0
+        }
+    }
+
+    fn sync_titlebar_rows(&mut self) {
+        self.ctx.titlebar_rows = self.chrome_rows();
+    }
+
+    fn is_maximized(&self, hwnd: HWND) -> bool {
+        if hwnd.is_null() {
+            self.last_maximized
+        } else {
+            unsafe { IsZoomed(hwnd) != 0 }
+        }
+    }
+
+    fn chrome_geometry(&self) -> BorderlessChromeGeometry {
+        borderless_chrome_geometry(self.cols, self.chrome_rows())
+    }
+
+    fn chrome_button_at_client(&self, px: i32, py: i32) -> Option<ChromeButton> {
+        let chrome_rows = self.chrome_rows();
+        if chrome_rows == 0 || px < 0 || py < 0 {
+            return None;
+        }
+        let cell_w = self.gfx.fonts.cell_w.max(1);
+        let cell_h = self.gfx.fonts.cell_h.max(1);
+        if py >= chrome_rows as i32 * cell_h || px >= self.cols as i32 * cell_w {
+            return None;
+        }
+        let cx = (px / cell_w) as u16;
+        let cy = ((py / cell_h) as u16).min(chrome_rows.saturating_sub(1));
+        self.chrome_geometry().button_at(cx, cy)
+    }
+
+    fn in_chrome_strip_client(&self, px: i32, py: i32) -> bool {
+        let chrome_rows = self.chrome_rows();
+        if chrome_rows == 0 || px < 0 || py < 0 {
+            return false;
+        }
+        let cell_h = self.gfx.fonts.cell_h.max(1);
+        let width_px = if self.client_px.0 > 0 {
+            self.client_px.0
+        } else {
+            self.cols as i32 * self.gfx.fonts.cell_w.max(1)
+        };
+        px < width_px && py < chrome_rows as i32 * cell_h
+    }
+
+    fn borderless_hit_at_client(&self, hwnd: HWND, px: i32, py: i32) -> BorderlessHit {
+        let (client_w, client_h) = if self.client_px.0 > 0 && self.client_px.1 > 0 {
+            self.client_px
+        } else {
+            let mut rc = RECT::default();
+            if !hwnd.is_null() {
+                unsafe { GetClientRect(hwnd, &mut rc) };
+            }
+            ((rc.right - rc.left).max(0), (rc.bottom - rc.top).max(0))
+        };
+        borderless_hit_test(
+            self.cols,
+            client_w,
+            client_h,
+            self.gfx.fonts.cell_w,
+            self.gfx.fonts.cell_h,
+            self.chrome_rows(),
+            self.is_maximized(hwnd),
+            self.fullscreen,
+            px,
+            py,
+        )
+    }
+
+    fn request_chrome_mouse_leave(&mut self, hwnd: HWND) {
+        if self.chrome_tracking || hwnd.is_null() {
+            return;
+        }
+        let mut event = TrackMouseEventData {
+            cb_size: size_of::<TrackMouseEventData>() as u32,
+            dw_flags: TME_LEAVE,
+            hwnd_track: hwnd,
+            dw_hover_time: 0,
+        };
+        if unsafe { TrackMouseEvent(&mut event) } != 0 {
+            self.chrome_tracking = true;
+        }
+    }
+
+    fn update_chrome_hover(&mut self, hwnd: HWND, px: i32, py: i32) {
+        let next = self.chrome_button_at_client(px, py);
+        if self.chrome_hot != next {
+            self.chrome_hot = next;
+            self.mark_dirty();
+        }
+        if next.is_some() {
+            self.request_chrome_mouse_leave(hwnd);
+        }
+    }
+
+    fn toggle_maximize(&mut self, hwnd: HWND) {
+        let maximized = self.is_maximized(hwnd);
+        unsafe {
+            ShowWindow(hwnd, if maximized { SW_RESTORE } else { SW_MAXIMIZE });
+        }
+        self.mark_dirty();
+    }
+
+    fn activate_chrome_button(&mut self, hwnd: HWND, button: ChromeButton) {
+        match button {
+            ChromeButton::Minimize => unsafe {
+                ShowWindow(hwnd, SW_MINIMIZE);
+            },
+            ChromeButton::MaximizeRestore => self.toggle_maximize(hwnd),
+            ChromeButton::Close => unsafe {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            },
+        }
+        self.chrome_hot = None;
+        self.chrome_pressed = None;
+        self.mark_dirty();
+    }
+
+    fn draw_borderless_chrome(&mut self) {
+        let chrome_rows = self.chrome_rows();
+        if chrome_rows == 0 || self.cols == 0 {
+            return;
+        }
+        let colors = borderless_chrome_colors(self.gfx.background);
+        let geometry = borderless_chrome_geometry(self.cols, chrome_rows);
+        let maximized = self.is_maximized(self.hwnd);
+        let hot = self.chrome_hot;
+        let pressed = self.chrome_pressed;
+        let title = self.title.clone();
+        let cell_w = self.gfx.fonts.cell_w.max(1);
+        let cell_h = self.gfx.fonts.cell_h.max(1);
+        let base_style = Style::new()
+            .fg(crate::Color::rgb(
+                colors.text.0,
+                colors.text.1,
+                colors.text.2,
+            ))
+            .bg(crate::Color::rgb(
+                colors.background.0,
+                colors.background.1,
+                colors.background.2,
+            ));
+        {
+            let mut view = self.buf.view();
+            view.fill_char(geometry.strip, ' ', base_style);
+            if geometry.title.w > 0 && !title.is_empty() {
+                view.print_clipped(
+                    geometry.title.x,
+                    0,
+                    geometry.title.w,
+                    &title,
+                    Style::new().fg(crate::Color::rgb(
+                        colors.text.0,
+                        colors.text.1,
+                        colors.text.2,
+                    )),
+                );
+            }
+            view.hline(
+                0,
+                chrome_rows,
+                self.cols,
+                Line::thin(crate::Color::rgb(
+                    colors.border.0,
+                    colors.border.1,
+                    colors.border.2,
+                )),
+            );
+            for button in [
+                ChromeButton::Minimize,
+                ChromeButton::MaximizeRestore,
+                ChromeButton::Close,
+            ] {
+                let rect = geometry.button_rect(button);
+                if rect.is_empty() {
+                    continue;
+                }
+                let close = button == ChromeButton::Close;
+                let pressed_here = pressed == Some(button) && hot == Some(button);
+                let hovered = hot == Some(button);
+                let (bg, fg) = if pressed_here {
+                    if close {
+                        (colors.close_pressed, colors.close_text)
+                    } else {
+                        (colors.pressed, colors.text)
+                    }
+                } else if hovered {
+                    if close {
+                        (colors.close_hover, colors.close_text)
+                    } else {
+                        (colors.hover, colors.text)
+                    }
+                } else {
+                    (colors.background, colors.text)
+                };
+                if hovered || pressed_here {
+                    let style = Style::new()
+                        .fg(crate::Color::rgb(fg.0, fg.1, fg.2))
+                        .bg(crate::Color::rgb(bg.0, bg.1, bg.2));
+                    view.fill_char(rect, ' ', style);
+                }
+                draw_chrome_icon(
+                    &mut view,
+                    rect,
+                    button,
+                    maximized,
+                    crate::Color::rgb(fg.0, fg.1, fg.2),
+                    crate::Color::rgb(bg.0, bg.1, bg.2),
+                    cell_w,
+                    cell_h,
+                );
+            }
+        }
+    }
+
     /// Mirror the frame's IME anchor cell into the IME context so the
     /// composition and candidate windows follow the caret.
     fn sync_ime_position(&mut self, hwnd: HWND, force: bool) {
@@ -3694,9 +4290,18 @@ impl<A: App> WindowState<A> {
 
     fn redraw(&mut self) {
         self.buf.clear();
+        let chrome_rows = self.chrome_rows();
         {
-            let mut view = self.buf.view();
-            self.app.draw(&mut view);
+            let mut root = self.buf.view();
+            if chrome_rows > 0 {
+                let mut content = root.region(Rect::new(0, chrome_rows, self.cols, self.rows));
+                self.app.draw(&mut content);
+            } else {
+                self.app.draw(&mut root);
+            }
+        }
+        if chrome_rows > 0 {
+            self.draw_borderless_chrome();
         }
     }
 
@@ -3728,12 +4333,16 @@ impl<A: App> WindowState<A> {
         {
             unsafe { self.set_fullscreen_mode(self.hwnd, enabled) };
         }
-        if let Some(title) = self.ctx.take_title()
-            && !self.hwnd.is_null()
-        {
-            let wide = to_wide(&title);
-            unsafe {
-                let _ = SetWindowTextW(self.hwnd, wide.as_ptr());
+        if let Some(title) = self.ctx.take_title() {
+            self.title = title.clone();
+            if !self.hwnd.is_null() {
+                let wide = to_wide(&title);
+                unsafe {
+                    let _ = SetWindowTextW(self.hwnd, wide.as_ptr());
+                }
+            }
+            if self.chrome_rows() > 0 {
+                self.mark_dirty();
             }
         }
     }
@@ -3851,6 +4460,10 @@ impl<A: App> WindowState<A> {
             }
             let rc = info.rc_monitor;
             self.fullscreen = true;
+            self.sync_titlebar_rows();
+            self.chrome_hot = None;
+            self.chrome_pressed = None;
+            self.chrome_tracking = false;
             unsafe {
                 SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE) as isize);
                 SetWindowPos(
@@ -3865,6 +4478,10 @@ impl<A: App> WindowState<A> {
             }
         } else {
             self.fullscreen = false;
+            self.sync_titlebar_rows();
+            self.chrome_hot = None;
+            self.chrome_pressed = None;
+            self.chrome_tracking = false;
             let r = self.windowed_rect;
             unsafe {
                 SetWindowLongPtrW(hwnd, GWL_STYLE, self.windowed_style);
@@ -3900,20 +4517,29 @@ impl<A: App> WindowState<A> {
         }
         let cell_w = self.gfx.fonts.cell_w;
         let cell_h = self.gfx.fonts.cell_h;
+        self.sync_titlebar_rows();
+        let chrome_rows = self.chrome_rows();
 
         // A non-maximized window's client area must always be an exact
-        // multiple of the character cell size. WM_SIZING already snaps mouse
-        // drags; this also catches off-grid sizes from Windows Snap / Aero /
-        // programmatic SetWindowPos. Maximized (full-screen) windows are
-        // exempt and simply show as many whole cells as fit.
+        // multiple of the character cell size (including the borderless
+        // titlebar strip). WM_SIZING already snaps mouse drags; this also
+        // catches off-grid sizes from Windows Snap / Aero / programmatic
+        // SetWindowPos. Maximized/fullscreen windows are exempt and simply
+        // show as many whole cells as fit.
         let zoomed = wparam as u32 == SIZE_MAXIMIZED || unsafe { IsZoomed(hwnd) != 0 };
         let maximized = zoomed || self.fullscreen;
+        let was_maximized = self.last_maximized;
         if !self.fullscreen {
             self.last_maximized = zoomed;
         }
+        let maximized_changed = !self.fullscreen && was_maximized != zoomed;
         if !maximized {
             let cols = nearest_cells(cw, cell_w).max(self.min_cols as i32);
-            let rows = nearest_cells(ch, cell_h).max(self.min_rows as i32);
+            let total_rows =
+                nearest_cells(ch, cell_h).max(self.min_rows as i32 + chrome_rows as i32);
+            let rows = total_rows
+                .saturating_sub(chrome_rows as i32)
+                .max(self.min_rows as i32);
             let mut wr = RECT::default();
             unsafe { GetWindowRect(hwnd, &mut wr) };
             let cur_outer_w = wr.right - wr.left;
@@ -3921,7 +4547,7 @@ impl<A: App> WindowState<A> {
             let inset_w = (cur_outer_w - cw).max(0);
             let inset_h = (cur_outer_h - ch).max(0);
             let want_w = cols * cell_w + inset_w;
-            let want_h = rows * cell_h + inset_h;
+            let want_h = (rows + chrome_rows as i32) * cell_h + inset_h;
             if (cur_outer_w != want_w || cur_outer_h != want_h) && !self.snapping {
                 self.snapping = true;
                 unsafe {
@@ -3945,7 +4571,9 @@ impl<A: App> WindowState<A> {
         let px_changed = self.client_px != (cw, ch);
         self.client_px = (cw, ch);
         let new_cols = (cw / cell_w).max(self.min_cols as i32).min(u16::MAX as i32) as u16;
-        let new_rows = (ch / cell_h).max(self.min_rows as i32).min(u16::MAX as i32) as u16;
+        let new_rows = ((ch / cell_h) - chrome_rows as i32)
+            .max(self.min_rows as i32)
+            .min(u16::MAX as i32) as u16;
         if !maximized {
             self.last_normal_cols = new_cols;
             self.last_normal_rows = new_rows;
@@ -3955,16 +4583,27 @@ impl<A: App> WindowState<A> {
                 self.last_normal_rect = wr;
             }
         }
-        if new_cols != self.cols || new_rows != self.rows {
+        let total_rows = new_rows.saturating_add(chrome_rows);
+        let grid_changed = new_cols != self.cols || new_rows != self.rows;
+        let buf_changed = self.buf.width() != new_cols || self.buf.height() != total_rows;
+        if grid_changed {
             self.cols = new_cols;
             self.rows = new_rows;
             self.ctx.width = new_cols;
             self.ctx.height = new_rows;
-            self.buf.resize(new_cols, new_rows);
+        }
+        if buf_changed {
+            self.buf.resize(new_cols, total_rows);
+        }
+        if grid_changed {
             self.dispatch(Event::Resize(new_cols, new_rows));
-        } else if px_changed {
+        } else if px_changed || buf_changed || maximized_changed {
+            if buf_changed || maximized_changed {
+                self.dirty = true;
+            }
             // The cell grid did not change, so the existing buffer is still
-            // valid; just present it at the new pixel size.
+            // valid; just present it at the new pixel size (or redraw the
+            // maximize/restore glyph when the zoom state changed).
             if !self.hwnd.is_null() {
                 unsafe { InvalidateRect(self.hwnd, ptr::null(), 0) };
             }
@@ -4087,16 +4726,94 @@ impl<A: App> WindowState<A> {
             WM_GETMINMAXINFO => {
                 let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
                 let (inset_w, inset_h) = frame_insets(hwnd);
+                let chrome_rows = self.chrome_rows() as i32;
                 info.ptMinTrackSize.x =
                     (self.min_cols as i32 * self.gfx.fonts.cell_w + inset_w).max(1);
                 info.ptMinTrackSize.y =
-                    (self.min_rows as i32 * self.gfx.fonts.cell_h + inset_h).max(1);
+                    ((self.min_rows as i32 + chrome_rows) * self.gfx.fonts.cell_h + inset_h).max(1);
+                if self.borderless && !self.fullscreen {
+                    // Maximize borderless windows to the monitor work area
+                    // (leaving the taskbar visible), matching framed windows.
+                    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                    if !monitor.is_null() {
+                        let mut mi = MonitorInfo {
+                            cb_size: size_of::<MonitorInfo>() as u32,
+                            rc_monitor: RECT::default(),
+                            rc_work: RECT::default(),
+                            flags: 0,
+                        };
+                        if unsafe { GetMonitorInfoW(monitor, &mut mi) } != 0
+                            && mi.rc_work.right > mi.rc_work.left
+                            && mi.rc_work.bottom > mi.rc_work.top
+                        {
+                            info.ptMaxPosition.x = mi.rc_work.left - mi.rc_monitor.left;
+                            info.ptMaxPosition.y = mi.rc_work.top - mi.rc_monitor.top;
+                            info.ptMaxSize.x = (mi.rc_work.right - mi.rc_work.left).max(1);
+                            info.ptMaxSize.y = (mi.rc_work.bottom - mi.rc_work.top).max(1);
+                        }
+                    }
+                }
+                0
+            }
+            WM_NCHITTEST if self.borderless => {
+                let (sx, sy) = lparam_point(lparam);
+                let mut point = POINT { x: sx, y: sy };
+                unsafe { ScreenToClient(hwnd, &mut point) };
+                match self.borderless_hit_at_client(hwnd, point.x, point.y) {
+                    BorderlessHit::Client | BorderlessHit::Button(_) => HTCLIENT as LRESULT,
+                    BorderlessHit::Caption => HTCAPTION as LRESULT,
+                    BorderlessHit::Resize(edge) => edge.hit_code() as LRESULT,
+                }
+            }
+            WM_NCLBUTTONDBLCLK if self.borderless => {
+                let (sx, sy) = lparam_point(lparam);
+                let mut point = POINT { x: sx, y: sy };
+                unsafe { ScreenToClient(hwnd, &mut point) };
+                if matches!(
+                    self.borderless_hit_at_client(hwnd, point.x, point.y),
+                    BorderlessHit::Caption
+                ) {
+                    self.toggle_maximize(hwnd);
+                    0
+                } else {
+                    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+                }
+            }
+            WM_NCMOUSEMOVE if self.borderless => {
+                let (sx, sy) = lparam_point(lparam);
+                let mut point = POINT { x: sx, y: sy };
+                unsafe { ScreenToClient(hwnd, &mut point) };
+                self.update_chrome_hover(hwnd, point.x, point.y);
+                0
+            }
+            WM_MOUSELEAVE => {
+                self.chrome_tracking = false;
+                if self.chrome_hot.take().is_some() {
+                    self.mark_dirty();
+                }
                 0
             }
             WM_SETCURSOR => {
                 let hit = (lparam & 0xFFFF) as u32;
                 if hit == HTCLIENT {
-                    self.apply_cursor();
+                    let over_chrome = if self.borderless && self.chrome_rows() > 0 {
+                        let mut point = POINT::default();
+                        if unsafe { GetCursorPos(&mut point) } != 0 {
+                            unsafe { ScreenToClient(hwnd, &mut point) };
+                            self.in_chrome_strip_client(point.x, point.y)
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if over_chrome {
+                        unsafe {
+                            SetCursor(LoadCursorW(ptr::null_mut(), IDC_ARROW));
+                        }
+                    } else {
+                        self.apply_cursor();
+                    }
                     1
                 } else {
                     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
@@ -4110,8 +4827,14 @@ impl<A: App> WindowState<A> {
             }
             WM_ACTIVATE => {
                 if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
-                    // Never leave a drag/resize pointer stuck when the window
-                    // deactivates; apps may still override this in Event::Blur.
+                    // Never leave a drag/resize pointer or chrome hover stuck
+                    // when the window deactivates; apps may still override this
+                    // in Event::Blur.
+                    let had_chrome =
+                        self.chrome_hot.take().is_some() | self.chrome_pressed.take().is_some();
+                    if had_chrome {
+                        self.mark_dirty();
+                    }
                     self.ctx.reset_cursor();
                     self.dispatch(Event::Blur);
                 }
@@ -4181,17 +4904,23 @@ impl<A: App> WindowState<A> {
             }
             WM_SIZING => {
                 // Snap the proposed outer rectangle so the resulting client
-                // area is a whole number of character cells. The edge being
-                // dragged moves; the opposite edge stays anchored.
+                // area is a whole number of character cells (including the
+                // borderless titlebar strip). The edge being dragged moves;
+                // the opposite edge stays anchored.
                 let edge = wparam as u32;
                 let (inset_w, inset_h) = frame_insets(hwnd);
+                let chrome_rows = self.chrome_rows() as i32;
                 let rc = unsafe { &mut *(lparam as *mut RECT) };
                 let client_w = (rc.right - rc.left) - inset_w;
                 let client_h = (rc.bottom - rc.top) - inset_h;
                 let cols = nearest_cells(client_w, self.gfx.fonts.cell_w).max(self.min_cols as i32);
-                let rows = nearest_cells(client_h, self.gfx.fonts.cell_h).max(self.min_rows as i32);
+                let total_rows = nearest_cells(client_h, self.gfx.fonts.cell_h)
+                    .max(self.min_rows as i32 + chrome_rows);
+                let rows = total_rows
+                    .saturating_sub(chrome_rows)
+                    .max(self.min_rows as i32);
                 let outer_w = cols * self.gfx.fonts.cell_w + inset_w;
-                let outer_h = rows * self.gfx.fonts.cell_h + inset_h;
+                let outer_h = (rows + chrome_rows) * self.gfx.fonts.cell_h + inset_h;
                 let left_edge = matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT);
                 let top_edge = matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT);
                 if left_edge {
@@ -4285,10 +5014,64 @@ impl<A: App> WindowState<A> {
             | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK
             | WM_MOUSEMOVE => {
                 let (px, py) = lparam_point(lparam);
+                if self.borderless && self.chrome_rows() > 0 {
+                    let in_strip = self.in_chrome_strip_client(px, py);
+                    match msg {
+                        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                            if let Some(button) = self.chrome_button_at_client(px, py) {
+                                self.chrome_hot = Some(button);
+                                self.chrome_pressed = Some(button);
+                                unsafe {
+                                    SetCapture(hwnd);
+                                }
+                                self.request_chrome_mouse_leave(hwnd);
+                                self.mark_dirty();
+                                return 0;
+                            }
+                            if in_strip {
+                                return 0;
+                            }
+                        }
+                        WM_LBUTTONUP => {
+                            if self.chrome_pressed.is_some() || in_strip {
+                                unsafe {
+                                    ReleaseCapture();
+                                }
+                                let released = self.chrome_button_at_client(px, py);
+                                let pressed = self.chrome_pressed.take();
+                                self.chrome_hot = released;
+                                if let (Some(button), Some(hit)) = (pressed, released)
+                                    && button == hit
+                                {
+                                    self.activate_chrome_button(hwnd, button);
+                                }
+                                self.mark_dirty();
+                                return 0;
+                            }
+                        }
+                        WM_MOUSEMOVE => {
+                            if self.chrome_pressed.is_some() || in_strip {
+                                self.update_chrome_hover(hwnd, px, py);
+                                return 0;
+                            }
+                        }
+                        WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN
+                        | WM_MBUTTONUP | WM_MBUTTONDBLCLK
+                            if in_strip =>
+                        {
+                            return 0;
+                        }
+                        _ => {}
+                    }
+                }
+                if msg == WM_MOUSEMOVE && self.chrome_hot.take().is_some() {
+                    self.mark_dirty();
+                }
                 let cell_w = self.gfx.fonts.cell_w;
                 let cell_h = self.gfx.fonts.cell_h;
+                let chrome_px_h = self.chrome_rows() as i32 * cell_h;
                 let (x, x_frac) = cell_coord_from_pixels(px, cell_w, self.cols);
-                let (y, y_frac) = cell_coord_from_pixels(py, cell_h, self.rows);
+                let (y, y_frac) = cell_coord_from_pixels(py - chrome_px_h, cell_h, self.rows);
                 let (ctrl, alt, shift) = modifier_state();
                 let kind = match msg {
                     WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => MouseKind::Down(MouseButton::Left),
@@ -4344,10 +5127,15 @@ impl<A: App> WindowState<A> {
                     let (sx, sy) = lparam_point(lparam);
                     let mut point = POINT { x: sx, y: sy };
                     unsafe { ScreenToClient(hwnd, &mut point) };
+                    if self.borderless && self.in_chrome_strip_client(point.x, point.y) {
+                        return 0;
+                    }
                     let cell_w = self.gfx.fonts.cell_w;
                     let cell_h = self.gfx.fonts.cell_h;
+                    let chrome_px_h = self.chrome_rows() as i32 * cell_h;
                     let (x, x_frac) = cell_coord_from_pixels(point.x, cell_w, self.cols);
-                    let (y, y_frac) = cell_coord_from_pixels(point.y, cell_h, self.rows);
+                    let (y, y_frac) =
+                        cell_coord_from_pixels(point.y - chrome_px_h, cell_h, self.rows);
                     let (ctrl, alt, shift) = modifier_state();
                     self.dispatch_wheel(
                         msg == WM_MOUSEHWHEEL,
@@ -4727,8 +5515,11 @@ fn is_cjk_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        CjkSizing, RenderOptions, WindowConfig, WindowPlacement, accumulate_wheel_steps,
-        is_cjk_char, nearest_cells, normalized_wheel_lines, scaled_font_height,
+        BORDERLESS_CONTROL_CELLS, BORDERLESS_TITLEBAR_ROWS, BorderlessHit, ChromeButton,
+        ChromeResizeEdge, CjkSizing, RenderOptions, WindowConfig, WindowPlacement,
+        accumulate_wheel_steps, blend_rgb, borderless_chrome_colors, borderless_chrome_geometry,
+        borderless_hit_test, is_cjk_char, nearest_cells, normalized_wheel_lines,
+        scaled_font_height,
     };
 
     #[test]
@@ -4761,6 +5552,7 @@ mod tests {
         assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
         assert_eq!((cfg.min_cols, cfg.min_rows), (40, 12));
         assert!(cfg.borderless);
+        assert!(cfg.borderless_titlebar);
         assert!(cfg.fullscreen);
         assert!(cfg.maximized);
         assert_eq!(
@@ -4784,6 +5576,7 @@ mod tests {
         assert!(defaults.cjk_font_family.is_none());
         assert_eq!((defaults.min_cols, defaults.min_rows), (1, 1));
         assert!(!defaults.borderless);
+        assert!(defaults.borderless_titlebar);
         assert!(!defaults.fullscreen);
         assert!(!defaults.maximized);
         assert!(defaults.placement.is_none());
@@ -4792,6 +5585,188 @@ mod tests {
         assert!(defaults.icon_resource.is_none());
         assert_eq!(defaults.wheel_lines_per_notch, 1.0);
         assert_eq!(defaults.background, crate::Color::Reset);
+    }
+
+    #[test]
+    fn borderless_titlebar_config_and_geometry() {
+        assert_eq!(BORDERLESS_TITLEBAR_ROWS, 1);
+        assert_eq!(BORDERLESS_CONTROL_CELLS, 3);
+        let cfg = WindowConfig::new("App", 100, 30)
+            .borderless(true)
+            .borderless_titlebar(false);
+        assert!(cfg.borderless);
+        assert!(!cfg.borderless_titlebar);
+
+        let geometry = borderless_chrome_geometry(80, 1);
+        assert_eq!(geometry.strip, crate::Rect::new(0, 0, 80, 1));
+        assert_eq!(geometry.close, crate::Rect::new(77, 0, 3, 1));
+        assert_eq!(geometry.maximize_restore, crate::Rect::new(74, 0, 3, 1));
+        assert_eq!(geometry.minimize, crate::Rect::new(71, 0, 3, 1));
+        assert_eq!(geometry.title, crate::Rect::new(1, 0, 69, 1));
+        assert_eq!(geometry.button_at(78, 0), Some(ChromeButton::Close));
+        assert_eq!(
+            geometry.button_at(75, 0),
+            Some(ChromeButton::MaximizeRestore)
+        );
+        assert_eq!(geometry.button_at(72, 0), Some(ChromeButton::Minimize));
+        assert_eq!(geometry.button_at(40, 0), None);
+        assert!(geometry.in_strip(40, 0));
+        assert!(!geometry.in_strip(40, 1));
+
+        // Narrow windows shrink controls without overlapping/panicking.
+        let tiny = borderless_chrome_geometry(1, 1);
+        assert_eq!(tiny.close, crate::Rect::new(0, 0, 1, 1));
+        assert_eq!(tiny.maximize_restore.w, 0);
+        assert_eq!(tiny.minimize.w, 0);
+        assert_eq!(tiny.button_at(0, 0), Some(ChromeButton::Close));
+        let narrow = borderless_chrome_geometry(5, 1);
+        assert_eq!(narrow.close, crate::Rect::new(4, 0, 1, 1));
+        assert_eq!(narrow.maximize_restore, crate::Rect::new(3, 0, 1, 1));
+        assert_eq!(narrow.minimize, crate::Rect::new(2, 0, 1, 1));
+        let disabled = borderless_chrome_geometry(80, 0);
+        assert!(disabled.strip.is_empty());
+        assert_eq!(disabled.button_at(78, 0), None);
+    }
+
+    #[test]
+    fn borderless_hit_testing_buttons_caption_edges_fullscreen() {
+        // 80 content columns, 10x20 px cells, 1 titlebar row -> 800 x 220 px.
+        let hit = |x, y, maximized, fullscreen, chrome_rows| {
+            borderless_hit_test(
+                80,
+                800,
+                220,
+                10,
+                20,
+                chrome_rows,
+                maximized,
+                fullscreen,
+                x,
+                y,
+            )
+        };
+        // Buttons win over the adjacent resize border (especially close at
+        // the top-right corner).
+        assert_eq!(
+            hit(795, 8, false, false, 1),
+            BorderlessHit::Button(ChromeButton::Close)
+        );
+        assert_eq!(
+            hit(755, 8, false, false, 1),
+            BorderlessHit::Button(ChromeButton::MaximizeRestore)
+        );
+        assert_eq!(
+            hit(725, 8, false, false, 1),
+            BorderlessHit::Button(ChromeButton::Minimize)
+        );
+        // Caption strip away from edges/buttons is draggable.
+        assert_eq!(hit(400, 8, false, false, 1), BorderlessHit::Caption);
+        // All resize edges and corners of the normal window.
+        assert_eq!(
+            hit(2, 100, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::Left)
+        );
+        assert_eq!(
+            hit(798, 100, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::Right)
+        );
+        assert_eq!(
+            hit(400, 2, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::Top)
+        );
+        assert_eq!(
+            hit(400, 218, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::Bottom)
+        );
+        assert_eq!(
+            hit(2, 2, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::TopLeft)
+        );
+        // Top-right corner is occupied by the Close control (controls win).
+        assert_eq!(
+            hit(797, 2, false, false, 1),
+            BorderlessHit::Button(ChromeButton::Close)
+        );
+        assert_eq!(
+            hit(2, 218, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::BottomLeft)
+        );
+        assert_eq!(
+            hit(798, 218, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::BottomRight)
+        );
+        // App area below the strip stays client (never caption/buttons).
+        assert_eq!(hit(400, 100, false, false, 1), BorderlessHit::Client);
+        assert_eq!(
+            hit(0, 0, false, false, 1),
+            BorderlessHit::Resize(ChromeResizeEdge::TopLeft)
+        );
+
+        // Maximized: buttons/caption still work, edges no longer resize.
+        assert_eq!(
+            hit(795, 8, true, false, 1),
+            BorderlessHit::Button(ChromeButton::Close)
+        );
+        assert_eq!(hit(400, 8, true, false, 1), BorderlessHit::Caption);
+        assert_eq!(hit(2, 100, true, false, 1), BorderlessHit::Client);
+        assert_eq!(hit(400, 2, true, false, 1), BorderlessHit::Caption);
+        assert_eq!(hit(2, 2, true, false, 1), BorderlessHit::Caption);
+
+        // Fullscreen hides chrome and makes the whole surface client.
+        assert_eq!(hit(795, 8, true, true, 0), BorderlessHit::Client);
+        assert_eq!(hit(400, 8, false, true, 0), BorderlessHit::Client);
+        assert_eq!(hit(2, 2, false, true, 0), BorderlessHit::Client);
+
+        // Borderless with titlebar disabled: resize edges/corners remain, no caption.
+        assert_eq!(
+            hit(797, 2, false, false, 0),
+            BorderlessHit::Resize(ChromeResizeEdge::TopRight)
+        );
+        assert_eq!(
+            hit(400, 2, false, false, 0),
+            BorderlessHit::Resize(ChromeResizeEdge::Top)
+        );
+        assert_eq!(hit(400, 100, false, false, 0), BorderlessHit::Client);
+        assert_eq!(
+            hit(795, 8, false, false, 0),
+            BorderlessHit::Resize(ChromeResizeEdge::Right)
+        );
+    }
+
+    #[test]
+    fn borderless_chrome_colors_contrast_and_feedback() {
+        fn luminance(rgb: (u8, u8, u8)) -> f32 {
+            let f = |v: u8| {
+                let s = v as f32 / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(rgb.0) + 0.7152 * f(rgb.1) + 0.0722 * f(rgb.2)
+        }
+        fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
+            let (la, lb) = (luminance(a), luminance(b));
+            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+        }
+        assert_eq!(blend_rgb((0, 0, 0), (255, 255, 255), 0.5), (128, 128, 128));
+        for background in [(11, 13, 17), (236, 243, 251)] {
+            let c = borderless_chrome_colors(background);
+            assert_ne!(c.background, background);
+            assert_ne!(c.hover, c.background);
+            assert_ne!(c.pressed, c.background);
+            assert_ne!(c.hover, c.pressed);
+            assert_eq!(c.close_hover, (196, 43, 28));
+            assert_eq!(c.close_text, (255, 255, 255));
+            assert!(
+                contrast(c.text, c.background) >= 7.0,
+                "chrome text contrast too low for bg {background:?}: {c:?}"
+            );
+            assert!(contrast(c.close_text, c.close_hover) >= 4.5);
+            assert!(contrast(c.close_text, c.close_pressed) >= 4.5);
+            assert_ne!(c.border, c.background);
+        }
     }
 
     #[test]
