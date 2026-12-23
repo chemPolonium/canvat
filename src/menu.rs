@@ -921,7 +921,9 @@ impl DropdownButton {
     ///   releasing activates it ([`DropdownOutcome::Activate(index)`]);
     ///   dragging back out or back onto the trigger/overlap and releasing
     ///   cancels ([`DropdownOutcome::Close`]).
-    /// * A second `Down(Left)` on the trigger while open toggles it closed;
+    /// * A second `Down(Left)` on the trigger while open toggles it closed
+    ///   only when the point is outside the visible popup (a visible popup hit
+    ///   takes precedence even if the popup overlaps the trigger rectangle);
     ///   `Down(Left)` outside the popup/trigger also closes; releases outside
     ///   close without activation.
     /// * While open, menu clicks/drags/releases/wheel are delegated to
@@ -995,11 +997,15 @@ impl DropdownButton {
 
         match event.kind {
             MouseKind::Down(MouseButton::Left) => {
-                if in_trigger || !in_popup {
+                if in_popup {
+                    // A visible popup hit wins even when the popup overlaps
+                    // the trigger rectangle (clamped long menus).
+                    self.delegate_menu_mouse(event)
+                } else {
+                    // Trigger click outside the visible popup toggles closed;
+                    // clicks outside both also close.
                     self.menu.close();
                     DropdownOutcome::Close
-                } else {
-                    self.delegate_menu_mouse(event)
                 }
             }
             MouseKind::Up(MouseButton::Left) => {
@@ -2437,6 +2443,33 @@ mod tests {
             DropdownOutcome::Activate(2)
         );
         assert!(!dropdown.is_open());
+
+        // Explicit click on an item in the overlap of popup and trigger rects
+        // (after the plain trigger click kept the menu open) activates it:
+        // visible popup hit takes precedence over the trigger toggle.
+        let mut overlap_click = DropdownButton::new(items());
+        let overlap_popup = overlap_click.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert!(trigger.contains(cursor.0, cursor.1));
+        assert!(overlap_popup.contains(cursor.0, cursor.1));
+        assert_eq!(overlap_click.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(
+            overlap_click.handle_mouse(release),
+            DropdownOutcome::Changed
+        );
+        assert!(overlap_click.is_open());
+        assert_eq!(overlap_click.highlighted(), Some(0));
+        let overlap_down = mouse(cursor.0, cursor.1, MouseKind::Down(MouseButton::Left));
+        let overlap_up = mouse(cursor.0, cursor.1, MouseKind::Up(MouseButton::Left));
+        assert_eq!(
+            overlap_click.handle_mouse(overlap_down),
+            DropdownOutcome::Changed
+        );
+        assert_eq!(overlap_click.highlighted(), Some(5));
+        assert_eq!(
+            overlap_click.handle_mouse(overlap_up),
+            DropdownOutcome::Activate(5)
+        );
+        assert!(!overlap_click.is_open());
 
         // Move + Up over the popup without any Drag also does not activate.
         let mut moved_dropdown = DropdownButton::new(items());
