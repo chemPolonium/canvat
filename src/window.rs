@@ -765,7 +765,9 @@ impl RenderOptions {
 /// All buffer layers are rendered through the same code path as the native
 /// window backend: cell backgrounds, vector layers, cell glyphs (including
 /// block/Braille characters), big-text layers, embedded images already drawn
-/// into the character grid, and boundary rules. The image size is
+/// into the character grid, and boundary rules. Characters missing from the
+/// primary face use a per-cell DirectWrite fallback so surrounding glyph runs
+/// stay aligned to the character grid. The image size is
 /// `buffer.width() * cell_w` by `buffer.height() * cell_h` using the font
 /// metrics selected by `options`.
 ///
@@ -1386,6 +1388,12 @@ impl TextFormats {
             (false, true) => 2,
             (true, true) => 3,
         }
+    }
+
+    /// Whether the primary face for `eff` has a glyph for `ch` (spaces are
+    /// always considered present since they render no ink).
+    fn has_glyph(&self, eff: Eff, ch: char) -> bool {
+        ch == ' ' || self.glyphs[Self::variant_for(eff)].glyph(ch).is_some()
     }
 }
 
@@ -2647,9 +2655,14 @@ impl Gfx {
                     _ => {}
                 }
 
-                // Underlined glyphs, wide characters and non-BMP characters
-                // are drawn one cell at a time.
-                if eff.underline || ch_code.len_utf16() > 1 || char_width(ch_code) != 1 {
+                // Underlined glyphs, wide characters, non-BMP characters and
+                // glyphs missing from the primary face are drawn one cell at
+                // a time so the cell grid is preserved.
+                if eff.underline
+                    || ch_code.len_utf16() > 1
+                    || char_width(ch_code) != 1
+                    || !fonts.has_glyph(eff, ch_code)
+                {
                     let span = char_width(ch_code).max(1) as f32;
                     let mut utf8 = [0u8; 4];
                     let text = ch_code.encode_utf8(&mut utf8);
@@ -2693,7 +2706,11 @@ impl Gfx {
                         x += 1;
                         continue;
                     }
-                    if is_special_glyph(cch) || cch.len_utf16() > 1 || char_width(cch) != 1 {
+                    if is_special_glyph(cch)
+                        || cch.len_utf16() > 1
+                        || char_width(cch) != 1
+                        || !fonts.has_glyph(eff, cch)
+                    {
                         break;
                     }
                     let ceff = effective(c.style);
@@ -3304,8 +3321,9 @@ impl Gfx {
     }
 
     /// Append glyphs for `text` to the frame's glyph batches. Returns `false`
-    /// if any character is missing from the primary face (the caller then
-    /// draws the text through a cached DirectWrite layout for font fallback).
+    /// if any character is missing from the primary face; callers draw such
+    /// glyphs one cell at a time through the cached DirectWrite layout
+    /// fallback so the rest of a run stays grid-aligned.
     fn push_text_glyphs(
         &self,
         batches: &mut GlyphBatches,
@@ -3387,7 +3405,9 @@ impl Gfx {
     }
 
     /// Fallback text drawing through cached DirectWrite text layouts (used
-    /// for characters missing from the primary font face and non-BMP text).
+    /// for single characters missing from the primary font face, and non-BMP
+    /// text). `px` is the exact left edge of the character cell so fallback
+    /// glyphs never reflow the surrounding grid-aligned runs.
     ///
     /// When `use_cjk` is set, the explicit CJK fallback family (ordinary
     /// sans-serif / Heiti) is used and its baseline is aligned with the
@@ -5114,6 +5134,60 @@ mod tests {
         assert_eq!(pixel(cw / 2, ch / 2), [10, 20, 30]);
         assert_eq!(pixel(cw * 2 + cw / 2, ch / 2), [1, 2, 3]);
         assert_eq!(pixel(cw / 2, ch + ch / 2), [1, 2, 3]);
+    }
+
+    #[test]
+    fn offscreen_missing_primary_glyph_keeps_ascii_on_cell_grid() {
+        use crate::{Buffer, Color, Style};
+
+        let gfx = super::Gfx::new(
+            16,
+            96,
+            true,
+            super::FontOptions {
+                family: Some("Consolas".to_string()),
+                cjk_family: Some("SimHei".to_string()),
+                cjk_sizing: CjkSizing::Fill,
+            },
+        )
+        .unwrap();
+        assert_eq!(gfx.fonts.family, "Consolas");
+        let symbol = ['▶', '⏸', '●', '✓', '⚙', '◆', '⏵', '⏹']
+            .into_iter()
+            .find(|&ch| {
+                super::char_width(ch) == 1
+                    && !super::is_special_glyph(ch)
+                    && gfx.fonts.glyphs[0].glyph(ch).is_none()
+            })
+            .expect("Consolas should miss at least one common UI symbol glyph");
+
+        let style = Style::new().fg(Color::rgb(255, 255, 255));
+        let opts = RenderOptions::new()
+            .font_height(16)
+            .font_family("Consolas")
+            .cjk_font_family("SimHei");
+        let render = |text: &str| {
+            let mut buf = Buffer::new(11, 1);
+            buf.view().print(0, 0, text, style);
+            super::render_buffer(&buf, &opts).unwrap()
+        };
+        let target = render(&format!("A{symbol}   BCDEFG"));
+        let control = render("A    BCDEFG");
+        let cw = target.width() / 11;
+        let ch = target.height();
+        assert!(cw >= 1 && ch >= 1);
+        // Leave a few blank cells after the missing glyph so its fallback ink
+        // cannot overlap the comparison, then verify the ASCII letters stay
+        // on the exact same cell grid as a blank-cell control render.
+        for y in 0..ch {
+            for x in cw * 5..cw * 11 {
+                assert_eq!(
+                    target.pixel(x, y),
+                    control.pixel(x, y),
+                    "cell-aligned pixels differ after missing glyph {symbol:?} at ({x}, {y})"
+                );
+            }
+        }
     }
 
     #[test]

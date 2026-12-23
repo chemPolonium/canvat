@@ -209,7 +209,7 @@ With the `window` feature enabled the examples are linked as GUI-subsystem progr
 
 - **Direct2D + DirectWrite** via `ID2D1HwndRenderTarget` (hardware acceleration with WARP fallback); no GDI drawing APIs. Off-screen export reuses the same drawing path with an `ID2D1DCRenderTarget` backed by a memory DIB (also no GDI drawing).
   - Cell backgrounds, boundary rules, block elements and braille dots are Direct2D filled rectangles/dots.
-  - Text uses DirectWrite; glyph runs are batched by font variant and color, with cached `IDWriteTextLayout` fallback for missing glyphs.
+  - Text uses DirectWrite; grid-aligned glyph runs are batched by font variant and color, while individual characters missing from the primary face (plus wide, non-BMP and underlined cells) use cached `IDWriteTextLayout` fallback anchored at their own cell so surrounding text never reflows off the cell grid.
   - Vector layers become native `ID2D1PathGeometry` with anti-aliased fill/stroke.
   - Big-text layers become DirectWrite layouts scaled by a Direct2D transform into their cell rectangles (drawn after cell glyphs and before boundary rules), with CJK runs mapped to the configured CJK fallback family.
   - Pixel text layers (`View::vector_text` / `TextLayerOptions`) become DirectWrite layouts at their explicit pixel size anchored at fractional cell coordinates, with optional background, alignment and CJK fallback (drawn after big text and before boundary rules).

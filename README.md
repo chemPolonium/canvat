@@ -691,7 +691,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 
 - **Direct2D + DirectWrite**：使用 `ID2D1HwndRenderTarget`（硬件加速，不可用时回退 WARP），不调用 GDI 绘制 API。离屏导出使用同一套 Direct2D/DirectWrite 绘制路径与 `ID2D1DCRenderTarget` 内存位图后备存储（同样不进行 GDI 绘制）。
   - 单元格背景、边界规则、半块/方块字符、盲文点：Direct2D 填充矩形/圆点；
-  - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun`，缺少主字体字形的字符使用缓存的 `IDWriteTextLayout`；
+  - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun` 保持字符格对齐；缺少主字体字形的字符（以及宽字符、非 BMP 字符、带下划线的单元格）按单格锚定使用缓存的 `IDWriteTextLayout` 回退，不会带动相邻文字偏离字符格；
   - 矢量图层：转换为 `ID2D1PathGeometry`，原生抗锯齿填充/描边。
 - **字体**：优先主字体族 `Sarasa Fixed SC`（拉丁与 CJK 同一字体家族，中英文风格统一）；未安装时回退到 `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New` 主字体链，并配合 CJK fallback 字体族。字号会微调为整像素字符宽度，使字符格严格对齐。
   - `WindowConfig` 可配置：
