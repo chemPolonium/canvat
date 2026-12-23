@@ -6,12 +6,62 @@ are allowed and expected between releases.
 ## v0.10.13
 
 ### Added
+- **Generic tree widget**: `TreeState` / `TreeNode` / `TreeRow` / `TreeStyle` /
+  `TreeLayout` / `TreeRowLayout` / `TreeHit` / `TreeEvent` / `TreeDrag` /
+  `TreeDrop` provide stable `TreeKey` nodes with parent links, arbitrary
+  nesting, root rows, lazy `has_children`, expand/collapse, flattened visible
+  rows with depth and box-drawing prefixes (`├─ ` / `└─ ` / `│  `), selection,
+  3-row wheel scrolling, keyboard navigation, whole-row hit testing, vector /
+  character scrollbars, native-style drag/drop hover with auto-scroll and
+  valid/invalid drop styling (`View::outline`), plus caller-drawn row content
+  geometry and `Theme::tree`.
+- **Native-style menu press/drag/release selection**: `MenuState::handle_mouse`
+  now arms presses, highlights on `Move`/`Drag`, activates on `Up(Left)` over
+  enabled rows, dismisses on release outside, supports trigger-opened drags
+  without a `Down` inside the menu, adds `is_pressed()`, and preserves plain
+  clicks/keyboard navigation.
+- **Complete borderless window support**: `WindowConfig::borderless(true)`
+  with `BorderlessChrome::{Integrated, Standalone, None}` keeps the native
+  `WS_OVERLAPPEDWINDOW` frame and DWM rendering (rounded corners, thin border,
+  shadow, snap/minimize/maximize animations via `DWMWA_NCRENDERING_POLICY`,
+  `DWMWA_WINDOW_CORNER_PREFERENCE`, `DwmExtendFrameIntoClientArea`), hides the
+  native caption via `WM_NCCALCSIZE`, pins the maximized client area to the
+  monitor work area, and uses custom `WM_NCHITTEST` caption/resize regions for
+  native move, drag-to-top maximize, edge snap, double-click maximize/restore
+  and whole-cell edge/corner resizing. Integrated mode overlays vector
+  Minimize / Maximize-Restore / Close controls on the top-right 9 cells of app
+  row 0 with no extra row (`Context::titlebar_rows() == 0`,
+  `Context::window_controls_rect()` / `View::window_controls_rect()`), blends
+  with app row-0 background/foreground styles, and lets apps mark draggable
+  caption regions via `View::add_window_drag_rect()` /
+  `View::set_window_drag_rect()`. Standalone mode retains the optional 1-row
+  framework titlebar strip; fullscreen hides controls; close uses `WM_CLOSE` /
+  `Event::CloseRequested` / `Context::cancel_close()`.
+- **Shared persisted window + app state**: `PersistedState` loads/saves
+  `WindowPlacement` geometry and application `key=value` state in the same
+  `WindowConfig::state_path` file while preserving unknown keys legacy
+  placement-only files. `PersistedState::load(path)` is available before
+  app construction (e.g. restore `theme` before first frame);
+  `Context::state_value` / `set_state_value` / `remove_state_value` query and
+  update values at runtime, saved with placement on normal exit.
+- **Perceptually spaced chart palette**: `ThemePalette::series` colors for dark
+  and light themes reworked in OKLab for clear separation between adjacent
+  hues (blue/cyan/green, purple/pink/red) while keeping strong contrast
+  against `table_row`, with regression tests.
 - **`MenuState::clear_highlight()`**: clears the current highlight without
-  closing the menu and returns `true` if an item was highlighted. Allows hosts
-  that open/switch dropdowns on hover to call `open()` and then clear the
-  initial first-item highlight; `open()` behavior is unchanged and the next
-  `Key::Down` still highlights the first enabled action. Added unit test
-  `menu_open_highlights_then_clear_highlight_and_down_restarts`.
+  closing the menu and returns `true` if an item was highlighted; the next
+  `Key::Down` still highlights the first enabled action.
+
+### Fixed
+- **Missing-glyph fallback alignment**: using the cached `IDWriteTextLayout`
+  fallback for missing primary-font glyphs now anchors each glyph/run to its
+  cell grid without shifting neighboring text.
+- **Stale menu hover highlights / `MenuState::clear_highlight` interaction**
+  updated for the press/drag/release mouse model.
+- **Borderless maximized clipping**: maximized borderless client rect is pinned
+  to the monitor work area so row 0, controls, bottom row and taskbar remain
+  fully visible; restoring returns to the saved normal geometry with native
+  rounded corners/shadow.
 
 ## v0.10.12
 
