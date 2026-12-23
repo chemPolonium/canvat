@@ -94,7 +94,7 @@ let state = p.state_series[0];
 - **Borders**: `border`, `border_soft`.
 - **Text**: `text`, `strong`, `muted`, `dim`.
 - **Semantic**: `accent` / `accent_bg`, `warning` / `warning_bg`, `error` / `error_bg`, `success` / `success_bg`, `info` / `info_bg`.
-- **Data/chart**: `chart_grid`, `series: [Color; 8]`, `state_series: [Color; 8]`, `state_bg`, `state_neutral`, `state_label: Style`.
+- **Data/chart**: `chart_grid`, `series: [Color; 8]` (perceptually spaced, high-contrast against `table_row` in both themes), `state_series: [Color; 8]`, `state_bg`, `state_neutral`, `state_label: Style`.
 - **Helpers**: `ThemePalette::{surface, background_style, status_bar_style, panel_style, panel_alt_style, header_style, input_style, popup_style, table_row_style, table_alt_style, button_style, selection_row_style}`; `ThemePalette::dark()` / `ThemePalette::light()` return the raw palettes directly. Light-theme buttons use a distinct blue-gray `button` surface against pale `panel` / table rows, and danger controls, error fields and selection rows share semantic tokens.
 
 ## Tree widget

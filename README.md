@@ -631,7 +631,7 @@ let run_state = p.state_series[0]; // 8 色状态系列（state_series[8]）
 - **边框**：`border`（强边框/弹窗/浮层）、`border_soft`（柔和分隔线/规则线）。
 - **文本**：`text`、`strong`（高亮/标题）、`muted`（次要）、`dim`（禁用/占位）。
 - **语义色**：`accent` / `accent_bg`、`warning` / `warning_bg`、`error` / `error_bg`、`success` / `success_bg`、`info` / `info_bg`。
-- **数据/图表**：`chart_grid`、`series: [Color; 8]`、`state_series: [Color; 8]`、`state_bg`、`state_neutral`、`state_label: Style`。
+- **数据/图表**：`chart_grid`、`series: [Color; 8]`（深浅主题均按感知间距排布，并对 `table_row` 保持高对比）、`state_series: [Color; 8]`、`state_bg`、`state_neutral`、`state_label: Style`。
 - **便捷 Style helper**：`ThemePalette::{surface, background_style, status_bar_style, panel_style, panel_alt_style, header_style, input_style, popup_style, table_row_style, table_alt_style, button_style, selection_row_style}`；`ThemePalette::dark()` / `light()` 也可单独取得原始调色板。浅色主题中 `button` 与 `panel` / 表格行有明确色差（不会白按钮融进白面板），危险按钮/错误字段/选中行等统一使用同一语义 token。
 - 可直接传给按钮、表格、确认框、tooltip、表单字段、模态遮罩与 Markdown 渲染器，也可以从预设开始修改 `theme.palette` 或单个样式字段。
 

@@ -111,6 +111,12 @@ pub struct ThemePalette {
     /// Chart grid line color.
     pub chart_grid: Color,
     /// Eight-color chart/data series palette.
+    ///
+    /// Entries are ordered by hue family (blue, green, yellow, red, purple,
+    /// cyan, pink/magenta, neutral) and spaced in perceptual OKLab color for
+    /// clear line/series discrimination. Dark-theme colors are brighter and
+    /// light-theme colors darker so every entry keeps strong contrast against
+    /// [`ThemePalette::table_row`].
     pub series: [Color; 8],
     /// Eight-color state-series palette (run/sim/status lanes).
     pub state_series: [Color; 8],
@@ -161,14 +167,14 @@ impl ThemePalette {
             info_bg: Color::rgb(24, 48, 76),
             chart_grid: Color::rgb(42, 62, 86),
             series: [
-                Color::rgb(96, 202, 255),
-                Color::rgb(78, 221, 150),
-                Color::rgb(255, 200, 86),
-                Color::rgb(255, 110, 110),
-                Color::rgb(190, 140, 255),
-                Color::rgb(86, 214, 214),
-                Color::rgb(255, 150, 200),
-                Color::rgb(186, 196, 210),
+                Color::rgb(0, 166, 244),
+                Color::rgb(45, 181, 92),
+                Color::rgb(208, 170, 89),
+                Color::rgb(253, 102, 110),
+                Color::rgb(192, 190, 255),
+                Color::rgb(7, 238, 238),
+                Color::rgb(245, 114, 237),
+                Color::rgb(133, 133, 133),
             ],
             state_series: [
                 Color::rgb(78, 221, 150),
@@ -218,14 +224,14 @@ impl ThemePalette {
             info_bg: Color::rgb(218, 240, 243),
             chart_grid: Color::rgb(198, 213, 229),
             series: [
-                Color::rgb(25, 95, 170),
-                Color::rgb(20, 130, 80),
-                Color::rgb(190, 90, 0),
-                Color::rgb(180, 35, 50),
-                Color::rgb(110, 70, 165),
-                Color::rgb(0, 125, 140),
-                Color::rgb(170, 70, 140),
-                Color::rgb(90, 100, 115),
+                Color::rgb(1, 113, 168),
+                Color::rgb(32, 133, 66),
+                Color::rgb(101, 76, 9),
+                Color::rgb(157, 49, 57),
+                Color::rgb(106, 79, 229),
+                Color::rgb(4, 92, 92),
+                Color::rgb(141, 10, 136),
+                Color::rgb(116, 116, 116),
             ],
             state_series: [
                 Color::rgb(20, 120, 70),
@@ -600,6 +606,33 @@ mod tests {
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
     }
 
+    fn oklab(color: Color) -> (f32, f32, f32) {
+        let (r, g, b) = color.resolve((0, 0, 0));
+        fn linear(v: u8) -> f64 {
+            let s = v as f64 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        let (r, g, b) = (linear(r), linear(g), linear(b));
+        let l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+        let m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+        let s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+        let (l_, m_, s_) = (l.cbrt(), m.cbrt(), s.cbrt());
+        let ok_l = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+        let ok_a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+        let ok_b = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+        (ok_l as f32, ok_a as f32, ok_b as f32)
+    }
+
+    fn oklab_distance(a: Color, b: Color) -> f32 {
+        let (al, aa, ab) = oklab(a);
+        let (bl, ba, bb) = oklab(b);
+        ((al - bl).powi(2) + (aa - ba).powi(2) + (ab - bb).powi(2)).sqrt()
+    }
+
     fn opaque_bg(backdrop: Backdrop) -> Color {
         match backdrop {
             Backdrop::Opaque(style) | Backdrop::OpaqueLocal(style) => style.bg,
@@ -818,6 +851,29 @@ mod tests {
                 }
             }
             assert!(p.state_label.mods.contains(Mods::BOLD));
+        }
+    }
+
+    #[test]
+    fn series_colors_are_perceptually_spaced_and_contrast_with_table_row() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let p = theme.palette;
+            for &color in &p.series {
+                let ratio = contrast(color, p.table_row);
+                assert!(
+                    ratio >= 4.5,
+                    "series color {color:?} contrast {ratio:.2} against table row is too low"
+                );
+            }
+            for i in 0..p.series.len() {
+                for j in i + 1..p.series.len() {
+                    let distance = oklab_distance(p.series[i], p.series[j]);
+                    assert!(
+                        distance >= 0.10,
+                        "series[{i}] and series[{j}] are too close perceptually: {distance:.3}"
+                    );
+                }
+            }
         }
     }
 
