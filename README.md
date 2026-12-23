@@ -73,7 +73,7 @@ fn main() -> canvat::Result<()> {
 
 ## 示例程序
 
-仓库包含六个只使用 `canvat` 公开 API 的示例：
+仓库提供以下只使用 `canvat` 公开 API 的示例：
 
 ### CANVAT PRO — 彭博终端风格（`examples/bloomberg.rs`）
 
@@ -142,33 +142,18 @@ cargo run --example widgets -- --window --size=100x30
 
 默认尺寸 100×30 格，最小 84×26 格。
 
-### ROXY-like 通信矩阵工作台 — P0 验收（`examples/roxy_like.rs`）
+### 特性展示 — Feature Showcase（`examples/showcase.rs`）
 
-![ROXY-like acceptance demo](assets/roxy_like.png)
-
-以 AUTOSAR 通信矩阵工作台为原型，综合验收 P0 框架能力：顶部菜单栏与下拉菜单、右键上下文菜单、命令面板（`Ctrl+K`）、搜索单选下拉与可搜索多选清单、虚拟化数据表格（2500 行、列宽拖拽、排序、筛选、固定首列、横纵滚动条）、模态行编辑器及其内的嵌套下拉/多选弹层、tooltip、原生打开/保存文件对话框、文件拖放、动态标题（未保存 `*`）、关闭确认（保存/放弃/取消）、窗口图标，以及 2 秒后台任务通过 `RepaintHandle` 唤醒进度更新（示例使用超长 tick，仅靠 `Event::Wake` 驱动进度）。
+综合展示近期新增原语：零厚度覆盖分隔条（`SplitState::overlay_divider(true)`，面板无缝铺满并以 1px 矢量线绘制；水平 split 默认左右各 0.5 格、垂直 split 默认上下各 0.25 格，支持悬停/拖动/双击重置）；低优先级分隔条路由（下方面板首行的 Tabs / 重置按钮 / 下拉触发区优先命中，通过 `handle_mouse_low_priority` 不抢焦点、悬停与光标）；`DropdownButton` 自定义绘制触发区、长菜单贴边夹取重叠、按下拖动/拖走拖回选择与键盘导航；以及虚拟化 `TableState`（三态排序、字符/矢量滚动条、表头分隔线左右各 0.5 格列宽拖拽与 `pointer_shape_at_mouse` 光标）。
 
 ```powershell
-cargo run --example roxy_like
-cargo run --example roxy_like -- --terminal
-cargo run --example roxy_like -- --dump --size=120x34
-cargo run --example roxy_like -- --window --size=120x34
+cargo run --example showcase
+cargo run --example showcase -- --terminal
+cargo run --example showcase -- --dump --size=120x34
+cargo run --example showcase -- --window --size=120x34
 ```
 
-默认尺寸 120×34 格，最小 90×26 格。`Tab` 切换焦点，输入框可实时筛选，方向键导航，`Enter` 编辑/激活，`Ctrl+K` 命令面板，右键表格行打开上下文菜单，`Esc` 关闭最上层浮层；菜单“导入 → 模拟后台任务”演示后台完成自动刷新。
-
-### P1 交互原语工作台 — P1 验收（`examples/p1.rs`）
-
-验收 P1 新增的交互辅助：可拖拽三栏/底部分栏（`SplitState`，双击分隔条重置、`Ctrl+1/2/3` 折叠、`Ctrl+0` 重置）、表格单元格与 `?` 提示的延迟换行 tooltip（`TooltipState`，走 overlay 层）、事件日志的二维滚动（`ScrollAreaState`，滚轮/`Shift+滚轮`/滚动条拖拽）、`TextFieldState` 与 `NumericFieldState` 表单字段（标签、help/error 行、限制范围/步长、非法值红色高亮与错误行）以及 `ConfirmDialog` 模态确认框（应用/放弃/取消，danger 按钮、焦点循环与外部点击取消）。表格保留虚拟化、列宽拖拽、双击激活与固定首列，继续验证双击次数与鼠标捕获语义。
-
-```powershell
-cargo run --example p1
-cargo run --example p1 -- --terminal
-cargo run --example p1 -- --dump --size=120x34
-cargo run --example p1 -- --window --size=120x34
-```
-
-默认尺寸 120×34 格，最小 96×28 格。`Tab`/`Shift+Tab` 切换焦点，输入框可编辑，数值字段 `Up`/`Down` 步进，`Enter` 打开确认框，悬停表格单元格或 `?` 触发延迟 tooltip，日志区域滚轮/`Shift+滚轮` 或拖动滚动条，`Ctrl+1/2/3` 折叠分栏、`Ctrl+0` 重置，双击分隔条重置，`Esc` 退出。
+默认尺寸 120×34 格，最小 86×26 格。鼠标拖动覆盖分隔条或表头分隔线调整大小、双击分隔条重置、点击 Tabs / 按钮 / 下拉菜单；`R` 重置布局，`Esc` 关闭下拉菜单或退出；菜单打开时可用 `Up`/`Down`/`Home`/`End`/`Enter`/`Esc`。
 
 ### 代码编辑器 — Code Editor（`examples/editor.rs`）
 
@@ -521,7 +506,7 @@ if list.scrollbar_thumb().is_some() {
 
 - **表头与表格竖线**：`TableStyle` 新增 `vertical_lines: bool`（默认 `true`，总开关/表头竖线）、`vertical_body_lines: bool`（默认 `false`，是否也在数据区绘制竖线）与 `vertical_line: Line`（默认 `Line::thin(Color::Reset)`，`Theme::dark()/light()` 使用 `palette.border_soft`）；默认只在表头绘制竖线（表头列边界与左右边缘），数据区默认不画任何列内/外竖线。竖线通过边界规则层（`View::vline`，不占用字符格、不改变列宽/文本位置）绘制，遵循固定列与连续横向滚动裁剪，不覆盖纵向滚动条车道。`render_header` 绘制表头竖线，`render_rows` 只在 `vertical_lines && vertical_body_lines` 时绘制数据区竖线；也可直接调用 `TableState::render_vertical_lines(view, &layout, &style)`。将 `vertical_lines` 设为 `false` 可关闭全部竖线。
 
-滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`（终端后端映射 crossterm 横向滚动为 ±120）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，示例 `p1` / `roxy_like` 已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
+滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`（终端后端映射 crossterm 横向滚动为 ±120）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，`examples/showcase.rs` 的表格拖拽捕获已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
 
 ### 通用树形控件（`TreeState`）
 
@@ -683,7 +668,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **表单与数值字段** `TextFieldState` / `NumericFieldState` / `FieldStyle` / `FieldLayout` / `NumericError`：`TextFieldState::new().label(...).placeholder(...).help(...)` 包装 `TextInputState`，`set_error` / `clear_error`、`set_focused` / `set_enabled`、`layout(area)` 返回标签/输入/提示行几何，`render(view, area, ticks, &FieldStyle)` 统一绘制标签、输入、help/error 行及 normal/focused/disabled/error 样式（非聚焦时隐藏光标）。`NumericFieldState::new()` / `with_value(v)` 支持 `.range(min, max)` / `.min_value` / `.max_value` / `.step` / `.allow_negative` / `.allow_empty` / `.filter_input` / `.live_validate`，`parse()` / `error()` / `value()` / `is_valid()` / `validate()`、`step_up` / `step_down` / `increment`、`set_value`（范围夹取与格式化）、`insert` 过滤粘贴字符、`handle_key`（字符过滤与 `Up`/`Down` 步进）；非法值实时高亮并在错误行显示 `NumericError` 文本。
 - **确认框** `ConfirmDialog` / `DialogOutcome` / `DialogLayout` / `DialogStyle`：`ConfirmDialog::new(title, message).buttons([...]).danger(index).max_width(w)`；`size(bounds)` 计算换行后的居中弹层尺寸（配合 `OverlaySpec::modal`），`layout(rect)` 返回标题/正文/按钮矩形，`render(view, rect, &DialogStyle)` 绘制背景、边框、标题、换行消息与按钮（复用 `ButtonState`）；`handle_key(KeyEvent)` 返回 `DialogOutcome::{Ignored, Changed, Selected(i), Dismissed}`（`Esc` 关闭、`Tab`/`Shift+Tab`/方向键/`Home`/`End` 循环、`Enter`/`Space` 激活），`handle_mouse(rect, event)` 处理悬停、聚焦、按下释放激活及外部按下取消。
 
-完整用法见 `examples/roxy_like.rs`（P0）与 `examples/p1.rs`（P1）。
+完整用法见 `examples/showcase.rs` 与各状态 API 的 rustdoc。
 
 ## 后端与渲染
 
@@ -794,8 +779,7 @@ examples/
   bilingual.rs 中英文混排演示
   input.rs     交互式文本输入与过滤列表演示
   widgets.rs   控件画廊演示（按钮/复选框/开关/单选/滑块/进度/标签页）
-  roxy_like.rs ROXY-like 通信矩阵工作台 P0 验收示例
-  p1.rs        P1 交互原语验收工作台（分栏/tooltip/二维滚动/字段/确认框）
+  showcase.rs  特性展示（覆盖分隔条/低优先级路由/下拉按钮/表格半格列宽拖拽）
   big_text.rs  大字图层演示（Fit/Stretch/CJK/背景/规则线覆盖）
   editor.rs    代码编辑器演示（语法高亮/折叠/断点/搜索/补全/签名）
   vector_bar.rs 像素矢量条演示（进度条/多段回放时间轴/纵向滑块）
@@ -804,9 +788,7 @@ assets/
   bilingual.png
   input.png
   widgets.png
-  roxy_like.png
   editor.png
-  roxy_like.ico
 ```
 
 ## 已知限制与注意事项

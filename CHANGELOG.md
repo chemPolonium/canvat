@@ -3,6 +3,47 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **`DropdownButton` / `DropdownOutcome`**: complete reusable trigger + popup
+  menu-button controller around `MenuState`. The host supplies the full trigger
+  hit rectangle and bounds via `layout` / `layout_with_anchor`; the controller
+  owns trigger press/open, plain-click release keep-open over the full trigger
+  rect or an overlapping clamped popup, click-item activation, explicit
+  press-drag-release selection (including dragging away and back onto any
+  visible popup item, even overlapping the trigger), trigger-confined jitter
+  rejection, drag-out/outside-release cancel, trigger toggle outside the visible
+  popup, right/middle click ignoring, wheel scrolling and keyboard navigation.
+  Exposes `menu`/`menu_mut`/`set_items`/`items`/`open`/`close`/`toggle_open`/
+  `is_open`/`is_trigger_pressed`/`highlighted`/`scroll_offset`/`trigger_rect`/
+  `popup_rect`/`render`.
+- **Zero-cell overlay split dividers**: `SplitState::overlay_divider(true)`
+  makes `layout` tile `first`/`second` directly without a gap and renders a thin
+  1px vector boundary rule via `View::hline` / `View::vline` using `SplitStyle`
+  foreground colors (no glyph/character row). Default hit bands are orientation
+  specific: `SplitOrientation::Horizontal` (vertical divider) ±0.5 cell
+  left/right, `SplitOrientation::Vertical` (horizontal divider) ±0.25 cell
+  up/down, configurable with `overlay_divider_hit_tolerance(f32)` and queried
+  with `overlay_hit_tolerance()`. Added `hit_divider_mouse(area, event)` for
+  non-mutating fractional hit testing and `handle_mouse_low_priority(area, event,
+  content_claimed)` so tabs/buttons/table content keep priority over divider
+  adjustment while active drags continue.
+- **Fractional table header resize zones**: `TableState` header column resize
+  handles now cover ±1/2 character cell around each column divider line instead
+  of only the last cell. Added `hit_mouse`, `pointer_shape_at_mouse` and
+  `apply_pointer_shape_mouse` using `MouseEvent::fx` / `fy`; integer
+  `hit` / `pointer_shape_at` remain as cell-center approximations.
+- **Feature showcase example**: `examples/showcase.rs` demonstrates overlay
+  splits with low-priority tabs/buttons, `DropdownButton` with a custom trigger
+  and clamped overlapping popup, and virtualized `TableState` with half-cell
+  header resize.
+
+### Removed
+- Removed obsolete P0/P1 acceptance demos (`examples/roxy_like.rs`,
+  `examples/p1.rs` and their assets); `examples/showcase.rs` replaces them as
+  the focused demonstration of the newer primitives.
+
 ## v0.10.13
 
 ### Added
