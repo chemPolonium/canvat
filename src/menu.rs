@@ -1,12 +1,15 @@
 //! Menus, menu bars and command palette primitives.
 //!
 //! [`MenuItem`] / [`MenuState`] drive both top menu bar dropdowns and
-//! right-click context menus; [`MenuBarState`] tracks the top bar's active
-//! title; [`CommandPaletteState`] combines a query [`TextInputState`] with a
-//! filtered command list. Popups are positioned with
+//! right-click context menus; [`MenuState::handle_mouse`] owns native-style
+//! press/drag/release selection (highlight on press/drag, activate on release
+//! over an enabled item, dismiss on release outside, including captures that
+//! began on the trigger outside the menu); [`MenuBarState`] tracks the top bar's
+//! active title; [`CommandPaletteState`] combines a query [`TextInputState`]
+//! with a filtered command list. Popups are positioned with
 //! [`MenuState::layout`] and drawn inside overlay layers.
 
-use crate::app::{Key, KeyEvent, MouseEvent, MouseKind};
+use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};
 use crate::controls::PopupStyle;
 use crate::input::TextInputState;
@@ -133,7 +136,8 @@ pub enum MenuOutcome {
     Ignored,
     /// Highlight or scroll changed; keep the menu open.
     Changed,
-    /// Requested close via `Esc` (already closed in state).
+    /// Requested close via `Esc` or a left-button release outside the menu
+    /// (already closed in state).
     Close,
     /// Action at this item index was activated (menu closed in state).
     Activate(usize),
@@ -151,6 +155,7 @@ pub struct MenuState {
     highlighted: Option<usize>,
     scroll: ScrollState,
     open: bool,
+    pressed: bool,
 }
 
 impl Default for MenuState {
@@ -167,6 +172,7 @@ impl MenuState {
             highlighted: None,
             scroll: ScrollState::new(),
             open: false,
+            pressed: false,
         };
         state.scroll.set_len(state.items.len());
         state
@@ -183,6 +189,7 @@ impl MenuState {
             self.highlighted = valid.or_else(|| self.first_enabled());
         } else {
             self.highlighted = None;
+            self.pressed = false;
         }
         self.scroll.set_len(self.items.len());
     }
@@ -216,6 +223,13 @@ impl MenuState {
         self.open
     }
 
+    /// True while a left-button press/drag interaction is tracked on the open
+    /// menu (set by `Down(Left)` / `Drag(Left)`, cleared by `Up(Left)` and
+    /// when the menu opens/closes).
+    pub const fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
     /// Highlighted item index.
     pub const fn highlighted(&self) -> Option<usize> {
         self.highlighted
@@ -240,6 +254,7 @@ impl MenuState {
             return false;
         }
         self.open = true;
+        self.pressed = false;
         self.scroll.scroll_to(0);
         self.highlighted = self.first_enabled();
         if let Some(i) = self.highlighted {
@@ -254,6 +269,7 @@ impl MenuState {
             return false;
         }
         self.open = false;
+        self.pressed = false;
         self.highlighted = None;
         self.scroll.scroll_to(0);
         true
@@ -444,38 +460,71 @@ impl MenuState {
         (idx < self.items.len()).then_some(idx)
     }
 
-    /// Handle a mouse event directed at the open menu.
+    /// Handle a mouse event directed at the open menu using native-style
+    /// press/drag/release selection.
     ///
-    /// A `MouseKind::Move` outside `rect` clears any hover/keyboard highlight
-    /// (returning [`MenuOutcome::Changed`] when one was set) so hosts can drop
-    /// stale hover highlights when the pointer leaves the dropdown. Other
-    /// events outside `rect` (including scrolling and clicks) are ignored.
+    /// Hosts should forward every event inside `rect`, and should also forward
+    /// left-button `Drag` / `Up` events while the menu is open even when the
+    /// pointer leaves `rect` (for example capture the press that opened the
+    /// menu from a trigger button and keep forwarding the same gesture). The
+    /// gesture works even if no `Down(Left)` was delivered inside the menu,
+    /// such as when the press began on the trigger that opened it.
+    ///
+    /// Semantics:
+    /// * `Down(Left)` inside arms the press and highlights an enabled action
+    ///   without activating.
+    /// * `Move` / `Drag(Left)` over an enabled action highlights it; moving or
+    ///   dragging outside clears the highlight (returns [`MenuOutcome::Changed`]
+    ///   when the highlight changed).
+    /// * `Up(Left)` over an enabled action closes the menu and returns
+    ///   [`MenuOutcome::Activate`] for that item (a plain `Down` + `Up` click
+    ///   still activates once).
+    /// * `Up(Left)` outside the menu rect closes the menu and returns
+    ///   [`MenuOutcome::Close`] without activating; releasing inside a
+    ///   non-selectable row does not activate and keeps the menu open.
+    /// * Wheel scrolling works inside `rect` as before.
     pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> MenuOutcome {
         if !self.open {
             return MenuOutcome::Ignored;
         }
-        if !rect.contains(event.x, event.y) {
-            if matches!(event.kind, MouseKind::Move) && self.highlighted.take().is_some() {
-                return MenuOutcome::Changed;
-            }
-            return MenuOutcome::Ignored;
-        }
+        let inside = rect.contains(event.x, event.y);
         match event.kind {
-            MouseKind::ScrollUp => {
+            MouseKind::ScrollUp if inside => {
                 if self.scroll.scroll_by(-1) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
-            MouseKind::ScrollDown => {
+            MouseKind::ScrollDown if inside => {
                 if self.scroll.scroll_by(1) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
-            MouseKind::Move => {
+            MouseKind::Move | MouseKind::Drag(MouseButton::Left) => {
+                if matches!(event.kind, MouseKind::Drag(MouseButton::Left)) {
+                    self.pressed = true;
+                }
+                if inside {
+                    let Some(idx) = self.row_at(rect, event.x, event.y) else {
+                        return MenuOutcome::Ignored;
+                    };
+                    if self.items[idx].is_action_enabled() && self.highlighted != Some(idx) {
+                        self.highlighted = Some(idx);
+                        MenuOutcome::Changed
+                    } else {
+                        MenuOutcome::Ignored
+                    }
+                } else if self.highlighted.take().is_some() {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            MouseKind::Down(MouseButton::Left) if inside => {
+                self.pressed = true;
                 let Some(idx) = self.row_at(rect, event.x, event.y) else {
                     return MenuOutcome::Ignored;
                 };
@@ -486,7 +535,12 @@ impl MenuState {
                     MenuOutcome::Ignored
                 }
             }
-            MouseKind::Down(crate::app::MouseButton::Left) => {
+            MouseKind::Up(MouseButton::Left) => {
+                self.pressed = false;
+                if !inside {
+                    self.close();
+                    return MenuOutcome::Close;
+                }
                 let Some(idx) = self.row_at(rect, event.x, event.y) else {
                     return MenuOutcome::Ignored;
                 };
@@ -1318,12 +1372,22 @@ mod tests {
         let hover = menu.handle_mouse(rect, mouse(rect.x + 1, rect.y, MouseKind::Move));
         assert_eq!(hover, MenuOutcome::Changed);
         assert_eq!(menu.highlighted(), Some(0));
-        let click = menu.handle_mouse(
+        // Press highlights without activating; releasing over the same row
+        // activates it (plain click).
+        let press = menu.handle_mouse(
             rect,
             mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Left)),
         );
+        assert_eq!(press, MenuOutcome::Ignored);
+        assert!(menu.is_pressed());
+        assert!(menu.is_open());
+        let click = menu.handle_mouse(
+            rect,
+            mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left)),
+        );
         assert_eq!(click, MenuOutcome::Activate(0));
         assert!(!menu.is_open());
+        assert!(!menu.is_pressed());
 
         menu.open();
         let mut buf = Buffer::new(30, 8);
@@ -1577,6 +1641,232 @@ mod tests {
         let mut menu2 = MenuState::new(sample_items());
         assert!(menu2.open());
         assert_eq!(menu2.highlighted(), Some(0));
+    }
+
+    #[test]
+    fn menu_press_drag_release_selects_and_plain_click_still_works() {
+        let mut menu = MenuState::new(sample_items());
+        let rect = Rect::new(4, 2, 20, 4);
+        menu.open();
+
+        // Down arms the press and highlights an enabled row without closing.
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 3, MouseKind::Down(MouseButton::Left))
+            ),
+            MenuOutcome::Changed
+        );
+        assert!(menu.is_pressed());
+        assert_eq!(menu.highlighted(), Some(3));
+        assert!(menu.is_open());
+        // Releasing over the enabled row activates and closes.
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 3, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Activate(3)
+        );
+        assert!(!menu.is_open());
+        assert!(!menu.is_pressed());
+        assert_eq!(menu.highlighted(), None);
+
+        // Plain Down + Up click activates once.
+        assert!(menu.open());
+        assert_eq!(menu.highlighted(), Some(0));
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Left))
+            ),
+            MenuOutcome::Ignored
+        );
+        assert!(menu.is_pressed());
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Activate(0)
+        );
+        assert!(!menu.is_open());
+
+        // Dragging outside clears the highlight; releasing outside dismisses
+        // without activating.
+        assert!(menu.open());
+        let _ = menu.handle_mouse(
+            rect,
+            mouse(rect.x + 1, rect.y + 3, MouseKind::Down(MouseButton::Left)),
+        );
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Drag(MouseButton::Left))),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), None);
+        assert!(menu.is_pressed());
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Up(MouseButton::Left))),
+            MenuOutcome::Close
+        );
+        assert!(!menu.is_open());
+        assert!(!menu.is_pressed());
+
+        // Dragging back over an enabled row after leaving highlights it and
+        // release activates it.
+        assert!(menu.open());
+        let _ = menu.handle_mouse(
+            rect,
+            mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Left)),
+        );
+        let _ = menu.handle_mouse(rect, mouse(0, 0, MouseKind::Drag(MouseButton::Left)));
+        assert_eq!(menu.highlighted(), None);
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 3, MouseKind::Drag(MouseButton::Left))
+            ),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 3, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Activate(3)
+        );
+        assert!(!menu.is_open());
+
+        // Move hover still highlights while the button is not held; moving
+        // outside clears it.
+        assert!(menu.open());
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(rect.x + 1, rect.y + 3, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert!(!menu.is_pressed());
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), None);
+    }
+
+    #[test]
+    fn menu_trigger_press_drag_release_without_down_inside_menu() {
+        let mut menu = MenuState::new(sample_items());
+        let rect = Rect::new(4, 2, 20, 4);
+
+        // Trigger button opened the menu; host forwards Drag/Up from the
+        // gesture that began outside the menu rect.
+        assert!(menu.open());
+        assert!(!menu.is_pressed());
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 3, MouseKind::Drag(MouseButton::Left))
+            ),
+            MenuOutcome::Changed
+        );
+        assert!(menu.is_pressed());
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y + 3, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Activate(3)
+        );
+        assert!(!menu.is_open());
+
+        // Trigger opened menu, host forwards Up directly over an enabled item
+        // (no Down or Drag delivered inside): release still activates it.
+        assert!(menu.open());
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Activate(0)
+        );
+        assert!(!menu.is_open());
+        assert!(!menu.is_pressed());
+
+        // Trigger release outside (without moving over the menu) dismisses.
+        assert!(menu.open());
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Up(MouseButton::Left))),
+            MenuOutcome::Close
+        );
+        assert!(!menu.is_open());
+
+        // Drag started outside the menu clears highlight as it leaves.
+        assert!(menu.open());
+        let _ = menu.handle_mouse(
+            rect,
+            mouse(rect.x + 1, rect.y + 3, MouseKind::Drag(MouseButton::Left)),
+        );
+        assert_eq!(menu.highlighted(), Some(3));
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Drag(MouseButton::Left))),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), None);
+        assert_eq!(
+            menu.handle_mouse(rect, mouse(0, 0, MouseKind::Up(MouseButton::Left))),
+            MenuOutcome::Close
+        );
+        assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn menu_release_on_non_action_rows_does_not_activate_or_close() {
+        let mut menu = MenuState::new(sample_items());
+        let rect = Rect::new(4, 2, 20, 5);
+        menu.open();
+
+        // Separator row (index 1), disabled action (2), and blank past the
+        // last row never activate on press/release.
+        for y in [1u16, 2, 4] {
+            let _ = menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Left)),
+            );
+            assert!(menu.is_pressed());
+            assert_eq!(
+                menu.handle_mouse(
+                    rect,
+                    mouse(rect.x + 1, rect.y + y, MouseKind::Up(MouseButton::Left))
+                ),
+                MenuOutcome::Ignored
+            );
+            assert!(!menu.is_pressed());
+            assert!(menu.is_open());
+            assert_eq!(menu.highlighted(), Some(0));
+        }
+
+        // Closed menus ignore press/release and unrelated buttons.
+        let _ = menu.handle_key(Key::Esc);
+        assert!(!menu.is_open());
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Ignored
+        );
+        assert!(menu.open());
+        assert_eq!(
+            menu.handle_mouse(
+                rect,
+                mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Right))
+            ),
+            MenuOutcome::Ignored
+        );
+        assert!(!menu.is_pressed());
+        assert!(menu.is_open());
     }
 
     #[test]

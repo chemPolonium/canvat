@@ -70,7 +70,9 @@
 //!   ([`Backdrop`] none/dim/opaque/full or layer-local opaque,
 //!   [`View::cover`]) and focus restoration;
 //!   [`SelectState`] / [`MultiSelectState`] searchable
-//!   dropdown/checklist; [`MenuState`], [`MenuBarState`] and
+//!   dropdown/checklist; [`MenuState`] (native-style press/drag/release
+//!   selection with `is_pressed`, release outside dismissal and
+//!   trigger-opened drag capture), [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
 //!   [`TableStyle`] for column geometry, fixed header/leading columns,
