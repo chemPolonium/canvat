@@ -86,7 +86,11 @@
 //! when maximized/fullscreen) and a 1px frame extension to preserve the
 //! shadow/border. Custom `WM_NCHITTEST` supplies caption hit-testing (native
 //! move, drag-to-top maximize, edge snap, double-click maximize/restore) and
-//! edge/corner resize hit-testing. The default
+//! edge/corner resize hit-testing. When maximized, `WM_NCCALCSIZE` pins the
+//! client rectangle to the monitor work area (compensating the invisible
+//! resize-border overhang of a native maximized frame) so app row 0, window
+//! controls, the bottom row and the taskbar remain fully visible; the native
+//! frame is restored on un-maximize. The default
 //! [`BorderlessChrome::Integrated`] mode reserves **no** extra row: the
 //! application's `Context::width × Context::height` grid and row `0` are the
 //! window's full top row and `Context::titlebar_rows() == 0`. The framework
@@ -186,15 +190,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, HTBOTTOM,
     HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
     HTTOPRIGHT, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_SIZENS, IDC_SIZEWE, IDC_WAIT,
-    IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
-    SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_CREATE,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_MOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE, WM_SIZING,
-    WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    IsIconic, IsZoomed, LoadCursorW, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PostMessageW,
+    PostQuitMessage, SIZE_MAXIMIZED, SPI_GETWORKAREA, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOW, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetCursor, SetTimer,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE,
+    WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_MOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SIZE,
+    WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WMSZ_BOTTOMLEFT, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT,
+    WMSZ_TOPRIGHT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::app::{
@@ -3817,11 +3821,20 @@ fn apply_dwm_frame_attributes(hwnd: HWND, borderless: bool, fullscreen: bool, ma
             &corner as *const i32 as *const core::ffi::c_void,
             size_of::<i32>() as u32,
         );
-        let margins = MARGINS {
-            cxLeftWidth: 1,
-            cxRightWidth: 1,
-            cyTopHeight: 1,
-            cyBottomHeight: 1,
+        let margins = if maximized {
+            MARGINS {
+                cxLeftWidth: 0,
+                cxRightWidth: 0,
+                cyTopHeight: 0,
+                cyBottomHeight: 0,
+            }
+        } else {
+            MARGINS {
+                cxLeftWidth: 1,
+                cxRightWidth: 1,
+                cyTopHeight: 1,
+                cyBottomHeight: 1,
+            }
         };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
@@ -5020,6 +5033,33 @@ impl<A: App> WindowState<A> {
                 // (removing the native caption bar and letting the app/canvat
                 // draw titlebar row 0), while our WM_NCHITTEST supplies
                 // caption/button/resize regions.
+                //
+                // When maximized, Windows places a WS_OVERLAPPEDWINDOW's outer
+                // rectangle slightly beyond the monitor work area by the
+                // invisible resize-border overhang (SM_CXSIZEFRAME +
+                // SM_CXPADDEDBORDER); with client == window rect that would
+                // clip the top row above the work area and push the bottom row
+                // below it. Pin the maximized client rectangle to the monitor
+                // work area exactly so row 0, buttons, bottom row and taskbar
+                // all stay visible; DWM still composes the native frame.
+                if !self.fullscreen && self.is_maximized(hwnd) {
+                    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                    if !monitor.is_null() {
+                        let mut mi = MonitorInfo {
+                            cb_size: size_of::<MonitorInfo>() as u32,
+                            rc_monitor: RECT::default(),
+                            rc_work: RECT::default(),
+                            flags: 0,
+                        };
+                        if unsafe { GetMonitorInfoW(monitor, &mut mi) } != 0
+                            && mi.rc_work.right > mi.rc_work.left
+                            && mi.rc_work.bottom > mi.rc_work.top
+                        {
+                            let params = unsafe { &mut *(lparam as *mut NCCALCSIZE_PARAMS) };
+                            params.rgrc[0] = mi.rc_work;
+                        }
+                    }
+                }
                 0
             }
             WM_SIZE => {
