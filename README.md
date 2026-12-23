@@ -15,10 +15,11 @@
 - **代码编辑器**：`CodeEditorState` 提供字符网格优先的多行代码编辑：行号/断点/折叠 gutter、当前行、调试行/诊断行、语法高亮 span、搜索/替换、补全弹窗、函数签名提示、撤销/重做、自动缩进/括号配对、`Ctrl+/` 注释、移动/复制行、鼠标点击/拖拽/双击选词、滚轮滚动与 `reveal(line, col)`；语言能力通过 `CodeLanguage` trait 注入（`SimpleLanguage` 内置 C 类词法高亮与花括号折叠），`CodeEditorStyle::{dark, light}` 提供深浅配色，示例见 `examples/editor.rs`。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}`（`Opaque` 覆盖整个 bounds，`OpaqueLocal` / `.local()` 只覆盖图层自身 `layer.rect`，通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认全屏不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分组标题 `MenuItem::section`/`heading`、分隔线、禁用和 danger 项；选中/高亮行绘制连续整行背景，分组标题和分隔线不可选且跳过键盘/typeahead）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
+- **通用树形原语**：`TreeState` / `TreeNode` / `TreeRow` / `TreeStyle` / `TreeLayout` / `TreeRowLayout` / `TreeHit` / `TreeEvent` / `TreeDrag` / `TreeDrop` 提供领域无关的树形控件状态：稳定 `TreeKey`（`u64`）与 `parent` 链接支持任意深度森林/根行、`has_children` 支持懒加载子节点；展开/折叠并扁平化可见行（含深度、兄弟末位、`├─ ` / `└─ ` / `│  ` 盒线前缀与 `▾`/`▸` 展开标记）、按 key 选择、滚轮每格 3 行滚动、`Up/Down/PgUp/PgDn/Home/End` 与 `Left/Right`（折叠/展开或父/首子导航）、选中可见化、整行跨窗格宽度命中（窗格内垂直空白按最近可见行处理）、矢量滚动条与 `render_scrollbar_chars` 字符回退；拖放悬停为一等状态（`begin_drag` / `update_drag` / `end_drag` / `cancel_drag`、靠近上下边缘自动滚动、`set_drag_valid`、有效/无效悬停底色与下划线样式 + `View::outline` 粗线强调）；`render_rows` / `render_prefixes` / `render_drop_outline` / `render_scrollbar` 负责背景、前缀与拖放描边，应用通过 `TreeRowLayout::{content_rect, prefix_rect, marker_rect, hit_rect}` 在之上自绘标签、徽标、复选框和任意装饰；`Theme` 新增 `tree: TreeStyle`。
 - **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、三态排序（不排序 → 升序 → 降序 → 不排序，`clear_sort_on_third_click` 可禁用第三次取消）、表头 `↑` / `↓` 排序指示符、单击/双击/右键、滚轮（统一每格 3 行，`Shift+滚轮` / 横向滚轮每格 3 列）、列宽拖拽和键盘导航；`TableStyle::row_style` / `row_alt_style` 定义整行交替底色，`TableState::render_rows` 按可见行绘制覆盖整个表格宽度（含滚动条轨道外侧）的底色，选中行（`selected_row_style`）优先级高于条纹，`cell_style` 同步应用同一底色；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `SelectFolderDialog` / `FileDialogFilter`（Windows 原生打开/保存/选择文件夹对话框，多选、过滤、默认扩展名、覆盖确认；`SelectFolderDialog` 使用 `IFileOpenDialog` + `FOS_PICKFOLDERS` / `FOS_FORCEFILESYSTEM` / `FOS_PATHMUSTEXIST` 选择真实文件系统文件夹，默认 `must_exist(true)`，取消返回 `Ok(None)`）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Context::set_background_color(Color)` 运行时设置窗口清屏/留白背景色、`WindowConfig::background(Color)` 初始清屏/留白背景色（默认 `Color::Reset` 即框架默认背景；用于全屏/最大化/非整格客户区网格外余白，改色触发全量重绘）、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::maximized` 初始最大化、`WindowPlacement` + `WindowConfig::placement` / `state_path` 窗口位置/整格尺寸/最大化状态持久化与恢复、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
 - **富文本与 Markdown**：`MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` 支持 1–6 级标题格式、段落自动换行（复用 CJK/Latin 换行规则）、粗体、斜体、行内代码、`[文本](目标)` 超链接（链接样式 + 可点击 `LinkRegion`）、无序/有序列表、引用块、围栏代码块和水平规则线；`MarkdownLayout` 提供总高度与 `link_at(x, y)` 命中目标。
-- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `palette: ThemePalette`（原始调色板 token）、`control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；所有框架样式均由同一套 `ThemePalette` 构建，应用可直接复用 token 自绘面板/按钮/图表，或覆盖单个字段。
+- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `palette: ThemePalette`（原始调色板 token）、`control: ControlStyle`、`table: TableStyle`、`tree: TreeStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；所有框架样式均由同一套 `ThemePalette` 构建，应用可直接复用 token 自绘面板/按钮/图表，或覆盖单个字段。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -522,6 +523,48 @@ if list.scrollbar_thumb().is_some() {
 
 滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`（终端后端映射 crossterm 横向滚动为 ±120）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，示例 `p1` / `roxy_like` 已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
 
+### 通用树形控件（`TreeState`）
+
+`TreeState` 只负责通用的树结构、展开/选择、滚动、命中与拖放悬停状态；节点业务含义（筛选器、级联 AND、分配、环校验等）完全留给应用。节点以稳定 `TreeKey`（`u64`）识别，通过 `parent` 链接支持任意深度与多个根行；`has_children` 可先于子节点存在，便于懒加载。`set_nodes` 会保留仍存在 key 的展开状态，选中的节点若被折叠隐藏则回退到最近可见祖先。
+
+```rust
+use canvat::{Key, Rect, TreeNode, TreeState, TreeStyle};
+
+let mut tree = TreeState::new();
+tree.set_nodes(vec![
+    TreeNode::new(1).has_children(true),        // 根行
+    TreeNode::child(2, 1).has_children(true),   // 子节点（懒加载也可先标 has_children）
+    TreeNode::child(3, 2),                      // 孙节点
+    TreeNode::new(4),                           // 另一个根行
+]);
+tree.expand(1);                                 // 行 [1, 2, 4]，2 仍折叠
+tree.expand(2);                                 // 行 [1, 2, 3, 4]
+
+let area = Rect::new(0, 2, 40, 12);
+let layout = tree.layout(area);                 // body / vbar 几何，更新视口行数
+let style = TreeStyle::default();               // 或 theme.tree
+
+// 绘制（应用内容自绘，其他由控件提供）：
+// tree.render(&mut view, &layout, &style);    // 行底色/交替条纹/选中/拖放悬停 + 前缀/▾▸ + 拖放描边 + 矢量滚动条
+// for row_layout in tree.visible_row_layouts(&layout) {
+//     let row = &tree.visible_rows()[row_layout.index];
+//     // 在 row_layout.content_rect 中绘制标签/复选框/右侧徽标；
+//     // row_layout.prefix_rect / marker_rect / row_layout.prefix_width 给出前缀与展开标记区域，
+//     // row_layout.hit_rect 是整行窗格宽度命中区。
+// }
+
+// 输入：
+let _ = tree.handle_key(Key::Down);             // Up/Down/PgUp/PgDn/Home/End/Left/Right/Enter/Space/Esc
+let _ = tree.handle_mouse(area, wheel_event);   // 滚轮 3 行/格、整行选择/双击/右键、展开标记点击、滚动条点击/拖拽
+let _ = tree.hit_row(&layout, mouse.x, mouse.y); // 窗格内任意 x 命中该行；垂直空白按最近行；滚动条车道单独命中
+```
+
+- **前缀与扁平行**：`rows()` / `visible_rows()` 返回展开可见的扁平行 `TreeRow`（`key`、`parent`、`depth`、`has_children`、`expanded`、`is_last`、`prefix`），根行前缀为空，子行使用 `├─ ` / `└─ ` 与祖先 `│  ` / `   ` 引导线；`TreeRow::disclosure()` 给出 `▾`/`▸`。`expand` / `collapse` / `toggle_expanded` / `set_expanded` / `expand_all` / `collapse_all` 维护展开状态。缺少父节点、自引用与父链成环都会安全降级为根行/单次展开，不会无限递归。
+- **选择与键盘**：`selected_key` / `selected_index` / `select_key` / `select_index` / `clear_selection` / `ensure_selected_visible`；所有选择与键盘移动都会保证选中行可见。`handle_key` 的 `Left` 展开节点先折叠、否则跳到父行；`Right` 折叠节点先展开、已展开则跳到首个可见子行；产生 `TreeEvent::{Select, Activate, Expanded, Collapsed, ContextMenu, Scrolled, Cancel}`。
+- **整行命中与布局**：`layout(area)` 计算 `body` 与 `vbar`（内容溢出时保留 1 列滚动条），`row_rect` / `row_layout` / `visible_row_layouts` 给出 `row_rect`、`hit_rect`（整行 body 宽度）、`prefix_rect`、`prefix_width`、`marker_rect`、`content_rect` 与 `right_rect(width)`；`hit` 返回 `TreeHit::Row { index, key }` 或 `TreeHit::Scrollbar`。在 body 内任意 x 都命中对应行，body 下方空白按最近可见行处理；支持 `row_height` 多行行高。
+- **滚动与滚动条**：`scroll_offset` / `viewport_rows` / `scroll_to` / `scroll_by` / `scrollbar_thumb` / `scrollbar_thumb_frac`；`render_scrollbar` 走 `ScrollState` 的像素矢量矩形滚动条，`render_scrollbar_chars` 提供 `│`/`█` 字符回退；滚轮统一每格 3 行（`TreeState::WHEEL_STEP`），滚动不强行把选中行拉回视口（选择/键盘导航才会 `ensure_selected_visible`）。`handle_mouse` 也支持滚动条点击/拖拽，`is_scrollbar_dragging()` 提示调用方在指针离开区域时继续转发事件。
+- **拖放悬停**：`begin_drag(source)` 开始拖拽（要求源行当前可见），`update_drag(area, x, y)` 按整行几何计算悬停目标并返回（`drag_target()` 可查询），靠近 body 上/下边缘时每次更新自动滚动 1 行；`set_drag_valid(valid)` / `update_drag_valid(area, x, y, valid)` 由应用注入业务合法性（是否允许放置、是否成环等）。`end_drag()` 返回 `TreeDrop { source, target, valid }` 并清空状态，`cancel_drag()` 丢弃；`Esc` 也会取消。`row_style_for` 让拖放悬停样式优先于选中/交替条纹；`drop_target_style` / `drop_target_line` 分别返回有效（`drop_valid_style` 强调填充+下划线、`drop_valid_line` 粗强调线）或无效（`drop_invalid_style` + `drop_invalid_line` 错误描边）样式；`render_drop_outline` 通过 `View::outline` 在目标行四周画粗线。
+
 ### 像素矢量条 `BarStyle`
 
 `BarStyle` 是通用、可复用的方角像素矢量条原语（`src/bar.rs`，通过 `View::vector` 绘制），统一覆盖进度条、滚动条滑块与多段条形图。几何全部使用**亚字符（fractional cell）浮点坐标**，原生窗口/离屏 Direct2D 后端按像素抗锯齿渲染，运动/缩放平滑不跳格；终端与 `--dump` 忽略矢量层（**仅矢量**），需要字符回退时使用 `ProgressState::render` 或 `*_chars` 辅助。
@@ -555,7 +598,7 @@ if let Some(url) = layout.link_at(mouse.x, mouse.y) {
 
 ### 主题预设与调色板
 
-`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含原始调色板 `palette: ThemePalette` 以及 `control: ControlStyle`、`table: TableStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。所有框架样式字段都从同一套 `ThemePalette` token 派生，应用只需选择 `Theme::light()` 或 `Theme::dark()`，即可用同一组 token 自绘面板、按钮、状态栏、弹窗和图表，不再维护自己的 hex 调色板。
+`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含原始调色板 `palette: ThemePalette` 以及 `control: ControlStyle`、`table: TableStyle`、`tree: TreeStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。所有框架样式字段都从同一套 `ThemePalette` token 派生，应用只需选择 `Theme::light()` 或 `Theme::dark()`，即可用同一组 token 自绘面板、按钮、状态栏、弹窗和图表，不再维护自己的 hex 调色板。
 
 ```rust
 use canvat::{Style, Theme};
@@ -631,6 +674,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **下拉与清单** `SelectState` / `MultiSelectState`：`handle_mouse_field`、`handle_key`（输入过滤、`Up/Down/Home/End/PageUp/PageDown`、`Enter` 选择/勾选、`Esc`）、`handle_mouse_popup`、`popup_layout`（复用 `place_overlay`，靠底部自动上翻）与 `render_field` / `render_popup`；多选带 `summary(empty, all)` 摘要文本和 `checked_indices`。
 - **菜单** `MenuState`：`MenuItem::action(label).hint(...).disabled().danger()`；分组标题用 `MenuItem::section(label)`（别名 `heading`，不可选、键盘/typeahead/鼠标跳过、不参与 `selectable_count`，使用 `PopupStyle::section` 样式），分隔线用 `MenuItem::separator()`（整行内宽 `─` 规则，使用 `PopupStyle::separator` 样式）；选中/高亮行（键盘、鼠标 hover、danger 项）填充连续整行背景，label 与右对齐 hint 之间不再断色。`layout` 自动边缘翻转并计入分组/分隔行；`handle_key`（`Up/Down/Home/End/PageUp/PageDown/Enter/Esc`、字母跳转）、`handle_mouse` 与 `render` 全部跳过不可选项。`CommandPaletteState` 使用同样的整行选中背景；`handle_mouse` 在列表 `rect` 内支持 `ScrollUp`/`ScrollDown`（统一 3 行/格）并保持选中项可见，`input_mut()` 直接编辑后调用公开的 `refilter()` 即可重新过滤且保留输入光标/选区（`set_query` 行为不变）。`MenuBarState` 管理顶部标题点击/悬停切换，`CommandPaletteState` 组合 `TextInputState` 查询与过滤命令行。
 - **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；表头列宽拖拽区可通过 `pointer_shape_at(&layout, x, y)` 得到 `PointerShape::ResizeHorizontal`（列宽调整命中区或拖拽进行中，其余 `PointerShape::Arrow`），`apply_pointer_shape(ctx, &layout, x, y)` 直接设置光标请求，`cancel_drag()` / `Esc` 取消拖拽；`TableStyle::vertical_lines`（默认 `true`，总开关/表头竖线）与 `vertical_body_lines: bool`（默认 `false`，开启后在数据区也绘制竖线）、`vertical_line: Line` 通过边界规则层在表头（默认仅表头）与可见数据行绘制列/表格边缘竖线（`render_header` 画表头、`render_rows` 仅在显式开启 body 竖线时画数据区，或 `render_vertical_lines` 手动调用；不占字符格、不改列宽，Theme 用 `border_soft`）；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `row_span_rect`（跨可见列整行矩形，用于展开/详情子行整行文本，排除滚动条车道、含固定列与横向滚动裁剪）/ `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, SortCleared, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_rows` 负责按可见行绘制整表格宽度的交替底色（`TableStyle::row_style` / `row_alt_style`，选中行 `selected_row_style` 覆盖条纹），`render_header` / `render_scrollbars` 负责表头（当前排序列标题追加 ` ↑` / ` ↓` 指示符）与滚动条，`set_fixed_columns(n)` 固定首列。排序默认三态循环：不排序 → 升序（`SortChanged`）→ 降序（`SortChanged`）→ 取消排序（`SortCleared`，应用据此恢复原始顺序），`set_clear_sort_on_third_click(false)` / `.clear_sort_on_third_click(false)` 可改为仅升序/降序两态，`set_sort(None)` 仍可显式清除排序；实际比较规则与数据行重排由应用负责。横向滚动按连续字符格偏移（`h_scroll()` / `h_scroll_max()` / `scroll_h_by(cells)` / `scroll_h_to(cells)`）工作，`column_rect` / `header_cell_rect` / `cell_rect` 会在视口两侧裁剪被部分遮挡的列，`ensure_col_visible` 按连续偏移把选中列滚入视口，横向滚动条 thumb 长度与拖动/滚轮都使用同一偏移比例。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
+- **树形控件** `TreeState` / `TreeNode` / `TreeStyle` / `TreeLayout` / `TreeRowLayout` / `TreeHit` / `TreeEvent`：`TreeNode::new(key)` / `TreeNode::child(key, parent)` 链接父节点并可 `.has_children(true)`；`set_nodes` / `expand` / `collapse` / `toggle_expanded` / `expand_all` / `collapse_all` / `is_expanded` / `expand_all` / `collapse_all` 维护森林与懒加载展开；`visible_rows()` 返回带 `prefix`（`├─ ` / `└─ ` / `│  `）的扁平可见行，`visible_row_layouts(&layout)` 提供每行 `row_rect` / `hit_rect` / `prefix_rect` / `prefix_width` / `marker_rect` / `content_rect`；`selected_key` / `select_key` / `select_index` / `handle_key` / `handle_mouse` 支持完整导航、滚轮 3 行、整行窗格宽度命中、展开标记点击与 `TreeEvent`；`render_rows` / `render_prefixes` / `render_drop_outline` / `render_scrollbar`（及 `render_scrollbar_chars`）负责树形底图；`begin_drag` / `update_drag` / `set_drag_valid` / `end_drag` / `cancel_drag` 配合 `TreeDrag` / `TreeDrop`、自动边缘滚动与 `TreeStyle` 的拖放有效/无效样式（`View::outline` 粗线）实现通用拖放悬停。
 - **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；`SelectFolderDialog::new().title(...).initial_dir(...).must_exist(true).show(ctx.raw_window_handle())` 选择真实文件系统文件夹（`IFileOpenDialog` + `FOS_PICKFOLDERS` / `FOS_FORCEFILESYSTEM` / `FOS_PATHMUSTEXIST`），返回 `Ok(Option<PathBuf>)`，取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。`file_dialog` 模块与上述对话框类型仅在 `window` feature + Windows 下编译导出（与既有 `OpenFileDialog` / `SaveFileDialog` 约定一致）。
 - **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘（终端后端用 20 ms 轮询上限模拟唤醒），应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
 
@@ -732,6 +776,7 @@ src/
   field.rs     TextFieldState / NumericFieldState 表单与数值字段辅助
   dialog.rs    ConfirmDialog 轻量确认框辅助
   table.rs     TableState / TableColumn / TableStyle 虚拟化表格原语
+  tree.rs      TreeState / TreeNode / TreeRow / TreeStyle 通用树形控件原语
   input.rs     TextInputState 文本输入/编辑状态
   editor.rs    CodeEditorState 代码编辑器状态、语言适配与渲染
   error.rs     Error / Result

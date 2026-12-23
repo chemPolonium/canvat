@@ -59,7 +59,7 @@
 //!   [`MarkdownStyle`] / [`render_markdown`] render headings, links, bold,
 //!   italic, inline/fenced code, quotes, lists and horizontal rules with link
 //!   hit rectangles ([`MarkdownLayout`] / [`LinkRegion`]); [`Theme`] provides
-//!   high-contrast dark/light presets including control, table, dialog,
+//!   high-contrast dark/light presets including control, table, tree, dialog,
 //!   tooltip, field, popup, backdrop and markdown styles, all derived from its
 //!   public [`ThemePalette`] raw tokens (backgrounds, panels, borders, text,
 //!   semantic colors, chart grid, eight-color data/state series) so
@@ -82,6 +82,18 @@
 //!   [`TableStyle::row_alt_style`] define alternating full-width row stripes
 //!   painted by [`TableState::render_rows`] (selected rows override stripes),
 //!   and [`TableState::cell_style`] applies the same backgrounds per cell.
+//! * **Generic tree widgets** — [`TreeState`] / [`TreeNode`] / [`TreeRow`] /
+//!   [`TreeStyle`] / [`TreeLayout`] / [`TreeRowLayout`] / [`TreeHit`] /
+//!   [`TreeEvent`] flatten arbitrary-depth parent-linked nodes (stable
+//!   [`TreeKey`]s, root rows, `has_children`, expand/collapse) into visible
+//!   rows with depths and box-drawing prefixes (`├─ ` / `└─ ` / `│  `), with
+//!   selection, 3-row wheel scrolling, keyboard navigation
+//!   (`Up/Down/PgUp/PgDn/Home/End/Left/Right`), whole-pane-row hit testing,
+//!   vector/character scrollbars and first-class drag/drop hover
+//!   (`begin_drag` / `update_drag` / `end_drag` / `cancel_drag`, auto-scroll
+//!   near pane edges, valid/invalid drop fill and thick `View::outline`
+//!   styles). Row labels/badges/decorations remain caller-drawn through
+//!   [`TreeRowLayout`] geometry.
 //! * **Dialogs, drag-drop & lifecycle** — `OpenFileDialog` /
 //!   `SaveFileDialog` / `SelectFolderDialog` (Windows shell folder picker via
 //!   `FOS_PICKFOLDERS`) on the native Windows backend,
@@ -218,6 +230,7 @@ pub mod text;
 pub mod text_layer;
 pub mod theme;
 pub mod tooltip;
+pub mod tree;
 pub mod widgets;
 
 #[cfg(all(feature = "window", windows))]
@@ -273,6 +286,10 @@ pub use text::{
 pub use text_layer::{TextLayer, TextLayerOptions};
 pub use theme::{Theme, ThemePalette};
 pub use tooltip::{TooltipState, TooltipStyle};
+pub use tree::{
+    TREE_PREFIX_STEP, TreeDrag, TreeDrop, TreeEvent, TreeHit, TreeKey, TreeLayout, TreeNode,
+    TreeRow, TreeRowLayout, TreeState, TreeStyle,
+};
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{
     ButtonState, CheckboxState, ControlStyle, ListEvent, ListState, ProgressOptions, ProgressState,

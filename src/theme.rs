@@ -36,6 +36,7 @@ use crate::overlay::Backdrop;
 use crate::style::Style;
 use crate::table::TableStyle;
 use crate::tooltip::TooltipStyle;
+use crate::tree::TreeStyle;
 use crate::widgets::ControlStyle;
 
 /// Raw color tokens shared by [`Theme`] presets and application-drawn UI.
@@ -322,6 +323,8 @@ pub struct Theme {
     pub control: ControlStyle,
     /// Virtualized table headers, selection and scrollbars.
     pub table: TableStyle,
+    /// Hierarchical tree rows, prefixes, selection, drop hover and scrollbars.
+    pub tree: TreeStyle,
     /// Confirm/message dialog background, border, text and buttons.
     pub dialog: DialogStyle,
     /// Tooltip background, normal-weight text and outer border.
@@ -391,6 +394,19 @@ impl Theme {
                 vertical_lines: true,
                 vertical_body_lines: false,
                 vertical_line: Line::thin(p.border_soft),
+            },
+            tree: TreeStyle {
+                row_style: Style::new().fg(p.text).bg(p.table_row),
+                row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
+                selected_row_style: Style::new().fg(p.strong).bg(p.selection_row),
+                prefix_style: Style::new().fg(p.muted),
+                marker_style: Style::new().fg(p.accent).bold(),
+                drop_valid_style: Style::new().fg(p.strong).bg(p.accent_bg).bold().underline(),
+                drop_valid_line: Line::thick(p.accent),
+                drop_invalid_style: Style::new().fg(p.error).bg(p.error_bg).bold().underline(),
+                drop_invalid_line: Line::thick(p.error),
+                scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
+                scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -481,6 +497,19 @@ impl Theme {
                 vertical_lines: true,
                 vertical_body_lines: false,
                 vertical_line: Line::thin(p.border_soft),
+            },
+            tree: TreeStyle {
+                row_style: Style::new().fg(p.text).bg(p.table_row),
+                row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
+                selected_row_style: Style::new().fg(p.strong).bg(p.selection_row),
+                prefix_style: Style::new().fg(p.muted),
+                marker_style: Style::new().fg(p.accent).bold(),
+                drop_valid_style: Style::new().fg(p.strong).bg(p.accent_bg).bold().underline(),
+                drop_valid_line: Line::thick(p.accent),
+                drop_invalid_style: Style::new().fg(p.error).bg(p.error_bg).bold().underline(),
+                drop_invalid_line: Line::thick(p.error),
+                scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
+                scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -592,6 +621,9 @@ mod tests {
         assert_ne!(dark.table.row_style, dark.table.row_alt_style);
         assert_ne!(light.table.row_style, light.table.row_alt_style);
         assert_ne!(dark.table.row_style, light.table.row_style);
+        assert_ne!(dark.tree.row_style, light.tree.row_style);
+        assert_ne!(dark.tree.drop_valid_line, light.tree.drop_valid_line);
+        assert_ne!(dark.tree.drop_invalid_line, light.tree.drop_invalid_line);
         assert_ne!(
             dark.table.selected_row_style.bg,
             dark.table.row_alt_style.bg
@@ -644,6 +676,22 @@ mod tests {
             assert!(theme.table.vertical_lines);
             assert!(!theme.table.vertical_body_lines);
             assert_eq!(theme.table.vertical_line, Line::thin(p.border_soft));
+
+            // Tree styles.
+            assert_eq!(theme.tree.row_style.bg, p.table_row);
+            assert_eq!(theme.tree.row_alt_style.bg, p.table_alt);
+            assert_eq!(theme.tree.selected_row_style.bg, p.selection_row);
+            assert_eq!(theme.tree.prefix_style.fg, p.muted);
+            assert_eq!(theme.tree.marker_style.fg, p.accent);
+            assert!(theme.tree.marker_style.mods.contains(Mods::BOLD));
+            assert_eq!(theme.tree.drop_valid_style.bg, p.accent_bg);
+            assert_eq!(theme.tree.drop_valid_style.fg, p.strong);
+            assert_eq!(theme.tree.drop_valid_line, Line::thick(p.accent));
+            assert_eq!(theme.tree.drop_invalid_style.bg, p.error_bg);
+            assert_eq!(theme.tree.drop_invalid_style.fg, p.error);
+            assert_eq!(theme.tree.drop_invalid_line, Line::thick(p.error));
+            assert_eq!(theme.tree.scrollbar_track_style.bg, p.table_row);
+            assert_eq!(theme.tree.scrollbar_thumb_style.fg, p.accent);
 
             // Dialog and danger buttons.
             assert_eq!(theme.dialog.background.bg, p.panel);
