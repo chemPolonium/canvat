@@ -102,12 +102,15 @@
 //!   [`Event::FilesDropped`],
 //!   dynamic titles (`Context::set_title`), close interception
 //!   (`Event::CloseRequested` + `Context::cancel_close`), borderless windows
-//!   (`WindowConfig::borderless(true)` adds a framework-owned one-row caption
-//!   strip above the app grid with Minimize / Maximize-Restore / Close
-//!   controls, hover/pressed feedback, caption drag + double-click
-//!   maximize/restore, edge/corner resizing with whole-cell snapping, and
-//!   [`Context::titlebar_rows`] reporting the reserved space; fullscreen hides
-//!   the strip), window icons,
+//!   (`WindowConfig::borderless(true)` defaults to integrated chrome overlaid
+//!   on the app's own row 0 with no extra reserved row: query
+//!   [`Context::window_controls_rect`] / [`View::window_controls_rect`],
+//!   register draggable empty regions with [`View::add_window_drag_rect`] /
+//!   [`View::set_window_drag_rect`], while Minimize / Maximize-Restore /
+//!   Close vector controls blend with app row-0 styling; native
+//!   `WS_THICKFRAME` + `WM_NCCALCSIZE` caption drag supplies drag-to-top
+//!   maximize / edge snap / double-click maximize; standalone strip and none
+//!   modes available via [`BorderlessChrome`]), window icons,
 //!   startup maximized / geometry persistence ([`WindowPlacement`],
 //!   `WindowConfig::{maximized, placement, state_path}`), high-resolution
 //!   wheel accumulation (`WindowConfig::wheel_lines_per_notch`, horizontal
@@ -310,8 +313,9 @@ pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog, SelectFo
 pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
 pub use window::{
-    BORDERLESS_CONTROL_CELLS, BORDERLESS_TITLEBAR_ROWS, CjkSizing, RenderOptions, WindowConfig,
-    WindowPlacement, render_buffer, render_buffer_rgba, run_window, run_window_with,
+    BORDERLESS_CONTROL_CELLS, BORDERLESS_CONTROLS_WIDTH, BORDERLESS_TITLEBAR_ROWS,
+    BorderlessChrome, CjkSizing, RenderOptions, WindowConfig, WindowPlacement, render_buffer,
+    render_buffer_rgba, run_window, run_window_with,
 };
 #[cfg(all(feature = "window", feature = "image", windows))]
 pub use window::{render_buffer_png, save_buffer_png};

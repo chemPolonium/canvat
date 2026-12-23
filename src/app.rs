@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::buffer::View;
+use crate::rect::Rect;
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -351,8 +352,12 @@ pub struct Context {
     /// Raw native window handle (`HWND` as `usize`) when available.
     pub(crate) window_handle: Option<usize>,
     /// Framework-owned chrome rows above the application grid (0 or 1 in
-    /// borderless windows with titlebar enabled and not fullscreen).
+    /// borderless standalone-strip mode; 0 in integrated borderless/framed/
+    /// fullscreen modes).
     pub(crate) titlebar_rows: u16,
+    /// Framework window-controls rectangle in application-grid coordinates
+    /// (integrated borderless mode only, not fullscreen).
+    pub(crate) window_controls_rect: Option<Rect>,
 }
 
 impl Context {
@@ -372,6 +377,7 @@ impl Context {
             repaint: RepaintHandle::noop(),
             window_handle: None,
             titlebar_rows: 0,
+            window_controls_rect: None,
         }
     }
 
@@ -476,17 +482,40 @@ impl Context {
         self.window_handle = handle;
     }
 
-    /// Number of framework-owned titlebar rows reserved at the top of the
-    /// native window above the application grid (for example `1` in a normal
-    /// borderless window with the built-in titlebar, `0` in framed windows,
-    /// fullscreen, or when the borderless titlebar is disabled).
+    /// Number of framework-owned titlebar rows reserved above the application
+    /// grid (`1` only in `BorderlessChrome::Standalone` mode; `0` in the
+    /// default integrated borderless mode, `BorderlessChrome::None`, framed
+    /// windows and fullscreen).
     ///
-    /// These rows are outside the application's character grid: [`Context::height`]
-    /// and [`App::draw`] coordinates start at application row `0` *below* the
-    /// reserved strip, so menus/controls at application row `0` are never
-    /// overlapped by framework chrome.
+    /// Reserved rows are outside the application's character grid:
+    /// [`Context::height`] and [`App::draw`] coordinates start at application
+    /// row `0` *below* any reserved strip. In integrated mode row `0` is the
+    /// window's top row and no extra row is reserved.
     pub const fn titlebar_rows(&self) -> u16 {
         self.titlebar_rows
+    }
+
+    /// Rectangle reserved by the framework's window controls in the
+    /// application grid, or `None` when controls are not overlaid on the app
+    /// grid (framed windows, fullscreen, standalone strip mode, or disabled
+    /// chrome).
+    ///
+    /// In integrated borderless mode this is the top-right row-0 area covered
+    /// by Minimize / Maximize-Restore / Close (for example
+    /// `Rect::new(width - 9, 0, 9, 1)` when `width >= 9`); layout row-0 menus
+    /// and draggable caption rectangles around this reserved rectangle. Click
+    /// hit-testing and drawing for these cells are owned by the framework.
+    pub const fn window_controls_rect(&self) -> Option<Rect> {
+        self.window_controls_rect
+    }
+
+    /// Width in cells of [`Context::window_controls_rect`] (`0` when no
+    /// integrated controls overlay the application grid).
+    pub const fn window_controls_width(&self) -> u16 {
+        match self.window_controls_rect {
+            Some(rect) => rect.w,
+            None => 0,
+        }
     }
 
     /// Current grid size as `(width, height)` in cells.

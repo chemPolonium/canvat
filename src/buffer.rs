@@ -217,6 +217,13 @@ pub struct Buffer {
     /// Preferred IME anchor cell `(col, row)` reported by the frame through
     /// [`View::set_ime_position`].
     ime_position: Option<(u16, u16)>,
+    /// Borderless integrated-caption drag rectangles registered through
+    /// [`View::add_window_drag_rect`] / [`View::set_window_drag_rect`], in
+    /// absolute buffer cell coordinates.
+    window_drag_rects: Vec<Rect>,
+    /// Framework window-controls rectangle in application-grid coordinates,
+    /// set by the native window backend before `App::draw`.
+    window_controls_rect: Option<Rect>,
 }
 
 impl Buffer {
@@ -232,6 +239,8 @@ impl Buffer {
             big_text: Vec::new(),
             text_layers: Vec::new(),
             ime_position: None,
+            window_drag_rects: Vec::new(),
+            window_controls_rect: None,
         }
     }
 
@@ -311,6 +320,8 @@ impl Buffer {
         self.cells = next;
         self.v_rules = next_v;
         self.h_rules = next_h;
+        self.window_drag_rects.clear();
+        self.window_controls_rect = None;
         // A wide character cut in half at the right edge becomes blank.
         if width > 0 {
             for y in 0..height {
@@ -333,6 +344,8 @@ impl Buffer {
         self.big_text.clear();
         self.text_layers.clear();
         self.ime_position = None;
+        self.window_drag_rects.clear();
+        self.window_controls_rect = None;
     }
 
     /// Preferred IME anchor cell `(col, row)` for the current frame, set via
@@ -342,6 +355,25 @@ impl Buffer {
     /// here; the terminal backend ignores it.
     pub fn ime_position(&self) -> Option<(u16, u16)> {
         self.ime_position
+    }
+
+    /// Borderless integrated-caption drag rectangles registered for the
+    /// current frame through [`View::add_window_drag_rect`] /
+    /// [`View::set_window_drag_rect`], in absolute buffer cell coordinates.
+    pub fn window_drag_rects(&self) -> &[Rect] {
+        &self.window_drag_rects
+    }
+
+    /// Framework window-controls rectangle in application-grid coordinates,
+    /// set by the native window backend before `App::draw` in integrated
+    /// borderless mode. Use [`View::window_controls_rect`] instead of calling
+    /// this directly.
+    pub fn window_controls_rect(&self) -> Option<Rect> {
+        self.window_controls_rect
+    }
+
+    pub(crate) fn set_window_controls_rect(&mut self, rect: Option<Rect>) {
+        self.window_controls_rect = rect;
     }
 
     /// The real vector-graphics layers in draw order (see [`crate::vector`]).
@@ -646,6 +678,50 @@ impl<'a> View<'a> {
         let x = x.min(self.area.w - 1);
         let y = y.min(self.area.h - 1);
         self.buf.ime_position = Some((self.area.x + x, self.area.y + y));
+    }
+
+    /// Mark a local rectangle of the current frame as a draggable window
+    /// caption region for borderless integrated mode.
+    ///
+    /// The rectangle is clipped to this view, accumulated for the current
+    /// frame (cleared by [`Buffer::clear`] / [`Buffer::fill`] and on resize),
+    /// and applied by the native window backend on the next hit test/frame:
+    /// pointer presses there become native caption drags (move, drag-to-top
+    /// maximize, edge snapping, double-click maximize/restore). Window-control
+    /// buttons and resize edges still take precedence; cells not registered
+    /// remain normal application cells (menu hover/click). Coordinates are in
+    /// this view's local cell grid, which matches the application grid in
+    /// integrated borderless mode.
+    pub fn add_window_drag_rect(&mut self, rect: Rect) {
+        let r = rect.intersect(self.rect());
+        if r.is_empty() {
+            return;
+        }
+        self.buf
+            .window_drag_rects
+            .push(Rect::new(self.area.x + r.x, self.area.y + r.y, r.w, r.h));
+    }
+
+    /// Replace the current frame's borderless caption drag rectangles with
+    /// `rect` (clipped to this view). See [`View::add_window_drag_rect`].
+    pub fn set_window_drag_rect(&mut self, rect: Rect) {
+        self.buf.window_drag_rects.clear();
+        self.add_window_drag_rect(rect);
+    }
+
+    /// Clear all borderless caption drag rectangles registered for the
+    /// current frame.
+    pub fn clear_window_drag_rects(&mut self) {
+        self.buf.window_drag_rects.clear();
+    }
+
+    /// Rectangle reserved by the framework for window controls in the
+    /// application grid (integrated borderless mode, not fullscreen), already
+    /// set for the frame being drawn. Returned coordinates are application
+    /// grid coordinates, the same coordinate space as the root `App::draw`
+    /// view. Returns `None` for framed/fullscreen/standalone/none modes.
+    pub fn window_controls_rect(&self) -> Option<Rect> {
+        self.buf.window_controls_rect
     }
 
     /// Create a sub-region. `rect` is in this view's local coordinates; the
@@ -1056,6 +1132,8 @@ impl Buffer {
         self.big_text.clear();
         self.text_layers.clear();
         self.ime_position = None;
+        self.window_drag_rects.clear();
+        self.window_controls_rect = None;
     }
 }
 
@@ -1185,6 +1263,47 @@ mod tests {
         }
         buf.fill(' ', Style::default());
         assert_eq!(buf.ime_position(), None);
+    }
+
+    #[test]
+    fn window_drag_and_controls_rects_are_frame_metadata() {
+        let mut buf = Buffer::new(12, 3);
+        assert!(buf.window_drag_rects().is_empty());
+        assert_eq!(buf.window_controls_rect(), None);
+        buf.set_window_controls_rect(Some(Rect::new(3, 0, 9, 1)));
+        {
+            let mut v = buf.view();
+            assert_eq!(v.window_controls_rect(), Some(Rect::new(3, 0, 9, 1)));
+            // Clipped to the view and stored in absolute cells.
+            v.add_window_drag_rect(Rect::new(10, 0, 10, 1));
+        }
+        assert_eq!(buf.window_drag_rects(), &[Rect::new(10, 0, 2, 1)]);
+        {
+            let mut v = buf.view();
+            let mut sub = v.region(Rect::new(2, 0, 4, 2));
+            sub.add_window_drag_rect(Rect::new(1, 0, 6, 1));
+            assert_eq!(sub.window_controls_rect(), Some(Rect::new(3, 0, 9, 1)));
+        }
+        assert_eq!(
+            buf.window_drag_rects(),
+            &[Rect::new(10, 0, 2, 1), Rect::new(3, 0, 3, 1)]
+        );
+        {
+            let mut v = buf.view();
+            let mut sub = v.region(Rect::new(2, 0, 4, 2));
+            sub.set_window_drag_rect(Rect::new(0, 0, 1, 1));
+        }
+        assert_eq!(buf.window_drag_rects(), &[Rect::new(2, 0, 1, 1)]);
+        buf.clear();
+        assert!(buf.window_drag_rects().is_empty());
+        assert_eq!(buf.window_controls_rect(), None);
+        {
+            let mut v = buf.view();
+            v.set_window_drag_rect(Rect::new(0, 0, 2, 1));
+        }
+        assert_eq!(buf.window_drag_rects(), &[Rect::new(0, 0, 2, 1)]);
+        buf.fill(' ', Style::default());
+        assert!(buf.window_drag_rects().is_empty());
     }
 
     #[test]
