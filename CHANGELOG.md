@@ -28,7 +28,9 @@ are allowed and expected between releases.
   with `overlay_hit_tolerance()`. Added `hit_divider_mouse(area, event)` for
   non-mutating fractional hit testing and `handle_mouse_low_priority(area, event,
   content_claimed)` so tabs/buttons/table content keep priority over divider
-  adjustment while active drags continue.
+  adjustment while active drags continue; claim only actual widget hit regions
+  (for example `TabsState::hit(...).is_some()` or button rects), not whole
+  container rows, so gaps between clickable items remain draggable.
 - **Fractional table header resize zones**: `TableState` header column resize
   handles now cover ±1/2 character cell around each column divider line instead
   of only the last cell. Added `hit_mouse`, `pointer_shape_at_mouse` and

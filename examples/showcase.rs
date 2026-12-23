@@ -397,8 +397,11 @@ impl ShowcaseApp {
         }
 
         // Clickable content claims the pointer first (low-priority dividers).
+        // Claim only actual interactive hits, not the whole tab container row,
+        // so gaps between tabs and buttons remain available to drag the
+        // overlay divider.
         let table_claimed = geo.table.contains(m.x, m.y);
-        let tabs_claimed = geo.tabs.contains(m.x, m.y);
+        let tabs_claimed = self.tabs.hit(geo.tabs, m.x, m.y).is_some();
         let reset_claimed = geo.reset_button.contains(m.x, m.y);
 
         if table_claimed && let Some(ev) = self.table.handle_mouse(geo.table, m) {
@@ -670,7 +673,13 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
     ly += 1;
     view.print_clipped(lx, ly, lw, "  Tabs/按钮/表格先命中，不抢焦点。", st(TEXT));
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  claimed 事件清除悬停并忽略 Down。", st(TEXT));
+    view.print_clipped(
+        lx,
+        ly,
+        lw,
+        "  控件间隙可拖动；claimed 仅标记点击项。",
+        st(TEXT),
+    );
     ly += 2;
     view.print_clipped(lx, ly, lw, "DropdownButton", st(CYAN).bold());
     ly += 1;

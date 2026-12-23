@@ -562,9 +562,13 @@ impl SplitState {
     ///
     /// Give interactive widgets (tabs, buttons, table headers, ...) the first
     /// chance to handle the event and pass `content_claimed = true` when they
-    /// took it. While the split is not already dragging, a claimed event clears
-    /// hover state and is ignored, so the divider never steals a click, hover
-    /// or focus from content inside its near-boundary band. While
+    /// took it. Claim only the actual clickable hit region (for example
+    /// `TabsState::hit(rect, x, y).is_some()` or a button rectangle), not the
+    /// whole surrounding container row: gaps between controls remain
+    /// unclaimed so the divider can still be dragged there. While the split is
+    /// not already dragging, a claimed event clears hover state and is
+    /// ignored, so the divider never steals a click, hover or focus from
+    /// content inside its near-boundary band. While
     /// [`SplitState::is_dragging`] is true events still continue the active
     /// drag regardless of `content_claimed`.
     pub fn handle_mouse_low_priority(
@@ -1184,7 +1188,7 @@ mod tests {
         assert!(!vsplit.is_dragging());
         assert!(!vsplit.is_hovered());
 
-        // Claimed hover also clears/does not show divider hover.
+        // The claimed hover clears the divider hover state.
         let near_first_side = mouse_frac(5, 5, 0, 240, MouseKind::Move, 0);
         assert_eq!(vsplit.handle_mouse(v_area, near_first_side), None);
         assert!(vsplit.is_hovered());
@@ -1193,6 +1197,33 @@ mod tests {
             None
         );
         assert!(!vsplit.is_hovered());
+        assert!(!vsplit.is_dragging());
+
+        // Gaps between clickable tabs are unclaimed and remain draggable for
+        // the low-priority overlay divider on the shared boundary row.
+        let gap_event = mouse_frac(
+            tabs_rect.x + 3,
+            tabs_rect.y,
+            0,
+            16,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        );
+        assert!(tabs.hit(tabs_rect, gap_event.x, gap_event.y).is_none());
+        assert!(!tabs.handle_mouse(tabs_rect, gap_event));
+        assert_eq!(
+            vsplit.handle_mouse_low_priority(v_area, gap_event, false),
+            None
+        );
+        assert!(vsplit.is_dragging());
+        assert_eq!(
+            vsplit.handle_mouse_low_priority(
+                v_area,
+                mouse_frac(5, 6, 0, 16, MouseKind::Up(MouseButton::Left), 0),
+                false
+            ),
+            None
+        );
         assert!(!vsplit.is_dragging());
 
         // Unclaimed divider interaction still hover/drag/resets normally.
