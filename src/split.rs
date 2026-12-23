@@ -16,7 +16,7 @@ use crate::lines::Line;
 use crate::rect::Rect;
 use crate::style::Style;
 
-const OVERLAY_DIVIDER_HIT_TOLERANCE: f32 = 0.25;
+const DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE: f32 = 0.5;
 
 /// Which axis a split divides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -121,6 +121,7 @@ pub struct SplitState {
     collapsed: bool,
     hovered: bool,
     overlay_divider: bool,
+    overlay_hit_tolerance: f32,
     drag: Option<SplitDrag>,
 }
 
@@ -145,6 +146,7 @@ impl SplitState {
             collapsed: false,
             hovered: false,
             overlay_divider: false,
+            overlay_hit_tolerance: DEFAULT_OVERLAY_DIVIDER_HIT_TOLERANCE,
             drag: None,
         }
     }
@@ -206,13 +208,36 @@ impl SplitState {
     /// their full content area.
     ///
     /// Hit testing for hover/drag/double-click-reset uses a near-boundary band
-    /// of 1/4 cell around the exact boundary via [`MouseEvent::fx`] /
-    /// [`MouseEvent::fy`]; the rest of the adjacent cell row/column stays
-    /// clickable by the panes. [`SplitState::hit_divider`] uses integer cell
-    /// coordinates and therefore matches the boundary cell itself.
+    /// around the exact boundary via [`MouseEvent::fx`] / [`MouseEvent::fy`],
+    /// defaulting to 1/2 cell on each side and configurable with
+    /// [`SplitState::overlay_divider_hit_tolerance`]. The rest of the adjacent
+    /// cell row/column stays clickable by the panes.
+    /// [`SplitState::hit_divider`] uses integer cell coordinates and therefore
+    /// matches the boundary cell itself.
     pub fn overlay_divider(mut self, enabled: bool) -> Self {
         self.overlay_divider = enabled;
         self
+    }
+
+    /// Configure the near-boundary hit band for overlay dividers, in cells on
+    /// each side of the exact boundary (default `0.5`, i.e. 1/2 cell).
+    ///
+    /// For example, `.overlay_divider_hit_tolerance(0.25)` narrows the band to
+    /// a quarter cell on each side. Non-finite or negative values are treated
+    /// as `0.0` (exact boundary only).
+    pub fn overlay_divider_hit_tolerance(mut self, tolerance: f32) -> Self {
+        self.overlay_hit_tolerance = if tolerance.is_finite() {
+            tolerance.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Configured near-boundary hit band for overlay dividers, in cells on
+    /// each side of the boundary (default `0.5`).
+    pub const fn overlay_hit_tolerance(&self) -> f32 {
+        self.overlay_hit_tolerance
     }
 
     /// Whether the split uses a zero-cell overlay divider.
@@ -409,12 +434,12 @@ impl SplitState {
             SplitOrientation::Horizontal => {
                 y >= area.y
                     && y < area.bottom()
-                    && (fx - layout.divider.x as f32).abs() <= OVERLAY_DIVIDER_HIT_TOLERANCE
+                    && (fx - layout.divider.x as f32).abs() <= self.overlay_hit_tolerance
             }
             SplitOrientation::Vertical => {
                 x >= area.x
                     && x < area.right()
-                    && (fy - layout.divider.y as f32).abs() <= OVERLAY_DIVIDER_HIT_TOLERANCE
+                    && (fy - layout.divider.y as f32).abs() <= self.overlay_hit_tolerance
             }
         }
     }
@@ -442,9 +467,11 @@ impl SplitState {
     /// A single left press on the divider starts a drag (continued across
     /// subsequent `Drag` events even outside `area` and ended by `Up`); a
     /// double-click resets the divider to its initial size. For overlay
-    /// dividers the pointer only needs to be within 1/4 cell of the exact
-    /// boundary (using [`MouseEvent::fx`] / [`MouseEvent::fy`]), so adjacent
-    /// pane content outside that narrow band remains clickable. Returns a
+    /// dividers the pointer only needs to be within the configured hit
+    /// tolerance (default 1/2 cell, see
+    /// [`SplitState::overlay_divider_hit_tolerance`]) of the exact boundary
+    /// (using [`MouseEvent::fx`] / [`MouseEvent::fy`]), so adjacent pane
+    /// content outside that band remains clickable. Returns a
     /// [`SplitEvent`] when the divider or pane size changed.
     pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<SplitEvent> {
         let layout = self.layout(area);
@@ -829,14 +856,14 @@ mod tests {
         // Away from the boundary the adjacent pane/header row stays clickable
         // and is not swallowed by a full one-cell hit row.
         assert_eq!(
-            split.handle_mouse(area, mouse_frac(5, 8, 128, 100, MouseKind::Move, 0)),
+            split.handle_mouse(area, mouse_frac(5, 8, 128, 150, MouseKind::Move, 0)),
             None
         );
         assert!(!split.is_hovered());
         assert_eq!(
             split.handle_mouse(
                 area,
-                mouse_frac(5, 8, 128, 100, MouseKind::Down(MouseButton::Left), 1)
+                mouse_frac(5, 8, 128, 150, MouseKind::Down(MouseButton::Left), 1)
             ),
             None
         );
@@ -920,7 +947,7 @@ mod tests {
         );
         assert!(hsplit.is_hovered());
         assert_eq!(
-            hsplit.handle_mouse(h_area, mouse_frac(10, 2, 100, 0, MouseKind::Move, 0)),
+            hsplit.handle_mouse(h_area, mouse_frac(10, 2, 150, 0, MouseKind::Move, 0)),
             None
         );
         assert!(!hsplit.is_hovered());
@@ -939,5 +966,129 @@ mod tests {
             Some(SplitEvent::Resized)
         );
         assert_eq!(hsplit.size(), 14);
+    }
+
+    #[test]
+    fn overlay_divider_hit_tolerance_defaults_to_half_cell_and_is_configurable() {
+        let area = Rect::new(0, 0, 30, 10);
+        let mut split = SplitState::horizontal(10).overlay_divider(true);
+        assert_eq!(split.overlay_hit_tolerance(), 0.5);
+
+        // Boundary is x = 10. Both exactly -0.5 and +0.5 cells hit.
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(9, 2, 128, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(split.is_hovered());
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(10, 2, 128, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(split.is_hovered());
+
+        // Just beyond half a cell on either side misses, keeping adjacent
+        // panel content clickable.
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(9, 2, 127, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!split.is_hovered());
+        assert_eq!(
+            split.handle_mouse(area, mouse_frac(10, 2, 129, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!split.is_hovered());
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(10, 2, 200, 0, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert!(!split.is_dragging());
+
+        // Dragging can start from either edge of the default half-cell band.
+        let mut plus = SplitState::horizontal(10).overlay_divider(true);
+        assert_eq!(
+            plus.handle_mouse(
+                area,
+                mouse_frac(10, 2, 128, 0, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert!(plus.is_dragging());
+        assert_eq!(
+            plus.handle_mouse(
+                area,
+                mouse_frac(13, 2, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::Resized)
+        );
+        assert_eq!(plus.size(), 13);
+
+        let mut minus = SplitState::horizontal(10).overlay_divider(true);
+        assert_eq!(
+            minus.handle_mouse(
+                area,
+                mouse_frac(9, 2, 128, 0, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert!(minus.is_dragging());
+        assert_eq!(
+            minus.handle_mouse(
+                area,
+                mouse_frac(13, 2, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::Resized)
+        );
+        assert_eq!(minus.size(), 14);
+
+        // The builder can still narrow the band to 1/4 cell.
+        let mut custom = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .overlay_divider_hit_tolerance(0.25);
+        assert_eq!(custom.overlay_hit_tolerance(), 0.25);
+        assert_eq!(
+            custom.handle_mouse(area, mouse_frac(10, 2, 64, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(custom.is_hovered());
+        assert_eq!(
+            custom.handle_mouse(area, mouse_frac(10, 2, 65, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!custom.is_hovered());
+        assert_eq!(
+            custom.handle_mouse(area, mouse_frac(9, 2, 192, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(custom.is_hovered());
+        assert_eq!(
+            custom.handle_mouse(area, mouse_frac(9, 2, 191, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!custom.is_hovered());
+
+        // Invalid tolerances become 0 (exact boundary only).
+        for invalid in [-1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let sanitized = SplitState::horizontal(10)
+                .overlay_divider(true)
+                .overlay_divider_hit_tolerance(invalid);
+            assert_eq!(sanitized.overlay_hit_tolerance(), 0.0);
+        }
+        let mut exact = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .overlay_divider_hit_tolerance(0.0);
+        assert_eq!(
+            exact.handle_mouse(area, mouse_frac(10, 2, 0, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(exact.is_hovered());
+        assert_eq!(
+            exact.handle_mouse(area, mouse_frac(10, 2, 1, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(!exact.is_hovered());
     }
 }
