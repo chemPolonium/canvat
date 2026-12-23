@@ -75,7 +75,7 @@
 //!   trigger-opened drag capture), [`DropdownButton`] / [`DropdownOutcome`]
 //!   (complete reusable trigger + popup menu-button interaction with full
 //!   trigger-hit rect, plain-click release keep-open, press-drag-release item
-//!   selection and outside-cancel), [`MenuBarState`] and
+//!   selection including drag-away/back-to-item and outside-cancel), [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
 //!   [`TableStyle`] for column geometry, fixed header/leading columns,
