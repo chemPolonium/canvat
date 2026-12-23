@@ -670,6 +670,366 @@ impl MenuState {
     }
 }
 
+/// Outcome of a [`DropdownButton`] mouse or keyboard interaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropdownOutcome {
+    /// Event was not relevant to the dropdown (closed and outside the trigger,
+    /// non-left mouse buttons, or unchanged highlight outside the popup).
+    Ignored,
+    /// Menu opened by pressing the trigger (or keyboard open key).
+    Open,
+    /// Highlight/scroll changed, or the trigger press was released on the
+    /// trigger while keeping the menu open.
+    Changed,
+    /// Menu item at this index was activated (menu closed in state).
+    Activate(usize),
+    /// Menu closed without activation (outside press/release, trigger click
+    /// toggle, or `Esc`; menu closed in state).
+    Close,
+}
+
+/// Reusable dropdown/menu-button controller around [`MenuState`].
+///
+/// It owns the complete trigger + popup interaction so hosts do not have to
+/// hand-roll trigger rects, plain-click release checks or press-drag-release
+/// bookkeeping. The host provides the full trigger hit rectangle (for
+/// example an entire custom-drawn slot header) and layout bounds; the
+/// controller opens the popup, keeps it open when a plain click releases on
+/// the trigger, supports press-drag-release over menu items, cancels when
+/// dragging out and releasing outside, closes on outside clicks, and routes
+/// keyboard/wheel events to [`MenuState`]. The trigger visual itself remains
+/// host-drawn (use [`DropdownButton::is_open`] /
+/// [`DropdownButton::is_trigger_pressed`] for styling).
+///
+/// Call [`DropdownButton::layout`] each frame to update the trigger/popup
+/// rectangles, forward mouse events while the menu is open or the pointer is
+/// on the trigger (including `Drag(Left)` / `Up(Left)` outside the trigger or
+/// popup under mouse capture), and render the popup with
+/// [`DropdownButton::render`] or [`DropdownButton::menu`].
+///
+/// ```
+/// use canvat::{DropdownButton, DropdownOutcome, MenuItem, MouseButton, MouseEvent, MouseKind, PopupPlacement, Rect};
+///
+/// let mut dropdown = DropdownButton::new(vec![
+///     MenuItem::action("Rename"),
+///     MenuItem::action("Delete").danger(),
+/// ]);
+/// let trigger = Rect::new(4, 2, 30, 1); // full clicked header/button rect
+/// let bounds = Rect::new(0, 0, 80, 24);
+/// let popup = dropdown.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+/// let click = MouseEvent {
+///     x: 25, y: 2, x_frac: 0, y_frac: 0,
+///     kind: MouseKind::Down(MouseButton::Left), clicks: 1,
+///     ctrl: false, alt: false, shift: false, wheel_x: 0, wheel_y: 0,
+/// };
+/// assert_eq!(dropdown.handle_mouse(click), DropdownOutcome::Open);
+/// assert!(dropdown.is_open());
+/// let release = MouseEvent { kind: MouseKind::Up(MouseButton::Left), ..click };
+/// assert_eq!(dropdown.handle_mouse(release), DropdownOutcome::Changed);
+/// assert!(dropdown.is_open());
+/// let _ = popup;
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropdownButton {
+    menu: MenuState,
+    trigger_rect: Rect,
+    popup_rect: Rect,
+    trigger_pressed: bool,
+    drag_entered_popup: bool,
+}
+
+impl DropdownButton {
+    /// Create a closed dropdown button with `items`.
+    pub fn new(items: Vec<MenuItem>) -> Self {
+        Self::with_menu(MenuState::new(items))
+    }
+
+    /// Create a closed dropdown button wrapping an existing [`MenuState`].
+    pub fn with_menu(menu: MenuState) -> Self {
+        let mut button = Self {
+            menu,
+            trigger_rect: Rect::default(),
+            popup_rect: Rect::default(),
+            trigger_pressed: false,
+            drag_entered_popup: false,
+        };
+        button.close();
+        button
+    }
+
+    /// Access the underlying menu state for inspection/rendering helpers.
+    pub const fn menu(&self) -> &MenuState {
+        &self.menu
+    }
+
+    /// Mutable access to the underlying menu state (for example to replace
+    /// items while closed).
+    pub fn menu_mut(&mut self) -> &mut MenuState {
+        &mut self.menu
+    }
+
+    /// Replace the menu items.
+    pub fn set_items(&mut self, items: Vec<MenuItem>) {
+        self.menu.set_items(items);
+    }
+
+    /// Menu items.
+    pub fn items(&self) -> &[MenuItem] {
+        self.menu.items()
+    }
+
+    /// Whether the dropdown menu is currently open.
+    pub const fn is_open(&self) -> bool {
+        self.menu.is_open()
+    }
+
+    /// Whether a left-button press that started on the trigger is currently
+    /// active (used for trigger visual/pressed feedback).
+    pub const fn is_trigger_pressed(&self) -> bool {
+        self.trigger_pressed
+    }
+
+    /// Highlighted menu item index while open.
+    pub const fn highlighted(&self) -> Option<usize> {
+        self.menu.highlighted()
+    }
+
+    /// First visible menu item index.
+    pub const fn scroll_offset(&self) -> usize {
+        self.menu.scroll_offset()
+    }
+
+    /// Full trigger hit rectangle last supplied to [`DropdownButton::layout`].
+    pub const fn trigger_rect(&self) -> Rect {
+        self.trigger_rect
+    }
+
+    /// Popup rectangle last computed by [`DropdownButton::layout`] /
+    /// [`DropdownButton::layout_with_anchor`].
+    pub const fn popup_rect(&self) -> Rect {
+        self.popup_rect
+    }
+
+    /// Open the menu programmatically (for example from a keyboard shortcut).
+    pub fn open(&mut self) -> bool {
+        self.trigger_pressed = false;
+        self.drag_entered_popup = false;
+        self.menu.open()
+    }
+
+    /// Close the menu programmatically and clear trigger-press state.
+    pub fn close(&mut self) -> bool {
+        self.trigger_pressed = false;
+        self.drag_entered_popup = false;
+        self.menu.close()
+    }
+
+    /// Toggle the menu open state programmatically.
+    pub fn toggle_open(&mut self) -> bool {
+        if self.menu.is_open() {
+            self.close()
+        } else {
+            self.open()
+        }
+    }
+
+    /// Compute popup geometry using `trigger` as both the full trigger hit
+    /// rectangle and layout anchor. The rectangles are stored for subsequent
+    /// [`DropdownButton::handle_mouse`] / [`DropdownButton::render`] calls.
+    /// Returns the popup rectangle.
+    pub fn layout(
+        &mut self,
+        trigger: Rect,
+        bounds: Rect,
+        max_width: u16,
+        max_rows: u16,
+        placement: PopupPlacement,
+        gap: u16,
+    ) -> Rect {
+        self.layout_with_anchor(
+            trigger, trigger, bounds, max_width, max_rows, placement, gap,
+        )
+    }
+
+    /// Like [`DropdownButton::layout`] but positions the popup relative to a
+    /// separate `anchor` rectangle while `trigger` remains the full clicked
+    /// hit region (for example a narrow title cell inside a wide header).
+    #[allow(clippy::too_many_arguments)]
+    pub fn layout_with_anchor(
+        &mut self,
+        trigger: Rect,
+        anchor: Rect,
+        bounds: Rect,
+        max_width: u16,
+        max_rows: u16,
+        placement: PopupPlacement,
+        gap: u16,
+    ) -> Rect {
+        self.trigger_rect = trigger;
+        self.popup_rect = self
+            .menu
+            .layout(anchor, bounds, max_width, max_rows, placement, gap);
+        self.popup_rect
+    }
+
+    /// Render the open popup with the geometry from the last
+    /// [`DropdownButton::layout`] call. Does nothing while closed.
+    pub fn render(&self, view: &mut View<'_>, style: &PopupStyle) {
+        if self.menu.is_open() && !self.popup_rect.is_empty() {
+            self.menu.render(view, self.popup_rect, style);
+        }
+    }
+
+    fn map_menu_outcome(&mut self, outcome: MenuOutcome) -> DropdownOutcome {
+        if !self.menu.is_open() {
+            self.trigger_pressed = false;
+            self.drag_entered_popup = false;
+        }
+        match outcome {
+            MenuOutcome::Ignored => DropdownOutcome::Ignored,
+            MenuOutcome::Changed => DropdownOutcome::Changed,
+            MenuOutcome::Close => DropdownOutcome::Close,
+            MenuOutcome::Activate(index) => DropdownOutcome::Activate(index),
+        }
+    }
+
+    fn delegate_menu_mouse(&mut self, event: MouseEvent) -> DropdownOutcome {
+        let outcome = self.menu.handle_mouse(self.popup_rect, event);
+        self.map_menu_outcome(outcome)
+    }
+
+    /// Handle a mouse event for the trigger/popup interaction.
+    ///
+    /// Call [`DropdownButton::layout`] first each frame so the full trigger
+    /// and popup rectangles are known. Hosts should forward mouse events when
+    /// the pointer is on the trigger, while the menu is open, and while a
+    /// trigger press is active (including `Drag(Left)` / `Up(Left)` outside
+    /// the trigger/popup under mouse capture).
+    ///
+    /// Semantics:
+    /// * `Down(Left)` on the trigger while closed opens the menu
+    ///   ([`DropdownOutcome::Open`]) and arms a trigger press.
+    /// * Releasing (`Up(Left)`) on the same trigger without dragging keeps the
+    ///   menu open ([`DropdownOutcome::Changed`]); this uses the full trigger
+    ///   rectangle, not a 1x1 anchor.
+    /// * Pressing the trigger, dragging over an enabled item and releasing
+    ///   activates it ([`DropdownOutcome::Activate(index)`]); dragging back
+    ///   out and releasing cancels ([`DropdownOutcome::Close`]).
+    /// * A second `Down(Left)` on the trigger while open toggles it closed;
+    ///   `Down(Left)` outside the popup/trigger also closes; releases outside
+    ///   close without activation.
+    /// * While open, menu clicks/drags/releases/wheel are delegated to
+    ///   [`MenuState::handle_mouse`]; right/middle clicks are ignored so
+    ///   context menus are unaffected.
+    pub fn handle_mouse(&mut self, event: MouseEvent) -> DropdownOutcome {
+        if !self.menu.is_open() {
+            self.trigger_pressed = false;
+            self.drag_entered_popup = false;
+            return match event.kind {
+                MouseKind::Down(MouseButton::Left)
+                    if self.trigger_rect.contains(event.x, event.y) =>
+                {
+                    if self.menu.open() {
+                        self.trigger_pressed = true;
+                        DropdownOutcome::Open
+                    } else {
+                        DropdownOutcome::Ignored
+                    }
+                }
+                _ => DropdownOutcome::Ignored,
+            };
+        }
+
+        let in_trigger = self.trigger_rect.contains(event.x, event.y);
+        let in_popup = self.popup_rect.contains(event.x, event.y);
+        if self.trigger_pressed {
+            return match event.kind {
+                MouseKind::Up(MouseButton::Left) => {
+                    let entered = self.drag_entered_popup;
+                    self.trigger_pressed = false;
+                    self.drag_entered_popup = false;
+                    if in_popup {
+                        self.delegate_menu_mouse(event)
+                    } else if in_trigger && !entered {
+                        // Plain click: release on the full trigger rectangle
+                        // keeps the menu open.
+                        DropdownOutcome::Changed
+                    } else {
+                        self.menu.close();
+                        DropdownOutcome::Close
+                    }
+                }
+                MouseKind::Drag(MouseButton::Left) | MouseKind::Move => {
+                    if in_popup {
+                        self.drag_entered_popup = true;
+                    }
+                    self.delegate_menu_mouse(event)
+                }
+                MouseKind::ScrollUp | MouseKind::ScrollDown if in_popup => {
+                    self.delegate_menu_mouse(event)
+                }
+                MouseKind::ScrollUp | MouseKind::ScrollDown => DropdownOutcome::Ignored,
+                _ => DropdownOutcome::Ignored,
+            };
+        }
+
+        match event.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                if in_trigger || !in_popup {
+                    self.menu.close();
+                    DropdownOutcome::Close
+                } else {
+                    self.delegate_menu_mouse(event)
+                }
+            }
+            MouseKind::Up(MouseButton::Left) => {
+                if in_popup {
+                    self.delegate_menu_mouse(event)
+                } else if in_trigger {
+                    DropdownOutcome::Ignored
+                } else {
+                    self.menu.close();
+                    DropdownOutcome::Close
+                }
+            }
+            MouseKind::Move | MouseKind::Drag(MouseButton::Left) => self.delegate_menu_mouse(event),
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                if in_popup {
+                    self.delegate_menu_mouse(event)
+                } else {
+                    DropdownOutcome::Ignored
+                }
+            }
+            _ => DropdownOutcome::Ignored,
+        }
+    }
+
+    /// Handle a key while the dropdown is focused.
+    ///
+    /// While open, keys are delegated to [`MenuState::handle_key`] (`Up` /
+    /// `Down` / `Home` / `End` / `PageUp` / `PageDown` / typeahead /
+    /// `Enter` / `Space` / `Esc`). While closed, `Down`, `Enter` or `Space`
+    /// opens the menu.
+    pub fn handle_key(&mut self, key: Key) -> DropdownOutcome {
+        if !self.menu.is_open() {
+            self.trigger_pressed = false;
+            self.drag_entered_popup = false;
+            return match key {
+                Key::Down | Key::Enter | Key::Char(' ') => {
+                    if self.menu.open() {
+                        DropdownOutcome::Open
+                    } else {
+                        DropdownOutcome::Ignored
+                    }
+                }
+                _ => DropdownOutcome::Ignored,
+            };
+        }
+        let outcome = self.menu.handle_key(key);
+        self.map_menu_outcome(outcome)
+    }
+}
+
 /// Result of interacting with a [`MenuBarState`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuBarOutcome {
@@ -1819,6 +2179,220 @@ mod tests {
             MenuOutcome::Close
         );
         assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn dropdown_plain_click_uses_full_trigger_rect_and_stays_open() {
+        let mut dropdown = DropdownButton::new(sample_items());
+        let trigger = Rect::new(10, 1, 30, 1); // full slot/header hit region
+        let bounds = Rect::new(0, 0, 80, 24);
+        let popup = dropdown.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        assert!(!dropdown.is_open());
+        assert_eq!(dropdown.trigger_rect(), trigger);
+        assert_eq!(dropdown.popup_rect(), popup);
+        assert_eq!(popup.y, trigger.y + 1);
+
+        // Press far from a hypothetical 1x1 anchor (near the right edge of the
+        // full trigger rect) opens the menu.
+        let press = mouse(
+            trigger.x + 25,
+            trigger.y,
+            MouseKind::Down(MouseButton::Left),
+        );
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert!(dropdown.is_open());
+        assert!(dropdown.is_trigger_pressed());
+
+        // Releasing on the full trigger keeps the menu open (regression for
+        // hosts that passed only a 1x1 anchor and saw the menu close).
+        let release = mouse(trigger.x + 25, trigger.y, MouseKind::Up(MouseButton::Left));
+        assert_eq!(dropdown.handle_mouse(release), DropdownOutcome::Changed);
+        assert!(dropdown.is_open());
+        assert!(!dropdown.is_trigger_pressed());
+
+        // Clicking an enabled item after the trigger release activates it.
+        let item_x = popup.x + 1;
+        let item_y = popup.y;
+        let _ = dropdown.handle_mouse(mouse(item_x, item_y, MouseKind::Down(MouseButton::Left)));
+        assert_eq!(
+            dropdown.handle_mouse(mouse(item_x, item_y, MouseKind::Up(MouseButton::Left))),
+            DropdownOutcome::Activate(0)
+        );
+        assert!(!dropdown.is_open());
+    }
+
+    #[test]
+    fn dropdown_press_drag_release_selects_and_dragging_out_cancels() {
+        let mut dropdown = DropdownButton::new(sample_items());
+        let trigger = Rect::new(4, 2, 28, 1);
+        let bounds = Rect::new(0, 0, 80, 24);
+        let popup = dropdown.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        let press = mouse(
+            trigger.x + 20,
+            trigger.y,
+            MouseKind::Down(MouseButton::Left),
+        );
+
+        // Press trigger, drag over enabled row 3, release there selects it.
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        let item3 = mouse(popup.x + 1, popup.y + 3, MouseKind::Drag(MouseButton::Left));
+        assert_eq!(dropdown.handle_mouse(item3), DropdownOutcome::Changed);
+        assert_eq!(dropdown.highlighted(), Some(3));
+        let release3 = mouse(popup.x + 1, popup.y + 3, MouseKind::Up(MouseButton::Left));
+        assert_eq!(
+            dropdown.handle_mouse(release3),
+            DropdownOutcome::Activate(3)
+        );
+        assert!(!dropdown.is_open());
+        assert!(!dropdown.is_trigger_pressed());
+
+        // Press trigger, drag into menu, drag back out, release outside:
+        // cancel without activating.
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(dropdown.handle_mouse(item3), DropdownOutcome::Changed);
+        let outside_drag = mouse(0, 0, MouseKind::Drag(MouseButton::Left));
+        assert_eq!(
+            dropdown.handle_mouse(outside_drag),
+            DropdownOutcome::Changed
+        );
+        assert_eq!(dropdown.highlighted(), None);
+        let outside_release = mouse(0, 0, MouseKind::Up(MouseButton::Left));
+        assert_eq!(
+            dropdown.handle_mouse(outside_release),
+            DropdownOutcome::Close
+        );
+        assert!(!dropdown.is_open());
+
+        // Dragging into the popup and back out onto the trigger also cancels
+        // when released (once a drag entered the menu, release on trigger is
+        // not a plain click).
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(dropdown.handle_mouse(item3), DropdownOutcome::Changed);
+        let trigger_drag = mouse(
+            trigger.x + 20,
+            trigger.y,
+            MouseKind::Drag(MouseButton::Left),
+        );
+        let _ = dropdown.handle_mouse(trigger_drag);
+        let trigger_release = mouse(trigger.x + 20, trigger.y, MouseKind::Up(MouseButton::Left));
+        assert_eq!(
+            dropdown.handle_mouse(trigger_release),
+            DropdownOutcome::Close
+        );
+        assert!(!dropdown.is_open());
+
+        // Press on trigger then release outside without entering the menu
+        // cancels as well.
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(
+            dropdown.handle_mouse(outside_release),
+            DropdownOutcome::Close
+        );
+        assert!(!dropdown.is_open());
+    }
+
+    #[test]
+    fn dropdown_toggle_outside_right_click_keyboard_and_scroll() {
+        let mut dropdown = DropdownButton::new(sample_items());
+        let trigger = Rect::new(4, 2, 28, 1);
+        let bounds = Rect::new(0, 0, 80, 24);
+        let _ = dropdown.layout(trigger, bounds, 24, 6, PopupPlacement::Below, 0);
+        let press = mouse(trigger.x + 1, trigger.y, MouseKind::Down(MouseButton::Left));
+        let release = mouse(trigger.x + 1, trigger.y, MouseKind::Up(MouseButton::Left));
+
+        // Right-clicking the trigger does not open or toggle the dropdown.
+        let right = mouse(
+            trigger.x + 1,
+            trigger.y,
+            MouseKind::Down(MouseButton::Right),
+        );
+        assert_eq!(dropdown.handle_mouse(right), DropdownOutcome::Ignored);
+        assert!(!dropdown.is_open());
+
+        // Open with a plain click, then second trigger press toggles closed.
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(dropdown.handle_mouse(release), DropdownOutcome::Changed);
+        assert!(dropdown.is_open());
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Close);
+        assert!(!dropdown.is_open());
+
+        // Open, then outside left press closes; right-click while open is
+        // ignored so host context menus remain unaffected.
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(dropdown.handle_mouse(release), DropdownOutcome::Changed);
+        let right_inside = mouse(
+            trigger.x + 1,
+            trigger.y,
+            MouseKind::Down(MouseButton::Right),
+        );
+        assert_eq!(
+            dropdown.handle_mouse(right_inside),
+            DropdownOutcome::Ignored
+        );
+        assert!(dropdown.is_open());
+        let outside = mouse(0, 0, MouseKind::Down(MouseButton::Left));
+        assert_eq!(dropdown.handle_mouse(outside), DropdownOutcome::Close);
+        assert!(!dropdown.is_open());
+
+        // Keyboard: open from closed, navigate, Esc closes, Enter activates.
+        assert_eq!(dropdown.handle_key(Key::Down), DropdownOutcome::Open);
+        assert!(dropdown.is_open());
+        assert_eq!(dropdown.handle_key(Key::Down), DropdownOutcome::Changed);
+        assert_eq!(dropdown.highlighted(), Some(3));
+        assert_eq!(dropdown.handle_key(Key::Esc), DropdownOutcome::Close);
+        assert!(!dropdown.is_open());
+        assert_eq!(dropdown.handle_key(Key::Char(' ')), DropdownOutcome::Open);
+        assert_eq!(
+            dropdown.handle_key(Key::Enter),
+            DropdownOutcome::Activate(0)
+        );
+        assert!(!dropdown.is_open());
+
+        // Scroll inside popup changes offset; outside scroll is ignored.
+        let items = (0..8)
+            .map(|i| MenuItem::action(format!("Action {i}")))
+            .collect();
+        let mut scrolled = DropdownButton::new(items);
+        let popup = scrolled.layout(trigger, bounds, 24, 3, PopupPlacement::Below, 0);
+        assert_eq!(popup.h, 3);
+        assert_eq!(scrolled.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(scrolled.handle_mouse(release), DropdownOutcome::Changed);
+        let wheel_inside = mouse(popup.x + 1, popup.y, MouseKind::ScrollDown);
+        assert_eq!(
+            scrolled.handle_mouse(wheel_inside),
+            DropdownOutcome::Changed
+        );
+        assert!(scrolled.scroll_offset() > 0);
+        let wheel_outside = mouse(0, 0, MouseKind::ScrollDown);
+        assert_eq!(
+            scrolled.handle_mouse(wheel_outside),
+            DropdownOutcome::Ignored
+        );
+    }
+
+    #[test]
+    fn dropdown_with_menu_layout_anchor_and_programmatic_state() {
+        let mut menu = MenuState::new(sample_items());
+        menu.open();
+        let mut dropdown = DropdownButton::with_menu(menu);
+        assert!(!dropdown.is_open()); // with_menu normalizes to closed
+        let trigger = Rect::new(0, 5, 20, 1);
+        let anchor = Rect::new(15, 5, 2, 1);
+        let bounds = Rect::new(0, 0, 60, 20);
+        let popup =
+            dropdown.layout_with_anchor(trigger, anchor, bounds, 20, 6, PopupPlacement::Below, 0);
+        assert_eq!(dropdown.trigger_rect(), trigger);
+        assert_eq!(dropdown.popup_rect(), popup);
+        assert!(popup.x >= anchor.x.min(bounds.right().saturating_sub(popup.w)));
+        assert!(dropdown.open());
+        assert!(dropdown.is_open());
+        assert!(dropdown.toggle_open());
+        assert!(!dropdown.is_open());
+        dropdown.set_items(vec![MenuItem::action("Only")]);
+        assert_eq!(dropdown.items().len(), 1);
+        assert!(dropdown.open());
+        dropdown.close();
+        assert!(!dropdown.is_open());
     }
 
     #[test]

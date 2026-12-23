@@ -72,7 +72,10 @@
 //!   [`SelectState`] / [`MultiSelectState`] searchable
 //!   dropdown/checklist; [`MenuState`] (native-style press/drag/release
 //!   selection with `is_pressed`, release outside dismissal and
-//!   trigger-opened drag capture), [`MenuBarState`] and
+//!   trigger-opened drag capture), [`DropdownButton`] / [`DropdownOutcome`]
+//!   (complete reusable trigger + popup menu-button interaction with full
+//!   trigger-hit rect, plain-click release keep-open, press-drag-release item
+//!   selection and outside-cancel), [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
 //!   [`TableStyle`] for column geometry, fixed header/leading columns,
@@ -282,8 +285,8 @@ pub use input::{CursorShape, InputMetrics, TextInputOptions, TextInputState};
 pub use lines::{Line, LineWeight};
 pub use markdown::{LinkRegion, MarkdownDocument, MarkdownLayout, MarkdownStyle, render_markdown};
 pub use menu::{
-    CommandItem, CommandPaletteState, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome,
-    MenuState, PaletteOutcome,
+    CommandItem, CommandPaletteState, DropdownButton, DropdownOutcome, MenuBarOutcome,
+    MenuBarState, MenuItem, MenuOutcome, MenuState, PaletteOutcome,
 };
 pub use overlay::{
     Backdrop, ClosedLayer, LayerId, LayerStack, OverlayKind, OverlayLayer, OverlayPolicy,
