@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use crate::app::{Key, KeyEvent};
+use crate::app::{Key, KeyEvent, MouseEvent};
 use crate::buffer::View;
 use crate::color::Color;
 use crate::input::{CursorShape, TextInputOptions, TextInputState};
@@ -309,6 +309,23 @@ impl TextFieldState {
     /// inner [`TextInputState`] unless the field is disabled.
     pub fn handle_key(&mut self, key: KeyEvent, ticks: u64) -> bool {
         self.enabled && self.input.handle_key(key, ticks)
+    }
+
+    /// Handle a mouse event for this field. Events inside the editable input
+    /// rectangle (or continuing an active drag) are delegated to the inner
+    /// [`TextInputState::handle_mouse`] using the layout computed from `area`.
+    pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent, ticks: u64) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let input = self.layout(area).input;
+        if input.is_empty() {
+            return false;
+        }
+        if !input.contains(event.x, event.y) && !self.input.is_mouse_dragging() {
+            return false;
+        }
+        self.input.handle_mouse(input, event, ticks)
     }
 
     /// Render the label, input and help/error row into `area`, returning the
@@ -841,6 +858,12 @@ impl NumericFieldState {
             self.validate();
         }
         handled
+    }
+
+    /// Handle a mouse event for the numeric field, delegating to the inner
+    /// [`TextFieldState::handle_mouse`] (disabled fields ignore events).
+    pub fn handle_mouse(&mut self, area: Rect, event: MouseEvent, ticks: u64) -> bool {
+        self.field.handle_mouse(area, event, ticks)
     }
 
     /// Render the numeric field (running live validation first when enabled)

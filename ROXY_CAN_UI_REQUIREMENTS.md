@@ -15,7 +15,7 @@
   可选右键 `grip_menu` 菜单返回动作索引；`grip_pointer_shape` 与通用
   `ResizeAxes` / `pointer_shape` 提供横/竖/四向 resize 光标）、`LayerStack` 浮层、
   `MenuState` / `MenuBarState`/
-  `CommandPaletteState`、`TooltipState`、`ConfirmDialog`、`TextInputState`、`SelectState`、
+  `CommandPaletteState`、`TooltipState`、`ConfirmDialog`、`TextInputState`（含鼠标选择交互）、`SelectState`、
   `OpenFileDialog` / `SaveFileDialog`、`WindowConfig::state_path` 窗口几何持久化、
   精准触控板滚轮与横向滚轮、`RepaintHandle` 后台唤醒。
 - BigText 大字号层（`View::big_text` / `big_text_scaled`）已用于主面板大数字；
@@ -50,6 +50,49 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
 - 总线模型、命令执行、快照、观测窗口、工程文件由 `roxy-can` 维护；canvat 只提供
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
+
+## 2026-12-24：TextInputState 鼠标选择支持（基于 v0.11.0）
+
+- `TextInputState::render` 记录最近渲染的非空矩形，`last_rect() -> Option<Rect>`
+  查询（未渲染或最近一次渲染为空矩形时返回 `None`）。
+- 新增坐标映射：`index_at_point(rect, x, y)`（含小数坐标）、`index_at(rect, x, y)`
+  （整数格）、`index_at_mouse(rect, &event)`（使用 `MouseEvent::fx()/fy()`）。
+  按当前单行/多行、`soft_wrap`、`scroll_row`/`scroll_col`、宽字符宽度与
+  Unicode cluster 边界映射到最近光标索引；点击字符/宽字形左半取前边界、右半取
+  后边界，不会切开宽字符、组合字符/emoji 簇。`rect` 外安全夹取：左外到行首、
+  右外到行尾、上外到首行、下外到末行，不 panic。
+- 新增鼠标事件 API：`handle_mouse(rect, event, ticks) -> bool` 可由宿主直接转发
+  `Event::Mouse`；另有便捷版 `handle_mouse_rendered(event, ticks)` 使用
+  `last_rect()`（未渲染时返回 `false`）。`is_mouse_dragging()` 查询拖选状态。
+  - 左键 `Down`：定位光标、清除旧选择、记录拖选 anchor、进入拖选状态、
+    `touch(ticks)` 重置闪烁并 `ensure_cursor_visible()`；`clicks >= 2` 双击选择
+    光标下 ASCII word（字母/数字/下划线，连续空白段同样整段选择；CJK/其他按完整
+    Unicode cluster 选择），`clicks >= 3` 三击全选。
+  - `Drag(Left)` 与拖选期间的 `Move`：anchor 固定在按下位置，cursor 跟随鼠标更新
+    选区并 `ensure_cursor_visible()`；支持正向/反向/跨行拖选，越界按上述规则夹取。
+  - `Up(Left)`：结束拖选状态并保留选区，返回 `true`；后续无按键的 `Move` 不改变
+    光标/选区。右键/中键/滚轮忽略并返回 `false`。
+  - 选区沿用现有 `selection()` / `selected_text()` / `selection_style` 渲染，
+    与 `copy_selection` / `cut_selection` / `paste` / `select_all` 直接配合
+    （拖选后 `copy_selection()` / `cut_selection()` 返回拖选文本）。
+- `TextFieldState::handle_mouse(area, event, ticks)` 与
+  `NumericFieldState::handle_mouse(area, event, ticks)` 按字段布局将输入矩形内
+  （或进行中的拖选）鼠标事件委托给内部 `TextInputState`；禁用字段忽略事件。
+- 示例 `examples/input.rs` 与 `examples/widgets.rs` 已接入输入框鼠标转发：
+  I-beam 指针、点击定位、拖动选择、双击选词（宿主可直接照搬）：
+  ```rust
+  let rect = layout.input; // 与 render 使用的输入框矩形一致
+  let _ = input.handle_mouse(rect, m, ctx.ticks);
+  // 或 render 后无需重复传 rect：
+  let _ = input.handle_mouse_rendered(m, ctx.ticks);
+  if let Some(rect) = input.last_rect() {
+      let idx = input.index_at_mouse(rect, &m);
+  }
+  ```
+- 单元测试覆盖：`render` 记录/清空 `last_rect`、空文本与普通文本点击、字符左右半
+  边界、CJK 宽字符与组合簇、正向/反向/跨行拖选、四向越界夹取、双击选词/标点/
+  簇与三击全选、水平 `scroll_col` 与垂直 `scroll_row` 滚动映射、`soft_wrap`
+  视觉行映射、`Up` 清理与释放后 `Move` 忽略、右键忽略及 `handle_mouse_rendered`。
 
 ## 2026-12-24：复选框矢量框改为直角方框
 

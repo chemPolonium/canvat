@@ -13,7 +13,8 @@
 //!   cargo run --example widgets -- --size=100x30  startup size
 //!
 //! Controls: Tab/Shift+Tab cycle focus, Enter/Space activate, arrows/Home/End
-//! adjust radios, tabs and the slider, mouse hover/click/drag, Esc quits.
+//! adjust radios, tabs and the slider, mouse hover/click/drag (click/drag/double
+//! click selects text inside the input), Esc quits.
 
 use canvat::{
     Align, App, ButtonState, CheckboxState, Color, Context, ControlStyle, Event, Key, Line,
@@ -423,7 +424,8 @@ impl App for WidgetsApp {
                     || inside(layout.switch_live)
                     || inside(layout.radio)
                     || inside(layout.slider);
-                ctx.set_cursor(if over_input {
+                let was_input_dragging = self.input.is_mouse_dragging();
+                ctx.set_cursor(if over_input || was_input_dragging {
                     PointerShape::IBeam
                 } else if over_clickable {
                     PointerShape::Hand
@@ -431,8 +433,14 @@ impl App for WidgetsApp {
                     PointerShape::Arrow
                 });
 
-                if down && over_input {
-                    self.set_focus(Focus::Input);
+                if over_input || was_input_dragging {
+                    let handled = self.input.handle_mouse(layout.input, m, ctx.ticks);
+                    if down && over_input {
+                        self.set_focus(Focus::Input);
+                    }
+                    if handled || was_input_dragging || self.input.is_mouse_dragging() {
+                        return;
+                    }
                 }
                 if self.tabs.handle_mouse(layout.tabs, m) {
                     let tab = self.tabs.tabs()[self.tabs.selected()].clone();

@@ -3,6 +3,33 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **`TextInputState` mouse selection**: `render` now records the last non-empty
+  rectangle (`last_rect() -> Option<Rect>`, cleared by an empty render), and
+  added `handle_mouse(rect, event, ticks) -> bool`,
+  `handle_mouse_rendered(event, ticks) -> bool`,
+  `is_mouse_dragging() -> bool`, plus coordinate mapping helpers
+  `index_at_point(rect, x, y)`, `index_at(rect, x, y)` and
+  `index_at_mouse(rect, &event)`. Left `Down` positions the caret, clears the
+  old selection, records the drag anchor, enters drag mode, resets blink timing
+  and keeps the cursor visible; double-click selects the ASCII word
+  (letters/digits/underscore), contiguous whitespace or Unicode cluster under
+  the pointer, and triple-click selects all text. `Drag(Left)` and `Move` while
+  dragging update the selection with the anchor fixed (forward, reverse and
+  cross-line), clamp safely outside the rectangle (left to line start, right to
+  line end, above to first line, below to last line) and never split wide
+  characters or clusters, respecting single/multi-line mode, `soft_wrap`,
+  `scroll_row` and `scroll_col`. `Up(Left)` ends drag mode while preserving the
+  selection; right/middle clicks and wheel events are ignored. Mouse selections
+  work directly with `copy_selection` / `cut_selection` / `paste` /
+  `select_all`. `TextFieldState::handle_mouse` and
+  `NumericFieldState::handle_mouse` delegate events inside the field input
+  rect (or an active drag) to the inner `TextInputState`. The `input` and
+  `widgets` examples forward mouse events for caret placement, drag selection
+  and double-click word selection.
+
 ## v0.11.0
 
 ### Added

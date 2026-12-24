@@ -9,7 +9,8 @@
 //!   inside the input field in the app's font, with the native candidate box
 //!   following the caret,
 //! * live bilingual filtering of a command list (中文 / English / description),
-//! * keyboard navigation, mouse selection, scrolling and scrollbar,
+//! * keyboard navigation, mouse selection (click caret/word, drag selection,
+//!   scrolling and scrollbar),
 //! * clipboard paste through `Event::Paste` (window `Ctrl+V` / `WM_PASTE`).
 //!
 //! Run modes:
@@ -18,7 +19,8 @@
 //!
 //! Controls: type to filter, Up/Down or PageUp/PageDown select, Enter run,
 //! Left/Right/Home/End/Backspace/Delete/Ctrl+A/Ctrl+U edit, Ctrl+V paste,
-//! Esc clears the input or quits when empty, mouse click selects an item.
+//! Esc clears the input or quits when empty, mouse click positions the caret,
+//! drag selects text, double-click selects a word, mouse click selects an item.
 
 use canvat::{
     Align, App, Color, Context, CursorShape, Event, Key, Line, ListState, MouseButton, MouseKind,
@@ -267,16 +269,20 @@ impl App for InputDemoApp {
                 self.input.touch(ctx.ticks);
             }
             Event::Mouse(m) => {
-                let in_input = ctx.width >= MIN_W
-                    && ctx.height >= MIN_H
-                    && m.y == 2
-                    && m.x >= 1
-                    && m.x < ctx.width.saturating_sub(1);
-                ctx.set_cursor(if in_input {
+                let input_rect = input_area(ctx.width, ctx.height);
+                let over_input = input_rect.contains(m.x, m.y);
+                let was_dragging = self.input.is_mouse_dragging();
+                ctx.set_cursor(if over_input || was_dragging {
                     PointerShape::IBeam
                 } else {
                     PointerShape::Arrow
                 });
+                if over_input || was_dragging {
+                    let handled = self.input.handle_mouse(input_rect, m, ctx.ticks);
+                    if handled || was_dragging || self.input.is_mouse_dragging() {
+                        return;
+                    }
+                }
                 if let MouseKind::Down(MouseButton::Left) = m.kind
                     && let Some(index) = self.list.hit(list_rect, m.x, m.y)
                 {
@@ -293,6 +299,16 @@ impl App for InputDemoApp {
     fn draw(&mut self, view: &mut View<'_>) {
         draw_ui(self, view);
     }
+}
+
+fn input_area(w: u16, h: u16) -> Rect {
+    if w < MIN_W || h < MIN_H {
+        return Rect::new(0, 0, 0, 0);
+    }
+    let prompt_w = text_width(" 搜索 Search ▸ ");
+    let text_x = 2 + prompt_w;
+    let text_w = w.saturating_sub(text_x + 2);
+    Rect::new(text_x, 2, text_w, 1)
 }
 
 fn list_area(w: u16, h: u16) -> Rect {
@@ -370,11 +386,8 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
     view.outline(field_box, Line::medium(CYAN));
     let prompt = " 搜索 Search ▸ ";
     view.print(2, 2, prompt, st(AMBER).bold());
-    let prompt_w = text_width(prompt);
-    let text_x = 2 + prompt_w;
-    let text_w = w.saturating_sub(text_x + 2);
-    if text_w > 0 {
-        let text_rect = Rect::new(text_x, 2, text_w, 1);
+    let text_rect = input_area(w, h);
+    if !text_rect.is_empty() {
         let options = TextInputOptions::default()
             .styles(
                 st(TEXT).bold(),

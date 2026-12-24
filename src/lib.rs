@@ -138,7 +138,10 @@
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
 //!   selection, copy/cut, cursor movement, IME composition preedit, soft
-//!   wrapping, viewport scrolling, blink timing and a render helper
+//!   wrapping, viewport scrolling, blink timing, mouse selection
+//!   ([`TextInputState::handle_mouse`], [`TextInputState::last_rect`],
+//!   [`TextInputState::index_at_point`]: click/drag/double-click word
+//!   selection with safe outside clamping) and a render helper
 //!   ([`TextInputOptions`], [`CursorShape`], [`InputMetrics`]); the render
 //!   helper draws preedit inline at the caret and reports its anchor via
 //!   [`View::set_ime_position`] so IME candidate windows follow it.

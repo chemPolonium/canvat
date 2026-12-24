@@ -1,12 +1,19 @@
 //! Editable text input state with Unicode-aware cursor movement, selection,
-//! viewport scrolling and blink timing.
+//! viewport scrolling, mouse selection and blink timing.
 //!
 //! Cursor positions and selection ranges are expressed in **char indices**
 //! (Unicode scalar values), never byte offsets. Editing operations handle
 //! combining marks, ZWJ sequences, CJK wide characters and non-BMP characters
 //! as single clusters.
+//!
+//! Mouse support is available through [`TextInputState::handle_mouse`] (or
+//! [`TextInputState::handle_mouse_rendered`] using the rectangle recorded by
+//! [`TextInputState::render`]): left click positions the caret, drag selects,
+//! double-click selects a word, and [`TextInputState::index_at_point`] maps
+//! cell coordinates to cluster boundaries accounting for wrapping and
+//! scrolling.
 
-use crate::app::{Key, KeyEvent};
+use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, char_width, text_width};
 use crate::rect::Rect;
 use crate::style::Style;
@@ -407,6 +414,14 @@ struct VisualLine {
     end: usize,
 }
 
+#[derive(Clone, Copy)]
+struct HitPoint {
+    index: usize,
+    affinity_up: bool,
+    /// Character index of the cluster under the pointer, if any.
+    char_index: Option<usize>,
+}
+
 /// Editable text input state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextInputState {
@@ -428,6 +443,10 @@ pub struct TextInputState {
     /// Active IME composition (preedit) drawn inline at the caret; empty when
     /// not composing.
     composition: String,
+    /// Last non-empty rectangle passed to [`TextInputState::render`].
+    last_rect: Option<Rect>,
+    /// True while a left-button press/drag selection is in progress.
+    mouse_dragging: bool,
 }
 
 impl Default for TextInputState {
@@ -452,6 +471,8 @@ impl TextInputState {
             viewport_h: 0,
             last_activity_tick: 0,
             composition: String::new(),
+            last_rect: None,
+            mouse_dragging: false,
         }
     }
 
@@ -507,6 +528,7 @@ impl TextInputState {
         self.text = self.normalize(text.as_ref());
         self.cursor = char_count(&self.text);
         self.anchor = None;
+        self.mouse_dragging = false;
         self.scroll_row = 0;
         self.scroll_col = 0;
         self.composition.clear();
@@ -573,6 +595,7 @@ impl TextInputState {
             self.anchor = Some(0);
             self.cursor = n;
         }
+        self.mouse_dragging = false;
     }
 
     /// Select the char index range `start..end` (clamped and reordered as
@@ -582,6 +605,7 @@ impl TextInputState {
         let n = char_count(&self.text);
         let start = start.min(n);
         let end = end.min(n);
+        self.mouse_dragging = false;
         if start == end {
             self.cursor = start;
             self.anchor = None;
@@ -610,9 +634,11 @@ impl TextInputState {
         Some(text)
     }
 
-    /// Clear the selection (cursor stays in place).
+    /// Clear the selection (cursor stays in place). Also ends any active
+    /// mouse drag selection.
     pub fn clear_selection(&mut self) {
         self.anchor = None;
+        self.mouse_dragging = false;
     }
 
     /// Insert text at the cursor (or replace the selection).
@@ -632,6 +658,7 @@ impl TextInputState {
         self.text.replace_range(start_b..end_b, &insert);
         self.cursor = start + char_count(&insert);
         self.anchor = None;
+        self.mouse_dragging = false;
         self.ensure_cursor_visible();
     }
 
@@ -651,6 +678,7 @@ impl TextInputState {
         self.text.replace_range(a..b, "");
         self.cursor = start;
         self.anchor = None;
+        self.mouse_dragging = false;
         self.ensure_cursor_visible();
         true
     }
@@ -1008,6 +1036,265 @@ impl TextInputState {
         (elapsed / half_period as u64).is_multiple_of(2)
     }
 
+    /// Last non-empty rectangle passed to [`TextInputState::render`].
+    ///
+    /// Returns `None` before the first render or after rendering an empty
+    /// rectangle.
+    pub const fn last_rect(&self) -> Option<Rect> {
+        self.last_rect
+    }
+
+    /// True while a left-button press/drag selection is in progress.
+    pub const fn is_mouse_dragging(&self) -> bool {
+        self.mouse_dragging
+    }
+
+    fn line_end_affinity(&self, chars: &[char], soft: bool, line: VisualLine) -> bool {
+        soft && line.end < chars.len() && chars[line.end] != '\n'
+    }
+
+    fn hit_point(&self, rect: Rect, x: f32, y: f32) -> HitPoint {
+        if rect.is_empty() {
+            return HitPoint {
+                index: 0,
+                affinity_up: false,
+                char_index: None,
+            };
+        }
+        let chars: Vec<char> = self.text.chars().collect();
+        let soft = self.soft_wrap && self.multiline && rect.w > 0;
+        let width = if soft { rect.w } else { 0 };
+        let lines = visual_lines(&chars, width, soft);
+        let last_line = lines.len().saturating_sub(1);
+        let line_idx = if y < rect.y as f32 {
+            // Dragging above the render rectangle clamps to the first line.
+            0
+        } else if y >= rect.bottom() as f32 {
+            // Dragging below clamps to the last line.
+            last_line
+        } else {
+            let rel_row = ((y - rect.y as f32).floor() as usize).min(rect.h as usize - 1);
+            self.scroll_row.saturating_add(rel_row).min(last_line)
+        };
+        let line = lines[line_idx];
+        let soft_end_affinity = self.line_end_affinity(&chars, soft, line);
+        if x < rect.x as f32 {
+            return HitPoint {
+                index: line.start,
+                affinity_up: false,
+                char_index: None,
+            };
+        }
+        if x >= rect.right() as f32 {
+            return HitPoint {
+                index: line.end,
+                affinity_up: soft_end_affinity,
+                char_index: None,
+            };
+        }
+        let rel_x = (x - rect.x as f32).max(0.0);
+        let line_col = if soft {
+            rel_x
+        } else {
+            rel_x + self.scroll_col as f32
+        };
+        let mut col = 0u16;
+        for (cs, ce, cw) in line_clusters(&chars, line.start, line.end) {
+            if cw == 0 {
+                continue;
+            }
+            let start = col as f32;
+            let end = start + cw as f32;
+            let mid = start + cw as f32 * 0.5;
+            if line_col < mid {
+                return HitPoint {
+                    index: cs,
+                    affinity_up: false,
+                    char_index: Some(cs),
+                };
+            }
+            if line_col < end {
+                return HitPoint {
+                    index: ce,
+                    affinity_up: ce == line.end && soft_end_affinity,
+                    char_index: Some(cs),
+                };
+            }
+            col = col.saturating_add(cw);
+        }
+        HitPoint {
+            index: line.end,
+            affinity_up: soft_end_affinity,
+            char_index: None,
+        }
+    }
+
+    /// Map a cell-space point to the nearest cursor char index inside `rect`.
+    ///
+    /// Accounts for single-line/multi-line mode, soft wrapping, horizontal and
+    /// vertical scrolling, wide characters and cluster boundaries. Clicks on
+    /// the left/right half of a cell (or wide glyph) choose the boundary
+    /// before/after that cluster and never split a wide character or cluster.
+    /// Points outside `rect` clamp safely: left to the line start, right to the
+    /// line end, above to the first line and below to the last line.
+    pub fn index_at_point(&self, rect: Rect, x: f32, y: f32) -> usize {
+        self.hit_point(rect, x, y).index
+    }
+
+    /// Map an integer cell coordinate to the nearest cursor char index.
+    pub fn index_at(&self, rect: Rect, x: u16, y: u16) -> usize {
+        self.index_at_point(rect, x as f32, y as f32)
+    }
+
+    /// Map a [`MouseEvent`] position (including fractional `x_frac` /`y_frac`)
+    /// to the nearest cursor char index inside `rect`.
+    pub fn index_at_mouse(&self, rect: Rect, event: &MouseEvent) -> usize {
+        self.index_at_point(rect, event.fx(), event.fy())
+    }
+
+    fn word_range_at(&self, hit: HitPoint) -> (usize, usize) {
+        let chars: Vec<char> = self.text.chars().collect();
+        let n = chars.len();
+        if n == 0 {
+            return (0, 0);
+        }
+        let probe = hit.char_index.or_else(|| {
+            if hit.index < n && chars[hit.index] != '\n' {
+                Some(hit.index)
+            } else if hit.index > 0 && chars[hit.index - 1] != '\n' {
+                Some(hit.index - 1)
+            } else if hit.index < n {
+                Some(hit.index)
+            } else {
+                None
+            }
+        });
+        let Some(probe) = probe else {
+            let at = hit.index.min(n);
+            return (at, at);
+        };
+        let cls = clusters(&self.text);
+        let Some(ci) = cls.iter().position(|&(s, e)| probe >= s && probe < e) else {
+            return (probe, probe);
+        };
+        let first = chars[cls[ci].0];
+        if first == '\n' {
+            return (cls[ci].0, cls[ci].0);
+        }
+        if is_ascii_word_char(first) {
+            let mut lo = ci;
+            while lo > 0 && is_ascii_word_char(chars[cls[lo - 1].0]) {
+                lo -= 1;
+            }
+            let mut hi = ci;
+            while hi + 1 < cls.len() && is_ascii_word_char(chars[cls[hi + 1].0]) {
+                hi += 1;
+            }
+            return (cls[lo].0, cls[hi].1);
+        }
+        if first.is_whitespace() {
+            let mut lo = ci;
+            while lo > 0 && chars[cls[lo - 1].0].is_whitespace() && chars[cls[lo - 1].0] != '\n' {
+                lo -= 1;
+            }
+            let mut hi = ci;
+            while hi + 1 < cls.len()
+                && chars[cls[hi + 1].0].is_whitespace()
+                && chars[cls[hi + 1].0] != '\n'
+            {
+                hi += 1;
+            }
+            return (cls[lo].0, cls[hi].1);
+        }
+        // CJK and other non-ASCII characters select the cluster under the
+        // pointer (wide glyphs are never split).
+        (cls[ci].0, cls[ci].1)
+    }
+
+    fn update_mouse_drag(&mut self, rect: Rect, event: MouseEvent, ticks: u64) {
+        let hit = self.hit_point(rect, event.fx(), event.fy());
+        let n = char_count(&self.text);
+        let anchor = self.anchor.unwrap_or(self.cursor).min(n);
+        self.anchor = Some(anchor);
+        self.wrap_affinity_up = hit.affinity_up;
+        self.cursor = hit.index.min(n);
+        self.touch(ticks);
+        self.ensure_cursor_visible();
+    }
+
+    /// Handle a mouse event for an input rendered into `rect`.
+    ///
+    /// * `Down(Left)` positions the cursor, clears the old selection, records
+    ///   the drag anchor, enters drag-selection mode and resets blink timing.
+    ///   `clicks >= 2` selects the ASCII word / whitespace run / Unicode
+    ///   cluster under the pointer; `clicks >= 3` selects the whole text.
+    /// * `Drag(Left)` and `Move` while dragging update the selection with the
+    ///   anchor fixed at the press position. Coordinates outside `rect` clamp
+    ///   safely and the cursor is kept visible.
+    /// * `Up(Left)` ends drag mode while preserving the selection.
+    /// * Right/middle clicks and wheel events are ignored (`false`).
+    ///
+    /// Returns `true` when the event was handled.
+    pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent, ticks: u64) -> bool {
+        if rect.is_empty() {
+            if matches!(event.kind, MouseKind::Up(MouseButton::Left)) && self.mouse_dragging {
+                self.mouse_dragging = false;
+                return true;
+            }
+            return false;
+        }
+        match event.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                let hit = self.hit_point(rect, event.fx(), event.fy());
+                self.mouse_dragging = true;
+                self.wrap_affinity_up = hit.affinity_up;
+                let n = char_count(&self.text);
+                if event.clicks >= 3 {
+                    self.select_all();
+                    self.mouse_dragging = true;
+                    if self.anchor.is_none() {
+                        let at = hit.index.min(n);
+                        self.anchor = Some(at);
+                        self.cursor = at;
+                    }
+                } else if event.clicks >= 2 {
+                    let (start, end) = self.word_range_at(hit);
+                    let start = start.min(n);
+                    let end = end.min(n);
+                    self.anchor = Some(start);
+                    self.cursor = end.max(start);
+                } else {
+                    let at = hit.index.min(n);
+                    self.anchor = Some(at);
+                    self.cursor = at;
+                }
+                self.touch(ticks);
+                self.ensure_cursor_visible();
+                true
+            }
+            MouseKind::Drag(MouseButton::Left) | MouseKind::Move if self.mouse_dragging => {
+                self.update_mouse_drag(rect, event, ticks);
+                true
+            }
+            MouseKind::Up(MouseButton::Left) if self.mouse_dragging => {
+                self.mouse_dragging = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Convenience wrapper for [`TextInputState::handle_mouse`] using the
+    /// rectangle recorded by the last [`TextInputState::render`] call.
+    /// Returns `false` if the input has not been rendered into a non-empty
+    /// rectangle yet.
+    pub fn handle_mouse_rendered(&mut self, event: MouseEvent, ticks: u64) -> bool {
+        let Some(rect) = self.last_rect else {
+            return false;
+        };
+        self.handle_mouse(rect, event, ticks)
+    }
+
     /// Number of logical lines (`\n`-separated).
     pub fn line_count(&self) -> usize {
         1 + self.text.chars().filter(|&c| c == '\n').count()
@@ -1034,6 +1321,7 @@ impl TextInputState {
         ticks: u64,
         options: &TextInputOptions<'_>,
     ) -> InputMetrics {
+        self.last_rect = if rect.is_empty() { None } else { Some(rect) };
         if rect.is_empty() {
             return InputMetrics {
                 cursor_row: 0,
@@ -1183,6 +1471,7 @@ impl TextInputState {
             false
         };
         if handled {
+            self.mouse_dragging = false;
             self.touch(ticks);
             self.ensure_cursor_visible();
         }
@@ -1704,5 +1993,461 @@ mod tests {
         assert_eq!(buf.cell(2, 0).style, cur_style);
         assert_eq!(buf.cell(3, 0).ch, 'd');
         assert_eq!(buf.ime_position(), Some((2, 0)));
+    }
+
+    fn mouse_event(
+        x: u16,
+        y: u16,
+        x_frac: u8,
+        y_frac: u8,
+        kind: MouseKind,
+        clicks: u8,
+    ) -> MouseEvent {
+        MouseEvent {
+            x,
+            y,
+            x_frac,
+            y_frac,
+            kind,
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        }
+    }
+
+    fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
+        mouse_event(x, y, 0, 0, kind, 0)
+    }
+
+    fn mouse_point(x: f32, y: f32, kind: MouseKind, clicks: u8) -> MouseEvent {
+        let x = x.max(0.0);
+        let y = y.max(0.0);
+        let xi = x.floor().min(u16::MAX as f32) as u16;
+        let yi = y.floor().min(u16::MAX as f32) as u16;
+        let xf = ((x - xi as f32) * 256.0).round().clamp(0.0, 255.0) as u8;
+        let yf = ((y - yi as f32) * 256.0).round().clamp(0.0, 255.0) as u8;
+        mouse_event(xi, yi, xf, yf, kind, clicks)
+    }
+
+    #[test]
+    fn render_records_last_rect() {
+        use crate::buffer::Buffer;
+        use crate::rect::Rect;
+
+        let mut input = TextInputState::with_text("abc");
+        assert_eq!(input.last_rect(), None);
+        let mut buf = Buffer::new(12, 3);
+        let rect = Rect::new(2, 1, 6, 1);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, rect, 0, &TextInputOptions::default());
+        }
+        assert_eq!(input.last_rect(), Some(rect));
+        {
+            let mut v = buf.view();
+            input.render(
+                &mut v,
+                Rect::new(0, 0, 0, 0),
+                0,
+                &TextInputOptions::default(),
+            );
+        }
+        assert_eq!(input.last_rect(), None);
+    }
+
+    #[test]
+    fn mouse_click_positions_cursor_on_half_cells_and_empty_text() {
+        let rect = Rect::new(2, 3, 10, 1);
+        let mut input = TextInputState::new();
+        assert_eq!(input.index_at_point(rect, 7.5, 3.0), 0);
+        assert!(input.handle_mouse(rect, mouse(8, 3, MouseKind::Down(MouseButton::Left)), 4));
+        assert_eq!(input.cursor(), 0);
+        assert!(input.selection().is_none());
+        assert!(input.is_mouse_dragging());
+        assert!(input.cursor_visible(4, 5));
+        assert!(input.handle_mouse(rect, mouse(8, 3, MouseKind::Up(MouseButton::Left)), 5));
+        assert!(!input.is_mouse_dragging());
+
+        let mut input = TextInputState::with_text("abcdef");
+        // Col 2 of the rect is 'c' (x = 4). Left half -> before 'c' (2),
+        // right half -> after 'c' (3).
+        assert_eq!(input.index_at_point(rect, 4.2, 3.0), 2);
+        assert_eq!(input.index_at_point(rect, 4.5, 3.0), 3);
+        assert_eq!(input.index_at_point(rect, 4.8, 3.0), 3);
+        assert!(input.handle_mouse(
+            rect,
+            mouse_event(4, 3, 64, 0, MouseKind::Down(MouseButton::Left), 1),
+            6
+        ));
+        assert_eq!(input.cursor(), 2);
+        assert!(input.selection().is_none());
+        assert!(input.is_mouse_dragging());
+        assert!(input.handle_mouse(
+            rect,
+            mouse_event(4, 3, 192, 0, MouseKind::Down(MouseButton::Left), 1),
+            7
+        ));
+        assert_eq!(input.cursor(), 3);
+        // Integer helper and MouseEvent helper agree.
+        assert_eq!(input.index_at(rect, 6, 3), 4);
+        let m = mouse_event(6, 3, 128, 0, MouseKind::Move, 0);
+        assert_eq!(input.index_at_mouse(rect, &m), 5);
+        // Outside clicks clamp to line edges.
+        assert_eq!(input.index_at_point(rect, 0.0, 3.0), 0);
+        assert_eq!(input.index_at_point(rect, 99.0, 3.0), 6);
+    }
+
+    #[test]
+    fn mouse_hit_mapping_handles_wide_and_cluster_boundaries() {
+        let rect = Rect::new(0, 0, 10, 1);
+        let input = TextInputState::with_text("a中b");
+        // 'a' [0,1), '中' [1,3), 'b' [3,4).
+        assert_eq!(input.index_at_point(rect, 0.2, 0.0), 0);
+        assert_eq!(input.index_at_point(rect, 0.7, 0.0), 1);
+        assert_eq!(input.index_at_point(rect, 1.2, 0.0), 1);
+        assert_eq!(input.index_at_point(rect, 1.8, 0.0), 1);
+        assert_eq!(input.index_at_point(rect, 2.0, 0.0), 2);
+        assert_eq!(input.index_at_point(rect, 2.8, 0.0), 2);
+        assert_eq!(input.index_at_point(rect, 3.2, 0.0), 2);
+        assert_eq!(input.index_at_point(rect, 3.8, 0.0), 3);
+
+        let cluster = TextInputState::with_text("e\u{301}x");
+        assert_eq!(cluster.index_at_point(rect, 0.2, 0.0), 0);
+        assert_eq!(cluster.index_at_point(rect, 0.8, 0.0), 2);
+        assert_eq!(cluster.index_at_point(rect, 1.2, 0.0), 2);
+        assert_eq!(cluster.index_at_point(rect, 1.8, 0.0), 3);
+
+        let mut drag = TextInputState::with_text("a中b");
+        let drag_rect = Rect::new(5, 1, 10, 1);
+        assert!(drag.handle_mouse(
+            drag_rect,
+            mouse_point(5.2, 1.0, MouseKind::Down(MouseButton::Left), 1),
+            1
+        ));
+        assert_eq!(drag.cursor(), 0);
+        assert!(drag.handle_mouse(
+            drag_rect,
+            mouse_point(7.2, 1.0, MouseKind::Drag(MouseButton::Left), 0),
+            2
+        ));
+        // Dragging across the second half of '中' lands after the whole wide
+        // cluster rather than inside it.
+        assert_eq!(drag.cursor(), 2);
+        assert_eq!(drag.selection(), Some((0, 2)));
+        assert_eq!(drag.selected_text(), Some("a中"));
+        assert!(drag.handle_mouse(
+            drag_rect,
+            mouse_point(0.0, 1.0, MouseKind::Drag(MouseButton::Left), 0),
+            3
+        ));
+        assert_eq!(drag.cursor(), 0);
+        assert!(drag.handle_mouse(drag_rect, mouse(0, 1, MouseKind::Up(MouseButton::Left)), 4));
+    }
+
+    #[test]
+    fn mouse_drag_selects_forward_reverse_multiline_and_clamps_outside() {
+        let rect = Rect::new(5, 2, 10, 1);
+        let mut input = TextInputState::with_text("hello");
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(6.2, 2.0, MouseKind::Down(MouseButton::Left), 1),
+            1
+        ));
+        assert_eq!(input.cursor(), 1);
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(9.2, 2.0, MouseKind::Drag(MouseButton::Left), 0),
+            2
+        ));
+        assert_eq!(input.selection(), Some((1, 4)));
+        assert_eq!(input.selected_text(), Some("ell"));
+        assert_eq!(input.copy_selection().as_deref(), Some("ell"));
+        // Move events update the selection while dragging.
+        assert!(input.handle_mouse(rect, mouse_point(7.2, 2.0, MouseKind::Move, 0), 3));
+        assert_eq!(input.selection(), Some((1, 2)));
+        // Reverse drag past the left edge clamps to the line start.
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(0.0, 2.0, MouseKind::Drag(MouseButton::Left), 0),
+            4
+        ));
+        assert_eq!(input.selection(), Some((0, 1)));
+        assert_eq!(input.cursor(), 0);
+        assert!(input.handle_mouse(rect, mouse(0, 2, MouseKind::Up(MouseButton::Left)), 5));
+        assert!(!input.is_mouse_dragging());
+        assert_eq!(input.selection(), Some((0, 1)));
+        // Post-release Move does not change cursor or selection.
+        let before = (input.cursor(), input.selection());
+        assert!(!input.handle_mouse(rect, mouse_point(9.2, 2.0, MouseKind::Move, 0), 6));
+        assert_eq!((input.cursor(), input.selection()), before);
+
+        // Drag past the right edge clamps to the line end.
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(6.2, 2.0, MouseKind::Down(MouseButton::Left), 1),
+            7
+        ));
+        assert!(input.handle_mouse(
+            rect,
+            mouse(rect.right() + 5, 2, MouseKind::Drag(MouseButton::Left)),
+            8
+        ));
+        assert_eq!(input.selection(), Some((1, 5)));
+        assert_eq!(input.selected_text(), Some("ello"));
+        assert!(input.handle_mouse(rect, mouse(0, 0, MouseKind::Up(MouseButton::Left)), 9));
+
+        // Multi-line: forward, reverse and vertical outside clamps.
+        let multi_rect = Rect::new(5, 2, 10, 3);
+        let mut multi = TextInputState::new().multiline(true);
+        multi.set_text("abc\ndef\nghi");
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse_point(6.2, 2.0, MouseKind::Down(MouseButton::Left), 1),
+            1
+        ));
+        assert_eq!(multi.cursor(), 1);
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse_point(7.2, 4.0, MouseKind::Drag(MouseButton::Left), 0),
+            2
+        ));
+        assert_eq!(multi.selection(), Some((1, 10)));
+        assert_eq!(multi.selected_text(), Some("bc\ndef\ngh"));
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse_point(7.2, 4.0, MouseKind::Down(MouseButton::Left), 1),
+            3
+        ));
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse_point(6.2, 2.0, MouseKind::Drag(MouseButton::Left), 0),
+            4
+        ));
+        assert_eq!(multi.selection(), Some((1, 10)));
+        assert_eq!(multi.copy_selection().as_deref(), Some("bc\ndef\ngh"));
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse_point(6.2, 3.0, MouseKind::Down(MouseButton::Left), 1),
+            5
+        ));
+        assert_eq!(multi.cursor(), 5);
+        // Above the rect clamps to the first line; left edge to its start.
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse(0, 0, MouseKind::Drag(MouseButton::Left)),
+            6
+        ));
+        assert_eq!(multi.cursor(), 0);
+        // Below + right clamps to the last line end.
+        assert!(multi.handle_mouse(
+            multi_rect,
+            mouse(
+                multi_rect.right() + 5,
+                multi_rect.bottom() + 5,
+                MouseKind::Drag(MouseButton::Left)
+            ),
+            7
+        ));
+        assert_eq!(multi.cursor(), 11);
+        assert!(multi.handle_mouse(multi_rect, mouse(0, 0, MouseKind::Up(MouseButton::Left)), 8));
+    }
+
+    #[test]
+    fn mouse_double_click_selects_words_clusters_and_triple_selects_all() {
+        let rect = Rect::new(0, 0, 30, 1);
+        let mut input = TextInputState::with_text("foo_bar-123 baz");
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(1.2, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            1
+        ));
+        assert_eq!(input.selection(), Some((0, 7)));
+        assert_eq!(input.selected_text(), Some("foo_bar"));
+        assert!(input.is_mouse_dragging());
+        assert!(input.handle_mouse(rect, mouse(1, 0, MouseKind::Up(MouseButton::Left)), 2));
+        assert_eq!(input.selected_text(), Some("foo_bar"));
+        // Right half of a word character still selects the whole word.
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(1.9, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            3
+        ));
+        assert_eq!(input.selection(), Some((0, 7)));
+        // Punctuation selects its cluster.
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(7.2, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            4
+        ));
+        assert_eq!(input.selection(), Some((7, 8)));
+        assert_eq!(input.selected_text(), Some("-"));
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(9.2, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            5
+        ));
+        assert_eq!(input.selected_text(), Some("123"));
+        // Triple click selects the whole text.
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(1.2, 0.0, MouseKind::Down(MouseButton::Left), 3),
+            6
+        ));
+        assert_eq!(input.selection(), Some((0, 15)));
+        assert_eq!(input.selected_text(), Some("foo_bar-123 baz"));
+
+        let mut cjk = TextInputState::with_text("中a中");
+        let r = Rect::new(0, 0, 10, 1);
+        assert!(cjk.handle_mouse(
+            r,
+            mouse_point(0.2, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            1
+        ));
+        assert_eq!(cjk.selection(), Some((0, 1)));
+        assert_eq!(cjk.selected_text(), Some("中"));
+        assert!(cjk.handle_mouse(
+            r,
+            mouse_point(2.2, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            2
+        ));
+        assert_eq!(cjk.selection(), Some((1, 2)));
+        assert_eq!(cjk.selected_text(), Some("a"));
+
+        let mut cluster = TextInputState::with_text(" e\u{301} ");
+        assert!(cluster.handle_mouse(
+            r,
+            mouse_point(1.2, 0.0, MouseKind::Down(MouseButton::Left), 2),
+            1
+        ));
+        assert_eq!(cluster.selection(), Some((1, 3)));
+        assert_eq!(cluster.selected_text(), Some("e\u{301}"));
+    }
+
+    #[test]
+    fn mouse_mapping_respects_scroll_soft_wrap_and_cleans_up_after_up() {
+        let mut input = TextInputState::with_text("0123456789");
+        let rect = Rect::new(3, 4, 5, 1);
+        input.set_viewport(5, 1);
+        assert_eq!(input.scroll_col(), 6);
+        // Rendered columns are content columns 6..11.
+        assert_eq!(input.index_at_point(rect, 3.2, 4.0), 6);
+        assert_eq!(input.index_at_point(rect, 3.8, 4.0), 7);
+        assert_eq!(input.index_at_point(rect, 4.2, 4.0), 7);
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(3.8, 4.0, MouseKind::Down(MouseButton::Left), 1),
+            1
+        ));
+        assert_eq!(input.cursor(), 7);
+        // Dragging to the right edge/end auto-keeps the cursor visible.
+        assert!(input.handle_mouse(
+            rect,
+            mouse_point(
+                rect.right() as f32 + 2.0,
+                4.0,
+                MouseKind::Drag(MouseButton::Left),
+                0
+            ),
+            2
+        ));
+        assert_eq!(input.cursor(), 10);
+        assert_eq!(input.scroll_col(), 6);
+        assert!(input.handle_mouse(rect, mouse(0, 0, MouseKind::Up(MouseButton::Left)), 3));
+
+        let mut multi = TextInputState::new().multiline(true);
+        multi.set_text("l0\nl1\nl2\nl3\nl4");
+        multi.set_viewport(4, 2);
+        assert_eq!(multi.scroll_row(), 3);
+        let mrect = Rect::new(2, 1, 4, 2);
+        // Visible rows are logical lines 3 and 4.
+        assert_eq!(multi.index_at_point(mrect, 2.2, 1.0), 9);
+        assert_eq!(multi.index_at_point(mrect, 3.2, 1.0), 10);
+        assert_eq!(multi.index_at_point(mrect, 2.2, 2.0), 12);
+        assert!(multi.handle_mouse(
+            mrect,
+            mouse_point(3.2, 1.0, MouseKind::Down(MouseButton::Left), 1),
+            4
+        ));
+        assert_eq!(multi.cursor(), 10);
+        assert!(multi.handle_mouse(
+            mrect,
+            mouse_point(4.2, 2.0, MouseKind::Drag(MouseButton::Left), 0),
+            5
+        ));
+        assert_eq!(multi.cursor(), 14);
+        assert!(multi.handle_mouse(mrect, mouse(0, 0, MouseKind::Up(MouseButton::Left)), 6));
+
+        let mut wrap = TextInputState::new().multiline(true).soft_wrap(true);
+        wrap.set_text("一二三四五六");
+        wrap.set_viewport(4, 2);
+        assert_eq!(wrap.scroll_row(), 1);
+        let wrect = Rect::new(1, 0, 4, 2);
+        // Visible row 0 is wrapped line "三四" (chars 2..4), row 1 is "五六".
+        assert_eq!(wrap.index_at_point(wrect, 1.2, 0.0), 2);
+        assert_eq!(wrap.index_at_point(wrect, 2.2, 0.0), 3);
+        assert_eq!(wrap.index_at_point(wrect, 1.2, 1.0), 4);
+        assert_eq!(wrap.index_at_point(wrect, 2.2, 1.0), 5);
+        assert!(wrap.handle_mouse(
+            wrect,
+            mouse_point(2.2, 0.0, MouseKind::Down(MouseButton::Left), 1),
+            7
+        ));
+        assert_eq!(wrap.cursor(), 3);
+        assert!(wrap.handle_mouse(
+            wrect,
+            mouse_point(2.2, 1.0, MouseKind::Drag(MouseButton::Left), 0),
+            8
+        ));
+        assert_eq!(wrap.selection(), Some((3, 5)));
+        assert_eq!(wrap.selected_text(), Some("四五"));
+        assert!(wrap.handle_mouse(wrect, mouse(0, 0, MouseKind::Up(MouseButton::Left)), 9));
+
+        // Right click is ignored; Up without dragging is not consumed.
+        let before = (input.cursor(), input.selection());
+        assert!(!input.handle_mouse(rect, mouse(4, 4, MouseKind::Down(MouseButton::Right)), 10));
+        assert_eq!((input.cursor(), input.selection()), before);
+        assert!(!input.is_mouse_dragging());
+        assert!(!input.handle_mouse(rect, mouse(4, 4, MouseKind::Up(MouseButton::Left)), 11));
+    }
+
+    #[test]
+    fn mouse_handle_rendered_uses_saved_rect() {
+        use crate::buffer::Buffer;
+        use crate::rect::Rect;
+
+        let mut input = TextInputState::with_text("hello");
+        let rect = Rect::new(1, 1, 8, 1);
+        // No render yet: convenience helper ignores events.
+        assert!(!input.handle_mouse_rendered(
+            mouse_point(1.0, 1.0, MouseKind::Down(MouseButton::Left), 1),
+            1
+        ));
+        let mut buf = Buffer::new(12, 3);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, rect, 0, &TextInputOptions::default());
+        }
+        assert!(input.handle_mouse_rendered(
+            mouse_point(1.0, 1.0, MouseKind::Down(MouseButton::Left), 1),
+            2
+        ));
+        assert_eq!(input.cursor(), 0);
+        assert!(input.handle_mouse_rendered(
+            mouse_point(3.8, 1.0, MouseKind::Drag(MouseButton::Left), 0),
+            3
+        ));
+        assert_eq!(input.selection(), Some((0, 3)));
+        assert_eq!(input.selected_text(), Some("hel"));
+        assert!(input.handle_mouse_rendered(mouse(3, 1, MouseKind::Up(MouseButton::Left)), 4));
+        assert!(!input.is_mouse_dragging());
+        assert_eq!(input.selection(), Some((0, 3)));
+        assert_eq!(input.copy_selection().as_deref(), Some("hel"));
+        assert_eq!(input.cut_selection().as_deref(), Some("hel"));
+        assert_eq!(input.text(), "lo");
+        input.paste("HELLO");
+        assert_eq!(input.text(), "HELLOlo");
     }
 }
