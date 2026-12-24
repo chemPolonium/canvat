@@ -18,19 +18,27 @@ are allowed and expected between releases.
   Exposes `menu`/`menu_mut`/`set_items`/`items`/`open`/`close`/`toggle_open`/
   `is_open`/`is_trigger_pressed`/`highlighted`/`scroll_offset`/`trigger_rect`/
   `popup_rect`/`render`.
-- **Zero-cell overlay split dividers**: `SplitState::overlay_divider(true)`
-  makes `layout` tile `first`/`second` directly without a gap and renders a thin
-  1px vector boundary rule via `View::hline` / `View::vline` using `SplitStyle`
-  foreground colors (no glyph/character row). Default hit bands are orientation
-  specific: `SplitOrientation::Horizontal` (vertical divider) ±0.5 cell
-  left/right, `SplitOrientation::Vertical` (horizontal divider) ±0.25 cell
-  up/down, configurable with `overlay_divider_hit_tolerance(f32)` and queried
-  with `overlay_hit_tolerance()`. Added `hit_divider_mouse(area, event)` for
-  non-mutating fractional hit testing and `handle_mouse_low_priority(area, event,
-  content_claimed)` so tabs/buttons/table content keep priority over divider
-  adjustment while active drags continue; claim only actual widget hit regions
-  (for example `TabsState::hit(...).is_some()` or button rects), not whole
-  container rows, so gaps between clickable items remain draggable.
+- **Zero-cell overlay split dividers with opt-in corner grips**:
+  `SplitState::overlay_divider(true)` makes `layout` tile `first`/`second`
+  directly without a gap and renders a thin 1px vector boundary rule via
+  `View::hline` / `View::vline` using `SplitStyle` foreground colors (no
+  divider character row). The overlay rule is display-only and intercepts no
+  mouse input. Opt-in `SplitState::resize_grip(true)` (default off, queried
+  with `has_resize_grip()`) adds a 1×1-cell grip fixed at the second pane's
+  top-left `(layout.second.x, layout.second.y)` — the top of a horizontal
+  split's vertical boundary or the left end of a vertical split's horizontal
+  boundary — rendered as `↔` / `↕` with the effective `SplitStyle`
+  normal/hovered/dragging style overlaid on existing cell colors (preserving
+  fill backgrounds and visible in plain-text/`--dump` output). Added
+  `grip_rect(&layout) -> Option<Rect>` and `hit_grip(&layout, event)`;
+  whole-cell grip hits (including fractional coordinates) drive hover, drag
+  and double-click reset with active drag capture until release.
+  `hit_divider` / `hit_divider_mouse` match the grip on overlay dividers (and
+  return false when the grip is disabled) while ordinary one-cell dividers are
+  unchanged. `handle_mouse_low_priority(area, event, content_claimed)` ignores
+  `content_claimed` inside the grip so the explicit handle wins over header
+  controls, keeps claimed-content priority outside the grip, and continues
+  active drags regardless of claims.
 - **Unified choice glyphs**: `CheckboxState`, `RadioGroupState` and
   `MultiSelectState` popup rows share a 2×1-cell glyph slot
   (`CHOICE_GLYPH_WIDTH`, label at `CHOICE_LABEL_X`). Native/off-screen buffers
@@ -60,6 +68,10 @@ are allowed and expected between releases.
   current docs while keeping the overlay split/low-priority routing examples.
 
 ### Removed
+- **Overlay divider near-boundary hit bands**: removed
+  `overlay_divider_hit_tolerance(f32)` / `overlay_hit_tolerance()`;
+  overlay dividers are display-only (no near-boundary or along-line mouse
+  capture) and interaction is exclusively via opt-in `resize_grip(true)`.
 - **ANSI terminal backend removed**: dropped the `term` feature, `crossterm`
   dependency, `src/term.rs`, `run_terminal` / `run_terminal_with`,
   `RuntimeConfig`, `--terminal` example modes and the terminal backend

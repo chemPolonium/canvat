@@ -3,11 +3,12 @@
 //! Feature showcase for the `canvat` framework.
 //!
 //! Demonstrates the newer reusable primitives on one screen:
-//! * `SplitState::overlay_divider(true)` zero-cell panes with thin vector
-//!   separators (horizontal split default ±0.5 cell left/right, vertical split
-//!   default ±0.25 cell up/down), hover/drag/double-click reset, and
-//!   `handle_mouse_low_priority` so tabs/buttons/table content always win over
-//!   the divider hit band;
+//! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
+//!   with thin vector separators and a 1×1-cell corner grip at the second
+//!   pane's top-left (`↔`/`↕`, whole-cell hit, hover/drag/double-click reset).
+//!   The rule line itself is display-only; only the grip is interactive. The
+//!   grip always wins in `handle_mouse_low_priority`, while outside the grip
+//!   clickable content keeps priority and active drags stay captured;
 //! * `DropdownButton` with a custom-drawn trigger, full trigger rect click
 //!   handling, press-drag-release selection, long clamped popup and keyboard
 //!   navigation;
@@ -21,8 +22,9 @@
 //!   cargo run --example showcase -- --size=120x34  startup size (window/dump)
 //!
 //! Controls: mouse click/drag/hover; click the "报告操作" trigger for the
-//! dropdown (or use Up/Down/Enter/Esc while open), drag overlay dividers or
-//! table header boundaries, double-click a divider to reset; Esc quits.
+//! dropdown (or use Up/Down/Enter/Esc while open), drag overlay divider corner
+//! grips or table header boundaries, double-click a divider grip to reset; Esc
+//! quits.
 
 use canvat::{
     Align, App, Buffer, ButtonState, Cell, Color, Context, ControlStyle, DropdownButton,
@@ -167,18 +169,20 @@ impl ShowcaseApp {
             split_x: SplitState::horizontal(46)
                 .min_size(30)
                 .max_size(68)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             split_y: SplitState::vertical_end(9)
                 .min_size(5)
                 .max_size(16)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             tabs: TabsState::new(["报告 Report", "校验 Check", "日志 Log"]),
             reset_button: ButtonState::new(),
             dropdown,
             table,
             rows,
             base_rows,
-            last_action: "拖动分隔条/表头边界，或点击 Tabs / 下拉菜单".into(),
+            last_action: "拖动分隔条角落把手/表头边界，或点击 Tabs / 下拉菜单".into(),
             dropdown_focused: false,
         }
     }
@@ -207,9 +211,10 @@ impl ShowcaseApp {
         };
 
         // Keep the bottom pane's first row (right below the overlay divider)
-        // occupied by interactive Tabs / Button / Dropdown trigger. The split
-        // is routed with `handle_mouse_low_priority`, so these clickable
-        // controls always receive their pointer events first.
+        // occupied by interactive Tabs / Button / Dropdown trigger, leaving
+        // the top-left cell (`bottom.x, row_y`) free for the divider's corner
+        // grip. The split is routed with `handle_mouse_low_priority`, so
+        // outside the grip these clickable controls receive events first.
         let row_y = bottom.y;
         let trigger_w = 14u16.min(bottom.w / 4).max(10);
         let trigger = if bottom.w >= trigger_w + 2 && bottom.h > 0 {
@@ -395,10 +400,10 @@ impl ShowcaseApp {
             return;
         }
 
-        // Clickable content claims the pointer first (low-priority dividers).
-        // Claim only actual interactive hits, not the whole tab container row,
-        // so gaps between tabs and buttons remain available to drag the
-        // overlay divider.
+        // Clickable content claims the pointer first outside explicit corner
+        // grips. The overlay divider line itself does not intercept the mouse;
+        // `handle_mouse_low_priority` ignores `content_claimed` inside the
+        // 1×1 grip, and active drags keep capture until release.
         let table_claimed = geo.table.contains(m.x, m.y);
         let tabs_claimed = self.tabs.hit(geo.tabs, m.x, m.y).is_some();
         let reset_claimed = geo.reset_button.contains(m.x, m.y);
@@ -436,10 +441,14 @@ impl ShowcaseApp {
             self.on_split_event("上下", ev);
         }
 
-        // Cursor priority: clickable content / table resize first, then the
-        // low-priority split dividers.
+        // Cursor priority: explicit split grips first, then clickable content /
+        // table resize. The divider line away from the grip never hovers.
         let mut shape = PointerShape::Arrow;
-        if tabs_claimed || reset_claimed {
+        if self.split_x.is_hovered() {
+            shape = PointerShape::ResizeHorizontal;
+        } else if self.split_y.is_hovered() {
+            shape = PointerShape::ResizeVertical;
+        } else if tabs_claimed || reset_claimed {
             shape = PointerShape::Hand;
         } else if table_claimed {
             let table_layout = self.table.layout(geo.table);
@@ -451,10 +460,6 @@ impl ShowcaseApp {
             } else {
                 PointerShape::Hand
             };
-        } else if self.split_x.is_hovered() || self.split_x.is_dragging() {
-            shape = PointerShape::ResizeHorizontal;
-        } else if self.split_y.is_hovered() || self.split_y.is_dragging() {
-            shape = PointerShape::ResizeVertical;
         }
         ctx.set_cursor(shape);
     }
@@ -623,7 +628,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
             ("· OVERLAY SPLITS · DROPDOWN · TABLE", st(HEADER_MUTED)),
         ],
     );
-    let right_tag = "零厚度分隔条 · 低优先级命中 · ±0.5格表头拖拽";
+    let right_tag = "零厚度分隔条 · 角落把手 · ±0.5格表头拖拽";
     let tw = text_width(right_tag);
     if w > tw + 52 {
         view.print(w - tw - 1, 0, right_tag, st(HEADER_MUTED));
@@ -634,7 +639,8 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
     view.fill_bg(geo.top, PANEL);
     view.fill_bg(geo.bottom, PANEL_ALT);
 
-    // Overlay dividers: 1px vector rules, no character cell consumed.
+    // Overlay dividers: 1px vector rules plus 1×1 corner grips at each
+    // second pane's top-left cell (whole-cell hit, no rule-line interception).
     app.split_x.render_divider(view, &geo.split_x, &split_style);
     app.split_y.render_divider(view, &geo.split_y, &split_style);
 
@@ -652,15 +658,27 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 角落把手", st(CYAN));
+    ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  不占字符行，无 ─/│ 占位符。", st(TEXT));
+    view.print_clipped(
+        lx,
+        ly,
+        lw,
+        "  分隔线不拦截鼠标，仅 1×1 格把手可拖。",
+        st(TEXT),
+    );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  Horizontal: ±0.5 cell left/right", st(MUTED));
+    view.print_clipped(lx, ly, lw, "  把手在第二面板左上角，整格命中。", st(MUTED));
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  Vertical: ±0.25 cell up/down", st(MUTED));
-    ly += 1;
-    view.print_clipped(lx, ly, lw, "  双击重置；拖动实时调整面板大小。", st(MUTED));
+    view.print_clipped(
+        lx,
+        ly,
+        lw,
+        "  悬停/拖动/双击重置；拖动持续捕获。",
+        st(MUTED),
+    );
     ly += 2;
     view.print_clipped(
         lx,
@@ -670,15 +688,15 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  Tabs/按钮/表格先命中，不抢焦点。", st(TEXT));
-    ly += 1;
     view.print_clipped(
         lx,
         ly,
         lw,
-        "  控件间隙可拖动；claimed 仅标记点击项。",
+        "  把手优先于页眉控件（忽略 claimed）。",
         st(TEXT),
     );
+    ly += 1;
+    view.print_clipped(lx, ly, lw, "  把手外仍先让 Tabs/按钮/表格命中。", st(TEXT));
     ly += 2;
     view.print_clipped(lx, ly, lw, "DropdownButton", st(CYAN).bold());
     ly += 1;
@@ -852,11 +870,15 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
             st(MUTED),
         );
         if by + 1 < geo.bottom.bottom() {
-            let grid = format!(
-                "overlay tolerance: x={:.2} / y={:.2}",
-                app.split_x.overlay_hit_tolerance(),
-                app.split_y.overlay_hit_tolerance()
-            );
+            let grid = match (
+                app.split_x.grip_rect(&geo.split_x),
+                app.split_y.grip_rect(&geo.split_y),
+            ) {
+                (Some(gx), Some(gy)) => {
+                    format!("resize grips: ({},{}) / ({},{})", gx.x, gx.y, gy.x, gy.y)
+                }
+                _ => "resize grips: off".into(),
+            };
             view.print_clipped(bx, by + 2, bw, &grid, st(DIM));
         }
     }
@@ -877,9 +899,9 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         footer_y,
         &[
             ("拖动", st(AMBER).bold()),
-            (" 分隔条/表头边界  ", st(MUTED)),
+            (" 角落把手/表头边界  ", st(MUTED)),
             ("双击", st(AMBER).bold()),
-            (" 重置分隔条  ", st(MUTED)),
+            (" 把手重置分栏  ", st(MUTED)),
             ("点击", st(AMBER).bold()),
             (" Tabs/按钮/菜单  ", st(MUTED)),
             ("R", st(AMBER).bold()),
@@ -900,7 +922,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         &[
             ("● ", st(GREEN)),
             ("SHOWCASE READY", st(TEXT).bold()),
-            ("   overlay divider · dropdown · table", st(DIM)),
+            ("   overlay divider grip · dropdown · table", st(DIM)),
             ("   canvat alpha", st(CYAN)),
         ],
     );
