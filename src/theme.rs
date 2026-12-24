@@ -1,4 +1,4 @@
-//! High-contrast light and dark theme presets.
+//! High-contrast dark and Plan 9 Acme-inspired warm cream light theme presets.
 //!
 //! [`Theme`] bundles matching [`ControlStyle`], [`TableStyle`],
 //! [`DialogStyle`], [`TooltipStyle`], [`FieldStyle`] and [`PopupStyle`]
@@ -192,37 +192,43 @@ impl ThemePalette {
         }
     }
 
-    /// High-contrast light palette.
+    /// Plan 9 Acme-inspired warm cream light palette.
+    ///
+    /// Uses Acme's classic `#FFFFEA` paper background, black body text,
+    /// restrained warm-gray borders, a soft sage-blue selection/highlight and
+    /// muted ink accents/semantic colors. Every surface, control, menu, table,
+    /// gutter and chart-series token is included so framework styles stay
+    /// coherent without per-widget overrides.
     pub const fn light() -> Self {
         Self {
-            background: Color::rgb(222, 232, 243),
-            status_bar: Color::rgb(204, 218, 234),
-            panel: Color::rgb(236, 243, 251),
-            panel_alt: Color::rgb(226, 235, 246),
-            header: Color::rgb(178, 203, 232),
-            input: Color::rgb(255, 255, 255),
-            popup: Color::rgb(248, 251, 255),
-            table_row: Color::rgb(248, 251, 255),
-            table_alt: Color::rgb(228, 237, 246),
-            button: Color::rgb(176, 199, 228),
-            selection_row: Color::rgb(190, 217, 248),
-            border: Color::rgb(36, 96, 158),
-            border_soft: Color::rgb(156, 181, 209),
-            text: Color::rgb(15, 25, 40),
-            strong: Color::rgb(5, 20, 40),
-            muted: Color::rgb(85, 100, 120),
-            dim: Color::rgb(125, 138, 156),
-            accent: Color::rgb(25, 95, 170),
-            accent_bg: Color::rgb(160, 199, 243),
-            warning: Color::rgb(160, 88, 0),
-            warning_bg: Color::rgb(252, 236, 204),
-            error: Color::rgb(180, 25, 35),
-            error_bg: Color::rgb(255, 228, 231),
-            success: Color::rgb(20, 120, 70),
-            success_bg: Color::rgb(220, 244, 230),
-            info: Color::rgb(12, 118, 138),
-            info_bg: Color::rgb(218, 240, 243),
-            chart_grid: Color::rgb(198, 213, 229),
+            background: Color::rgb(255, 255, 234),    // #FFFFEA Acme paper
+            status_bar: Color::rgb(228, 228, 202),    // #E4E4CA
+            panel: Color::rgb(242, 242, 216),         // #F2F2D8
+            panel_alt: Color::rgb(232, 232, 206),     // #E8E8CE
+            header: Color::rgb(208, 208, 180),        // #D0D0B4
+            input: Color::rgb(255, 255, 246),         // #FFFFF6
+            popup: Color::rgb(240, 240, 210),         // #F0F0D2
+            table_row: Color::rgb(255, 255, 240),     // #FFFFF0
+            table_alt: Color::rgb(242, 242, 214),     // #F2F2D6
+            button: Color::rgb(194, 194, 164),        // #C2C2A4
+            selection_row: Color::rgb(198, 220, 214), // #C6DCD6 soft sage-blue
+            border: Color::rgb(70, 70, 58),           // #46463A dark warm gray
+            border_soft: Color::rgb(176, 176, 152),   // #B0B098
+            text: Color::rgb(0, 0, 0),                // #000000 Acme black text
+            strong: Color::rgb(0, 0, 0),              // #000000
+            muted: Color::rgb(78, 78, 66),            // #4E4E42
+            dim: Color::rgb(100, 100, 88),            // #646458
+            accent: Color::rgb(24, 84, 122),          // #18547A muted ink blue
+            accent_bg: Color::rgb(198, 220, 224),     // #C6DCE0
+            warning: Color::rgb(128, 78, 0),          // #804E00 dark amber
+            warning_bg: Color::rgb(247, 232, 198),    // #F7E8C6
+            error: Color::rgb(154, 36, 36),           // #9A2424 deep brick red
+            error_bg: Color::rgb(246, 218, 214),      // #F6DAD6
+            success: Color::rgb(28, 104, 58),         // #1C683A forest green
+            success_bg: Color::rgb(212, 232, 212),    // #D4E8D4
+            info: Color::rgb(24, 92, 104),            // #185C68 muted teal
+            info_bg: Color::rgb(210, 232, 232),       // #D2E8E8
+            chart_grid: Color::rgb(212, 212, 188),    // #D4D4BC
             series: [
                 Color::rgb(1, 113, 168),
                 Color::rgb(32, 133, 66),
@@ -241,11 +247,11 @@ impl ThemePalette {
                 Color::rgb(110, 70, 165),
                 Color::rgb(0, 125, 140),
                 Color::rgb(170, 70, 140),
-                Color::rgb(125, 138, 156),
+                Color::rgb(102, 102, 90),
             ],
-            state_bg: Color::rgb(226, 235, 246),
-            state_neutral: Color::rgb(125, 138, 156),
-            state_label: Style::new().fg(Color::rgb(10, 30, 60)).bold(),
+            state_bg: Color::rgb(224, 224, 198),     // #E0E0C6
+            state_neutral: Color::rgb(106, 106, 92), // #6A6A5C
+            state_label: Style::new().fg(Color::rgb(0, 0, 0)).bold(),
         }
     }
 
@@ -314,7 +320,9 @@ impl ThemePalette {
 /// Coherent light/dark visual theme preset.
 ///
 /// [`Theme::dark`] is a high-contrast deep-blue palette, while
-/// [`Theme::light`] is a high-contrast pale/blue palette. Every framework
+/// [`Theme::light`] is a Plan 9 Acme-inspired warm cream palette (`#FFFFEA`
+/// paper, black text, restrained warm-gray borders and soft sage-blue
+/// selection/highlights). Every framework
 /// style (`control`, `table`, `dialog`, `tooltip`, `field`, `popup`,
 /// `backdrop`, `markdown`) is derived from the embedded [`ThemePalette`], so
 /// application-drawn panels, buttons and charts can share the same tokens
@@ -479,7 +487,7 @@ impl Theme {
         }
     }
 
-    /// High-contrast light theme preset.
+    /// Plan 9 Acme-inspired warm cream light theme preset.
     pub const fn light() -> Self {
         let p = ThemePalette::light();
         let control = controls_from_palette(&p);
@@ -937,5 +945,71 @@ mod tests {
             assert_ne!(theme.field.field_error.bg, Color::Reset);
             assert_ne!(theme.field.field_disabled.bg, Color::Reset);
         }
+    }
+
+    #[test]
+    fn light_palette_is_plan9_acme_cream() {
+        let p = ThemePalette::light();
+        assert_eq!(p.background, Color::hex(0xFFFFEA));
+        assert_eq!(p.text, Color::rgb(0, 0, 0));
+        assert_eq!(p.strong, Color::rgb(0, 0, 0));
+        // Default remains the dark preset; only the light palette changes.
+        assert_eq!(Theme::default(), Theme::dark());
+        assert_eq!(ThemePalette::default(), ThemePalette::dark());
+
+        // Cream surfaces keep warm paper tinting (red == green, blue lower)
+        // and remain clearly separated.
+        for surface in [
+            p.background,
+            p.status_bar,
+            p.panel,
+            p.panel_alt,
+            p.header,
+            p.input,
+            p.popup,
+            p.table_row,
+            p.table_alt,
+            p.button,
+            p.state_bg,
+        ] {
+            let (r, g, b) = surface.resolve((0, 0, 0));
+            assert_eq!(r, g, "cream surface {surface:?} should be warm neutral");
+            assert!(b < r, "cream surface {surface:?} should have a yellow tint");
+        }
+
+        // WCAG readability on every primary light surface.
+        for surface in [
+            p.background,
+            p.status_bar,
+            p.panel,
+            p.panel_alt,
+            p.header,
+            p.input,
+            p.popup,
+            p.table_row,
+            p.table_alt,
+            p.button,
+            p.selection_row,
+            p.state_bg,
+        ] {
+            assert!(
+                contrast(p.text, surface) >= 7.0,
+                "black text contrast on {surface:?} is too low"
+            );
+        }
+        for surface in [p.background, p.panel, p.table_row, p.panel_alt, p.popup] {
+            assert!(contrast(p.muted, surface) >= 4.5);
+            assert!(contrast(p.dim, surface) >= 4.5);
+        }
+        for accent in [p.accent, p.warning, p.error, p.success, p.info] {
+            assert!(contrast(accent, p.background) >= 4.5);
+            assert!(contrast(accent, p.panel) >= 4.5);
+        }
+        assert!(contrast(p.accent, p.selection_row) >= 4.5);
+        assert!(contrast(p.accent, p.accent_bg) >= 4.5);
+        assert!(contrast(p.error, p.error_bg) >= 4.5);
+        assert!(contrast(p.warning, p.warning_bg) >= 4.5);
+        assert!(contrast(p.success, p.success_bg) >= 4.5);
+        assert!(contrast(p.info, p.info_bg) >= 4.5);
     }
 }

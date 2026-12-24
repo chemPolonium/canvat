@@ -3,6 +3,27 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Changed
+- **Plan 9 Acme-inspired `Theme::light()` / `ThemePalette::light()`**: the
+  light preset now uses Acme's classic warm cream `#FFFFEA` paper background,
+  `#000000` body text, restrained warm-gray borders (`#46463A` strong /
+  `#B0B098` soft), warm cream surfaces (`panel #F2F2D8`, `panel_alt #E8E8CE`,
+  `header #D0D0B4`, `input #FFFFF6`, `popup #F0F0D2`, `table_row #FFFFF0`,
+  `table_alt #F2F2D6`, `button #C2C2A4`), a soft sage-blue selection
+  (`#C6DCD6`) and coordinated muted-ink accents/semantic colors
+  (`accent #18547A`/`#C6DCE0`, `warning #804E00`/`#F7E8C6`,
+  `error #9A2424`/`#F6DAD6`, `success #1C683A`/`#D4E8D4`,
+  `info #185C68`/`#D2E8E8`) plus complete muted text hierarchy
+  (`muted #4E4E42`, `dim #646458`), chart grid/state tokens and the
+  perceptually spaced dark-ink series palette. Every derived framework style
+  (controls, tables, trees, dialogs, tooltips, fields, popups, scrollbars,
+  markdown and backdrop) follows the new palette. WCAG checks cover body,
+  muted, dim, accent, semantic and selection contrast. `Theme::dark()` and
+  `ThemePalette::dark()` are unchanged; `Theme::default()` /
+  `ThemePalette::default()` remain dark.
+
 ## v0.12.0
 
 ### Added

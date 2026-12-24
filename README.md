@@ -19,7 +19,7 @@
 - **数据表格原语**：`TableState` / `TableColumn` / `TableStyle` / `TableLayout` / `TableHit` / `TableEvent` 提供列定义（宽度、对齐、最小/最大宽度、可排序/可调宽）、虚拟化可见行/列、固定表头与固定首列、按字符格连续横向滚动与纵向滚动、内置滚动条、行/单元格选择、三态排序（不排序 → 升序 → 降序 → 不排序，`clear_sort_on_third_click` 可禁用第三次取消）、表头 `↑` / `↓` 排序指示符、单击/双击/右键、滚轮（统一每格 3 行，`Shift+滚轮` / 横向滚轮每格 3 列）、列宽拖拽和键盘导航；`TableStyle::row_style` / `row_alt_style` 定义整行交替底色，`TableState::render_rows` 按可见行绘制覆盖整个表格宽度（含滚动条轨道外侧）的底色，选中行（`selected_row_style`）优先级高于条纹，`cell_style` 同步应用同一底色；单元格内容仍由应用按 `cell_rect` 自绘。
 - **原生文件对话框、拖放、窗口生命周期与后台唤醒**：`OpenFileDialog` / `SaveFileDialog` / `SelectFolderDialog` / `FileDialogFilter`（Windows 原生打开/保存/选择文件夹对话框，多选、过滤、默认扩展名、覆盖确认；`SelectFolderDialog` 使用 `IFileOpenDialog` + `FOS_PICKFOLDERS` / `FOS_FORCEFILESYSTEM` / `FOS_PATHMUSTEXIST` 选择真实文件系统文件夹，默认 `must_exist(true)`，取消返回 `Ok(None)`）；`Event::FilesDropped`（`WM_DROPFILES`）；`Context::set_title` 动态标题、`Context::set_background_color(Color)` 运行时设置窗口清屏/留白背景色、`WindowConfig::background(Color)` 初始清屏/留白背景色（默认 `Color::Reset` 即框架默认背景；用于全屏/最大化/非整格客户区网格外余白，改色触发全量重绘）、`Event::CloseRequested` + `Context::cancel_close` 关闭确认、`WindowConfig::borderless(true)` 默认采用**集成无边框模式**（不额外占用行，`Context::titlebar_rows() == 0`，应用网格与行 0 菜单保持不变）：右上角覆盖最小化 / 最大化-还原 / 关闭矢量按钮，按钮正常态保留应用自绘行 0 背景并采样其前景/背景色派生悬停/按下反馈；应用通过 `Context::window_controls_rect()` / `Context::window_controls_width()` 或 `View::window_controls_rect()` 查询预留控制区并布局，空行 0 区域用 `View::add_window_drag_rect()` / `View::set_window_drag_rect()` 注册为可拖动标题栏（保留原生 `WS_OVERLAPPEDWINDOW` 顶层样式与 DWM 非客户区渲染，仅用 `WM_NCCALCSIZE` 隐藏原生标题栏并让客户区覆盖整窗，配合 `DWMWA_NCRENDERING_POLICY`、Win11 `DWMWA_WINDOW_CORNER_PREFERENCE` 圆角偏好与 `DwmExtendFrameIntoClientArea` 保留圆角/细边框/阴影及原生拖动/贴靠/最大化动画），未注册菜单单元格仍正常点击悬停；`WindowConfig::borderless_chrome(BorderlessChrome::{Integrated, Standalone, None})` 可选择集成（默认）、独立 1 行标题栏或关闭框架按钮，全屏时自动隐藏按钮；`Context::titlebar_rows()` 查询保留行数；`WindowConfig::maximized` 初始最大化、`WindowPlacement` + `PersistedState` + `WindowConfig::placement` / `state_path` 同一 `key=value` 状态文件同时持久化窗口位置/整格尺寸/最大化状态与应用自定义键（`PersistedState::load` 可在构造/运行前读取如 `theme`，`Context::state_value` / `Context::set_state_value` 在运行中查询/更新，正常退出时与应用键一起写回并保留未知键；旧版仅几何文件兼容）、`WindowConfig::icon_path` / `icon_resource` 图标；`Context::repaint_handle()` / `RepaintHandle::request_repaint()` 从任意线程唤醒并请求重绘（`Event::Wake`）；`MouseEvent::clicks`（双击）与鼠标捕获；`Event::Blur`。
 - **富文本与 Markdown**：`MarkdownDocument::parse` / `MarkdownStyle` / `render_markdown` 支持 1–6 级标题格式、段落自动换行（复用 CJK/Latin 换行规则）、粗体、斜体、行内代码、`[文本](目标)` 超链接（链接样式 + 可点击 `LinkRegion`）、无序/有序列表、引用块、围栏代码块和水平规则线；`MarkdownLayout` 提供总高度与 `link_at(x, y)` 命中目标。
-- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色/浅色组合，含 `palette: ThemePalette`（原始调色板 token）、`control: ControlStyle`、`table: TableStyle`、`tree: TreeStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；所有框架样式均由同一套 `ThemePalette` 构建，应用可直接复用 token 自绘面板/按钮/图表，或覆盖单个字段。
+- **主题预设**：`Theme::dark()` / `Theme::light()` 一键提供高对比深色与 Plan 9 Acme 风格暖奶油浅色组合（浅色默认 `#FFFFEA` 纸面底色、`#000000` 正文、克制暖灰边框 `#46463A`/`#B0B098`、柔和鼠尾草蓝选区 `#C6DCD6`、`#18547A` 墨蓝强调色及配套表头/按钮/输入框/菜单/弹窗/滚动条/语义色/系列色）；含 `palette: ThemePalette`（原始调色板 token）、`control: ControlStyle`、`table: TableStyle`、`tree: TreeStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`；所有框架样式均由同一套 `ThemePalette` 构建，应用可直接复用 token 自绘面板/按钮/图表，或覆盖单个字段。
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
@@ -575,7 +575,7 @@ if let Some(url) = layout.link_at(mouse.x, mouse.y) {
 
 ### 主题预设与调色板
 
-`Theme::dark()` / `Theme::light()` 提供高对比深色/浅色样式组合，包含原始调色板 `palette: ThemePalette` 以及 `control: ControlStyle`、`table: TableStyle`、`tree: TreeStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。所有框架样式字段都从同一套 `ThemePalette` token 派生，应用只需选择 `Theme::light()` 或 `Theme::dark()`，即可用同一组 token 自绘面板、按钮、状态栏、弹窗和图表，不再维护自己的 hex 调色板。
+`Theme::dark()` / `Theme::light()` 提供高对比深色与 Plan 9 Acme 风格暖奶油浅色样式组合：浅色主题以 `#FFFFEA` 暖奶油纸面为背景、纯黑正文、稳重的暖灰文字/边框、柔和但不刺眼的鼠尾草蓝选区（`#C6DCD6`）与低饱和墨色强调/语义色，`Theme::default()` 仍为深色。包含原始调色板 `palette: ThemePalette` 以及 `control: ControlStyle`、`table: TableStyle`、`tree: TreeStyle`、`dialog: DialogStyle`、`tooltip: TooltipStyle`、`field: FieldStyle`、`popup: PopupStyle`、`backdrop: Backdrop` 与 `markdown: MarkdownStyle`。所有框架样式字段都从同一套 `ThemePalette` token 派生，应用只需选择 `Theme::light()` 或 `Theme::dark()`，即可用同一组 token 自绘面板、按钮、状态栏、弹窗和图表，不再维护自己的 hex 调色板。
 
 ```rust
 use canvat::{Style, Theme};
@@ -609,7 +609,7 @@ let run_state = p.state_series[0]; // 8 色状态系列（state_series[8]）
 - **文本**：`text`、`strong`（高亮/标题）、`muted`（次要）、`dim`（禁用/占位）。
 - **语义色**：`accent` / `accent_bg`、`warning` / `warning_bg`、`error` / `error_bg`、`success` / `success_bg`、`info` / `info_bg`。
 - **数据/图表**：`chart_grid`、`series: [Color; 8]`（深浅主题均按感知间距排布，并对 `table_row` 保持高对比）、`state_series: [Color; 8]`、`state_bg`、`state_neutral`、`state_label: Style`。
-- **便捷 Style helper**：`ThemePalette::{surface, background_style, status_bar_style, panel_style, panel_alt_style, header_style, input_style, popup_style, table_row_style, table_alt_style, button_style, selection_row_style}`；`ThemePalette::dark()` / `light()` 也可单独取得原始调色板。浅色主题中 `button` 与 `panel` / 表格行有明确色差（不会白按钮融进白面板），危险按钮/错误字段/选中行等统一使用同一语义 token。
+- **便捷 Style helper**：`ThemePalette::{surface, background_style, status_bar_style, panel_style, panel_alt_style, header_style, input_style, popup_style, table_row_style, table_alt_style, button_style, selection_row_style}`；`ThemePalette::dark()` / `light()` 也可单独取得原始调色板。浅色主题采用 Plan 9 Acme 暖奶油调色板：`background #FFFFEA`、`text #000000`、`panel #F2F2D8`、`header #D0D0B4`、`input #FFFFF6`、`popup #F0F0D2`、`button #C2C2A4`（与面板/表格行明确区分）、`selection_row #C6DCD6`、`border #46463A`、`border_soft #B0B098`、`accent #18547A`/`accent_bg #C6DCE0`、`warning #804E00`/`warning_bg #F7E8C6`、`error #9A2424`/`error_bg #F6DAD6`、`success #1C683A`/`success_bg #D4E8D4`、`info #185C68`/`info_bg #D2E8E8`；危险按钮/错误字段/选中行/滚动条等统一使用同一语义 token。
 - 可直接传给按钮、表格、确认框、tooltip、表单字段、模态遮罩与 Markdown 渲染器，也可以从预设开始修改 `theme.palette` 或单个样式字段。
 
 ### 图形控件状态与渲染
@@ -732,7 +732,7 @@ src/
   markdown.rs  MarkdownDocument / MarkdownStyle / LinkRegion 富文本渲染
   bar.rs       像素矢量条原语 BarStyle / BarOrientation / BarSegment（进度条/滚动条/多段条）
   scrollbar.rs ScrollbarStyle 矢量滚动条绘制辅助（委托 BarStyle）
-  theme.rs     Theme / ThemePalette 高对比浅色/深色预设与原始调色板（含 backdrop/markdown）
+  theme.rs     Theme / ThemePalette 高对比深色与 Plan 9 Acme 暖奶油浅色预设及原始调色板
   tooltip.rs   TooltipState 延迟换行 tooltip 与 overlay 集成
   split.rs     SplitState 可拖拽分栏/分隔条
   field.rs     TextFieldState / NumericFieldState 表单与数值字段辅助

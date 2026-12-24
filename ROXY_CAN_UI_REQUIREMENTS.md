@@ -51,6 +51,27 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-24：Theme::light() 改为 Plan 9 Acme 暖奶油浅色主题（基于 v0.12.0）
+
+- `Theme::light()` 与 `ThemePalette::light()` 采用 Plan 9 Acme 编辑器经典浅色配色：
+  背景 `#FFFFEA`（暖奶油纸面）、正文/强调文字 `#000000`、暖灰文字层级
+  `muted #4E4E42` / `dim #646458`、克制暖灰边框 `border #46463A` /
+  `border_soft #B0B098`、柔和鼠尾草蓝选区/悬停 `selection_row #C6DCD6`、
+  `accent #18547A` / `accent_bg #C6DCE0`。
+- 完整表面与控件 token：`status_bar #E4E4CA`、`panel #F2F2D8`、
+  `panel_alt #E8E8CE`、`header #D0D0B4`、`input #FFFFF6`、`popup #F0F0D2`、
+  `table_row #FFFFF0`、`table_alt #F2F2D6`、`button #C2C2A4`、`state_bg #E0E0C6`、
+  `state_neutral #6A6A5C`、`chart_grid #D4D4BC`，语义色
+  `warning #804E00`/`#F7E8C6`、`error #9A2424`/`#F6DAD6`、
+  `success #1C683A`/`#D4E8D4`、`info #185C68`/`#D2E8E8`；`series` 保持
+  OkLab 感知间距且对 `#FFFFF0` 表格行对比度 ≥4.5。
+- 所有派生样式（`control`/`table`/`tree`/`dialog`/`tooltip`/`field`/`popup`/
+  `backdrop`/`markdown`）自动跟随 `ThemePalette::light()`，无需宿主逐一改色；
+  表头、按钮、输入框、菜单/弹窗、滚动条与状态栏协调统一。正文对浅色表面
+  对比度 ≥7:1，muted/dim/语义/强调色对主要表面 ≥4.5:1。
+- **深色主题不变**（`Theme::dark()` / `ThemePalette::dark()`）；当前默认仍是
+  深色（`Theme::default() == Theme::dark()`），未切换默认主题。
+
 ## 2026-12-24：CodeEditorState 多光标 / 软换行 / 正则搜索（基于 v0.11.0）
 
 - **多光标**：新增公开 `EditorCursor { cursor: usize, anchor: Option<usize> }`
