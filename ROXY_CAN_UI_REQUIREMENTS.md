@@ -51,6 +51,21 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-24：TextInputState Block 光标保留字形（基于 v0.11.0）
+
+- 修复 `CursorShape::Block`（默认输入框光标形状）在 `TextInputState::render`
+  中固定打印空格覆盖原字、导致光标闪烁时字被闪没的问题。Block 光标现在读取光标格
+  已渲染内容并用 `options.cursor_style` 按 overlay 语义重绘该字形（显式 `fg`/`bg`
+  覆盖；`Color::Reset` 继承下层文本/选区/背景颜色；默认 `reversed()` 保持可读）。
+- 覆盖场景：ASCII 与选区下字形保留；密码掩码只保留掩码字符（如 `*`），不暴露原文；
+  CJK 宽字符在起始列时完整保留宽字形，首格与 `'\0'` 延续格都应用 `cursor_style`；
+  多字形 Unicode 簇（如 emoji ZWJ）按簇宽整体重绘；placeholder 不被抹掉；行尾、
+  空输入等原本空白格才绘制空格块；闪烁关闭时恢复原字形与样式。`Bar`/`Underline`
+  行为保持不变。
+- 单测覆盖 ASCII、默认 reversed 颜色继承、中文宽字符首格+延续格、emoji ZWJ 簇、
+  选区下光标、窄/宽字符 mask、行尾空白块、空输入、宽/窄 placeholder 以及 blink off
+  恢复。
+
 ## 2026-12-24：TextInputState 鼠标选择支持（基于 v0.11.0）
 
 - `TextInputState::render` 记录最近渲染的非空矩形，`last_rect() -> Option<Rect>`

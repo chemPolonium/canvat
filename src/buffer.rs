@@ -726,6 +726,14 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Read a cell at local coordinates (returns a blank cell when clipped).
+    pub(crate) fn cell_at(&self, lx: u16, ly: u16) -> Cell {
+        if lx >= self.area.w || ly >= self.area.h {
+            return Cell::BLANK;
+        }
+        self.buf.cell(self.area.x + lx, self.area.y + ly)
+    }
+
     /// Write a glyph with overlay semantics (`Reset` colors inherit the cell's
     /// existing colors). Returns `false` if it does not fit.
     pub(crate) fn put_overlay(&mut self, lx: u16, ly: u16, ch: char, style: Style) -> bool {

@@ -30,6 +30,22 @@ are allowed and expected between releases.
   `widgets` examples forward mouse events for caret placement, drag selection
   and double-click word selection.
 
+### Fixed
+- **`TextInputState` block cursor preserves glyphs**: `CursorShape::Block` no
+  longer overwrites the cursor cell with a blank space. It re-draws the
+  already rendered glyph with `options.cursor_style` using overlay semantics
+  (explicit fg/bg or `Color::Reset` inheriting the underlying text/selection/
+  background colors; default reversed cursor stays readable) while preserving
+  ASCII, selected glyphs, password-mask glyphs (showing `*` without exposing
+  the original), placeholders and whole wide/Unicode-cluster glyphs — both
+  cells of a CJK wide character, including its `'\0'` continuation cell, use
+  the cursor style. Only blank cells (line end, empty input) draw a space
+  block; blink-off restores the original glyphs and styles; `Bar` and
+  `Underline` shapes are unchanged. Added unit tests covering ASCII, CJK wide
+  characters, emoji ZWJ clusters, selection, masking (narrow and wide),
+  line-end/empty/placeholder blocks, default reversed cursor colors and
+  blink-off restoration.
+
 ## v0.11.0
 
 ### Added

@@ -238,6 +238,26 @@ fn visual_lines(chars: &[char], width: u16, soft_wrap: bool) -> Vec<VisualLine> 
     out
 }
 
+/// Rendered cell width of the text cluster under `cursor` on `line_idx`, or
+/// `None` when the cursor sits on blank space / an empty line.
+fn cursor_cluster_width(
+    chars: &[char],
+    lines: &[VisualLine],
+    cursor: usize,
+    line_idx: usize,
+) -> Option<u16> {
+    let line = *lines.get(line_idx)?;
+    if cursor < line.start || cursor >= line.end {
+        return None;
+    }
+    for (cs, ce, cw) in line_clusters(chars, line.start, line.end) {
+        if cursor >= cs && cursor < ce && cw > 0 {
+            return Some(cw);
+        }
+    }
+    None
+}
+
 fn layout_cursor(
     chars: &[char],
     cursor: usize,
@@ -278,7 +298,9 @@ fn layout_cursor(
 /// Cursor drawing style for [`TextInputState::render`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorShape {
-    /// Solid block covering one cell.
+    /// Solid block highlighting the glyph under the cursor cell. The block
+    /// preserves the character (including masked glyphs and whole wide
+    /// characters); blank cells are drawn as a space block.
     #[default]
     Block,
     /// Thin vertical bar glyph (`▏`).
@@ -297,6 +319,8 @@ pub struct TextInputOptions<'a> {
     /// Style for placeholder text (shown when the input is empty).
     pub placeholder_style: Style,
     /// Style for the cursor (foreground/background colors, modifiers).
+    /// Applied with overlay semantics: `Reset` colors inherit the underlying
+    /// cell colors, and the block shape preserves the glyph under the cursor.
     pub cursor_style: Style,
     /// Cursor shape.
     pub cursor_shape: CursorShape,
@@ -1313,6 +1337,13 @@ impl TextInputState {
     /// underline), shifting the remaining text to the right, and reports the
     /// preedit end (or caret) through [`View::set_ime_position`] so the native
     /// window backend keeps the IME candidate window beside it.
+    ///
+    /// [`CursorShape::Block`] overlays `cursor_style` on the already rendered
+    /// glyph under the caret instead of blanking it (preserving ASCII,
+    /// selected, masked, placeholder and whole wide/cluster glyphs, including
+    /// the continuation cell of wide characters); blank cells draw a space
+    /// block.
+    ///
     /// Returns cursor position (relative to `rect`) and scroll metrics.
     pub fn render(
         &mut self,
@@ -1398,12 +1429,58 @@ impl TextInputState {
             && cursor_row < field.height() as usize
             && cursor_col < field.width()
         {
-            let glyph = match options.cursor_shape {
-                CursorShape::Block => " ",
-                CursorShape::Bar => "▏",
-                CursorShape::Underline => "▁",
-            };
-            field.print(cursor_col, cursor_row as u16, glyph, options.cursor_style);
+            match options.cursor_shape {
+                CursorShape::Block => {
+                    // Re-draw the already rendered glyph(s) with the cursor
+                    // style instead of replacing them with a blank space. This
+                    // preserves ASCII, masked glyphs (only the mask is drawn),
+                    // selection glyphs, placeholders and whole wide/cluster
+                    // glyphs (styling every cell of the cluster).
+                    let placeholder_x = u16::from(field.width() > 1);
+                    let placeholder_at_cursor = self.text.is_empty()
+                        && options.placeholder.is_some_and(|p| !p.is_empty())
+                        && placeholder_x == cursor_col;
+                    if let Some(span) = cursor_cluster_width(&chars, &lines, self.cursor, line_idx)
+                    {
+                        let mut pos = 0u16;
+                        while pos < span {
+                            let x = cursor_col.saturating_add(pos);
+                            if x >= field.width() {
+                                break;
+                            }
+                            let cell = field.cell_at(x, cursor_row_u16);
+                            if cell.ch == '\0' {
+                                pos = pos.saturating_add(1);
+                                continue;
+                            }
+                            let mut buf = [0u8; 4];
+                            let glyph = cell.ch.encode_utf8(&mut buf);
+                            field.print(x, cursor_row_u16, glyph, options.cursor_style);
+                            pos = pos.saturating_add(char_width(cell.ch).max(1));
+                        }
+                    } else if placeholder_at_cursor {
+                        let cell = field.cell_at(cursor_col, cursor_row_u16);
+                        let glyph = if cell.ch == '\0' { ' ' } else { cell.ch };
+                        let mut buf = [0u8; 4];
+                        field.print(
+                            cursor_col,
+                            cursor_row_u16,
+                            glyph.encode_utf8(&mut buf),
+                            options.cursor_style,
+                        );
+                    } else {
+                        // Blank cell at line end / empty input: draw a space
+                        // block (also clears any stale host cell behind it).
+                        field.print(cursor_col, cursor_row_u16, " ", options.cursor_style);
+                    }
+                }
+                CursorShape::Bar => {
+                    field.print(cursor_col, cursor_row_u16, "▏", options.cursor_style);
+                }
+                CursorShape::Underline => {
+                    field.print(cursor_col, cursor_row_u16, "▁", options.cursor_style);
+                }
+            }
         }
         InputMetrics {
             cursor_row: cursor_row_u16,
@@ -1870,8 +1947,9 @@ mod tests {
         assert_eq!(buf.cell(0, 0).ch, '中');
         assert_eq!(buf.cell(0, 0).style, sel_style);
         assert_eq!(buf.cell(1, 0).style, sel_style);
-        // Selection cursor sits at the selection end (col 2), drawn as a block.
-        assert_eq!(buf.cell(2, 0).ch, ' ');
+        // Selection cursor sits at the selection end (col 2) on 'a'; the block
+        // cursor preserves the glyph and applies the cursor style.
+        assert_eq!(buf.cell(2, 0).ch, 'a');
         assert_eq!(buf.cell(2, 0).style, cur_style);
         assert_eq!(buf.ime_position(), Some((2, 0)));
 
@@ -1989,10 +2067,222 @@ mod tests {
             input.render(&mut v, Rect::new(0, 0, 10, 1), 0, &opts);
         }
         assert_eq!(buf.cell(1, 0).ch, 'b');
-        assert_eq!(buf.cell(2, 0).ch, ' '); // block cursor sits on 'c'
+        assert_eq!(buf.cell(2, 0).ch, 'c'); // block cursor preserves 'c'
         assert_eq!(buf.cell(2, 0).style, cur_style);
         assert_eq!(buf.cell(3, 0).ch, 'd');
         assert_eq!(buf.ime_position(), Some((2, 0)));
+    }
+
+    #[test]
+    fn render_block_cursor_preserves_glyphs_and_blink_off_restores_them() {
+        use crate::buffer::Buffer;
+        use crate::color::Color;
+        use crate::rect::Rect;
+        use crate::style::Mods;
+
+        let text_style = Style::new()
+            .fg(Color::rgb(1, 2, 3))
+            .bg(Color::rgb(4, 5, 6))
+            .bold();
+        let sel_style = Style::new()
+            .fg(Color::rgb(7, 8, 9))
+            .bg(Color::rgb(10, 11, 12));
+        let ph_style = Style::new().fg(Color::rgb(13, 14, 15));
+        let cur_style = Style::new()
+            .fg(Color::rgb(20, 21, 22))
+            .bg(Color::rgb(30, 31, 32));
+        let opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .blink_half_period(5);
+        let rect = Rect::new(0, 0, 8, 1);
+
+        // ASCII: the block cursor keeps 'b' and styles only the cursor cell.
+        let mut input = TextInputState::with_text("abc");
+        input.select_range(1, 1);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, rect, 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, 'a');
+        assert_eq!(buf.cell(0, 0).style, text_style);
+        assert_eq!(buf.cell(1, 0).ch, 'b');
+        assert_eq!(buf.cell(1, 0).style, cur_style);
+        assert_eq!(buf.cell(2, 0).ch, 'c');
+        assert_eq!(buf.cell(2, 0).style, text_style);
+
+        // Blink off restores the original glyph and style.
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, rect, 5, &opts);
+        }
+        assert_eq!(buf.cell(1, 0).ch, 'b');
+        assert_eq!(buf.cell(1, 0).style, text_style);
+
+        // Default reversed cursor preserves readability via Reset colors.
+        let reversed_opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, Style::new().reversed())
+            .blink_half_period(0);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            input.render(&mut v, rect, 0, &reversed_opts);
+        }
+        let cell = buf.cell(1, 0);
+        assert_eq!(cell.ch, 'b');
+        assert_eq!(cell.style.fg, text_style.fg);
+        assert_eq!(cell.style.bg, text_style.bg);
+        assert!(cell.style.mods.contains(Mods::REVERSED));
+
+        // CJK wide glyph: both the glyph and its '\0' continuation cell use
+        // the cursor style; blink off restores both cells.
+        let mut wide = TextInputState::with_text("中a");
+        wide.select_range(0, 0);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            wide.render(&mut v, rect, 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '中');
+        assert_eq!(buf.cell(0, 0).style, cur_style);
+        assert_eq!(buf.cell(1, 0).ch, '\0');
+        assert_eq!(buf.cell(1, 0).style, cur_style);
+        assert_eq!(buf.cell(2, 0).ch, 'a');
+        assert_eq!(buf.cell(2, 0).style, text_style);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            wide.render(&mut v, rect, 5, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '中');
+        assert_eq!(buf.cell(0, 0).style, text_style);
+        assert_eq!(buf.cell(1, 0).ch, '\0');
+        assert_eq!(buf.cell(1, 0).style, text_style);
+
+        // Unicode cluster (emoji ZWJ) spanning multiple glyphs is styled
+        // whole, without leaving the second half unstyled.
+        let mut emoji = TextInputState::with_text("\u{1F469}\u{200D}\u{1F4BB}x");
+        emoji.select_range(0, 0);
+        let mut buf = Buffer::new(12, 1);
+        {
+            let mut v = buf.view();
+            emoji.render(&mut v, rect, 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '\u{1F469}');
+        assert_eq!(buf.cell(0, 0).style, cur_style);
+        assert_eq!(buf.cell(1, 0).ch, '\0');
+        assert_eq!(buf.cell(1, 0).style, cur_style);
+        assert_eq!(buf.cell(2, 0).ch, '\u{1F4BB}');
+        assert_eq!(buf.cell(2, 0).style, cur_style);
+        assert_eq!(buf.cell(3, 0).ch, '\0');
+        assert_eq!(buf.cell(3, 0).style, cur_style);
+        assert_eq!(buf.cell(4, 0).ch, 'x');
+        assert_eq!(buf.cell(4, 0).style, text_style);
+
+        // Selection glyph under the cursor is preserved too.
+        let mut selected = TextInputState::with_text("abc");
+        selected.select_range(2, 2);
+        selected.move_left(true);
+        assert_eq!(selected.selection(), Some((1, 2)));
+        assert_eq!(selected.cursor(), 1);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            selected.render(&mut v, rect, 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, 'a');
+        assert_eq!(buf.cell(0, 0).style, text_style);
+        assert_eq!(buf.cell(1, 0).ch, 'b');
+        assert_eq!(buf.cell(1, 0).style, cur_style);
+        assert_eq!(buf.cell(2, 0).ch, 'c');
+
+        // Password mask: preserve '*' and never expose the original glyph.
+        let mask_opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .mask('*')
+            .blink_half_period(5);
+        let mut masked = TextInputState::with_text("secret");
+        masked.select_range(2, 2);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            masked.render(&mut v, rect, 0, &mask_opts);
+        }
+        for x in 0..6 {
+            assert_eq!(buf.cell(x, 0).ch, '*');
+        }
+        assert_eq!(buf.cell(2, 0).style, cur_style);
+        assert_eq!(buf.cell(1, 0).style, text_style);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            masked.render(&mut v, rect, 5, &mask_opts);
+        }
+        assert_eq!(buf.cell(2, 0).ch, '*');
+        assert_eq!(buf.cell(2, 0).style, text_style);
+        // Masked wide glyph: both mask cells under the cursor are styled and
+        // the original wide character is never shown.
+        let mut masked_wide = TextInputState::with_text("中a");
+        masked_wide.select_range(0, 0);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            masked_wide.render(&mut v, rect, 0, &mask_opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '*');
+        assert_eq!(buf.cell(0, 0).style, cur_style);
+        assert_eq!(buf.cell(1, 0).ch, '*');
+        assert_eq!(buf.cell(1, 0).style, cur_style);
+        assert_eq!(buf.cell(2, 0).ch, '*');
+        assert_eq!(buf.cell(2, 0).style, text_style);
+        assert!((0..3).all(|x| buf.cell(x, 0).ch != '中'));
+
+        // Line end and empty input draw a blank space block.
+        let mut end = TextInputState::with_text("ab");
+        end.select_range(2, 2);
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            end.render(&mut v, rect, 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, 'a');
+        assert_eq!(buf.cell(1, 0).ch, 'b');
+        assert_eq!(buf.cell(2, 0).ch, ' ');
+        assert_eq!(buf.cell(2, 0).style, cur_style);
+        let mut empty = TextInputState::new();
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            empty.render(&mut v, rect, 0, &opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+        assert_eq!(buf.cell(0, 0).style, cur_style);
+
+        // Placeholder is not blanked: with width > 1 the cursor block sits at
+        // col 0 and the placeholder at col 1 stays intact; with width 1 the
+        // placeholder glyph under the cursor is preserved.
+        let ph_opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .placeholder("hint")
+            .blink_half_period(0);
+        let mut empty = TextInputState::new();
+        let mut buf = Buffer::new(10, 1);
+        {
+            let mut v = buf.view();
+            empty.render(&mut v, rect, 0, &ph_opts);
+        }
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+        assert_eq!(buf.cell(0, 0).style, cur_style);
+        assert_eq!(buf.cell(1, 0).ch, 'h');
+        assert_eq!(buf.cell(1, 0).style, ph_style);
+        let mut narrow = Buffer::new(1, 1);
+        {
+            let mut v = narrow.view();
+            empty.render(&mut v, Rect::new(0, 0, 1, 1), 0, &ph_opts);
+        }
+        assert_eq!(narrow.cell(0, 0).ch, 'h');
+        assert_eq!(narrow.cell(0, 0).style, cur_style);
     }
 
     fn mouse_event(

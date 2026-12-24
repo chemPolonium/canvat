@@ -411,7 +411,7 @@ if input.is_mouse_dragging() { /* 继续转发 Drag(Left)/Move/Up(Left) */ }
 - Unicode 簇处理：CJK 宽字符、组合字符、emoji 修饰符、ZWJ 序列整体移动/删除；多行模式支持逻辑行上下移动并保持显示列；开启 `.soft_wrap(true)` 后按视口宽度软换行，上下移动与 Home/End 基于视觉行，并在折行边界维护光标亲和性。
 - 视口：`set_viewport(width, height)`、`ensure_cursor_visible()`、`scroll_row()`、`scroll_col()`、`cursor_row()`、`cursor_col()`；横向滚动对齐到字符簇边界，不截断宽字形。
 - 光标闪烁：`touch(ticks)` 重置计时，`cursor_visible(ticks, half_period)` 返回当前是否显示；编辑操作自动处理选区与视口。
-- 渲染辅助：`TextInputState::render(view, rect, ticks, &TextInputOptions::default()...)` 自动设置视口、清除背景（可选）、绘制文本/选区/placeholder/密码掩码、绘制 `CursorShape::{Block, Bar, Underline}` 闪烁光标，返回 `InputMetrics`（光标相对行/列与滚动偏移），并通过 `View::set_ime_position` 上报光标格，使中文等 IME 候选框跟随光标（自定义输入控件也可直接调用 `View::set_ime_position(col, row)`）。
+- 渲染辅助：`TextInputState::render(view, rect, ticks, &TextInputOptions::default()...)` 自动设置视口、清除背景（可选）、绘制文本/选区/placeholder/密码掩码、绘制 `CursorShape::{Block, Bar, Underline}` 闪烁光标，返回 `InputMetrics`（光标相对行/列与滚动偏移），并通过 `View::set_ime_position` 上报光标格，使中文等 IME 候选框跟随光标（自定义输入控件也可直接调用 `View::set_ime_position(col, row)`）。`CursorShape::Block` 用 `cursor_style` 覆盖重绘光标下已渲染字形（走 overlay 语义：显式 fg/bg 或 `Reset` 继承下层颜色、默认 `reversed()` 保持可读），保留 ASCII、选区字形、密码掩码（只显示 `*`）、placeholder 以及完整 CJK 宽字符/Unicode 簇（宽字符两格含 `\0` 延续格都以光标样式重绘并保留字形）；只有行尾/空输入等空白格才绘制空格块，闪烁关闭时恢复原字形与样式，`Bar`/`Underline` 行为保持不变。
 - IME 组合文本（preedit）：`set_composition(text)` / `clear_composition()` / `composition()` 在光标处内联显示输入法原始输入（不修改 `text()`），`TextInputOptions::composition_style` 默认为正文样式加下划线；组合期间隐藏 placeholder 与块光标，剩余文本右移，候选框锚定在组合文本末尾。原生窗口后端把 `GCS_COMPSTR` 作为 `Event::Composition(Some(text))` 投递、结束/清空投递 `None`，提交结果（`GCS_RESULTSTR`）转为普通 `Key::Char` 事件；示例 `examples/input.rs` 在 `Event::Composition` 中调用 `set_composition`。
 
 ### 代码编辑器（`CodeEditorState`）
