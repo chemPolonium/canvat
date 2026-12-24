@@ -5,7 +5,7 @@
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
 //!   with thin vector separators and a fixed 1×1-cell top-right corner grip
-//!   (single `■` character with fixed high-contrast fg/bg on native and
+//!   (single `█` character with fixed high-contrast fg/bg on native and
 //!   plain-text/`--dump` output, whole-cell hit, hover/drag/double-click reset,
 //!   cursor via `grip_pointer_shape`). The rule line itself is display-only;
 //!   only the grip is interactive. The grip always wins in
@@ -760,7 +760,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 单字符 ■", st(CYAN));
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 单字符 █", st(CYAN));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
@@ -776,7 +776,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         lx,
         ly,
         lw,
-        "  固定右上角；单个 ■（原生/--dump 同）。",
+        "  固定右上角；单个 █（原生/--dump 同）。",
         st(MUTED),
     );
     ly += 1;

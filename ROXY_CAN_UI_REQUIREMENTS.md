@@ -11,7 +11,7 @@
 - 虚拟化 `TableState`（Trace / Messages / Statistics / Spec 等）、三态表头排序、
   连续字符格横向滚动、列宽拖拽、行/单元格选择与内置矢量滚动条。
 - `SplitState` 可拖拽分栏（`overlay_divider` 零厚度分隔线本身仅显示、不拦截鼠标；
-  悬停/拖动/双击重置仅由固定右上角 1×1 格 `resize_grip` 矢量方块把手触发，
+  悬停/拖动/双击重置仅由固定右上角 1×1 格 `resize_grip` 单字符 `█` 把手触发，
   可选右键 `grip_menu` 菜单返回动作索引；`grip_pointer_shape` 与通用
   `ResizeAxes` / `pointer_shape` 提供横/竖/四向 resize 光标）、`LayerStack` 浮层、
   `MenuState` / `MenuBarState`/
@@ -63,8 +63,8 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   （横分隔条）为第二面板右上角 `(layout.second.right() - 1, layout.second.y)`
   （横分隔线右端）。不提供左上/右上可选配置；面板为空或 collapsed 时
   `grip_rect` 安全返回 `None`。
-- 把手外观简化为单个普通字符 `■`（不再使用 `↔`/`↕`、矢量底板/边框/多层图形，
-  也不使用 `▣`）：固定 1×1 格内仅写一个 `■`，原生窗口与纯文本 / `--dump`
+- 把手外观简化为单个普通字符 `█`（U+2588 FULL BLOCK，不再使用 `↔`/`↕`、
+  矢量底板/边框/多层图形，也不使用 `▣`）：固定 1×1 格内仅写一个 `█`，原生窗口与纯文本 / `--dump`
   渲染同一个字符，不创建任何 vector 层（`Buffer::set_vector_glyphs` 不影响
   把手）。使用显式固定不透明底色 `#0F172A` 与固定高对比前景色，不依赖页眉底色
   与 `SplitStyle`：normal `#CBD5E1`、hovered 青色 `#56CCF2`（加粗）、dragging

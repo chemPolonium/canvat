@@ -31,7 +31,8 @@ are allowed and expected between releases.
   boundary's top), and for `SplitOrientation::Vertical` the second pane's
   top-right `(layout.second.right() - 1, layout.second.y)` (right end of the
   horizontal boundary). Collapsed splits and empty panes return no grip. The
-  grip is a single ordinary `■` character — identical on native windows and
+  grip is a single ordinary `█` character (U+2588 FULL BLOCK, naturally tall in
+  a character cell) — identical on native windows and
   plain-text/`--dump` output, with no vector layer or multi-layer graphic —
   drawn with an explicit fixed opaque background `#0F172A` and fixed
   high-contrast foreground independent of cell backgrounds and `SplitStyle`

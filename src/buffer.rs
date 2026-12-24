@@ -258,7 +258,7 @@ impl Buffer {
     /// the default keeps checkbox/radio shapes crisp at any DPI. Plain-text
     /// `--dump` buffers should call `set_vector_glyphs(false)` so the Unicode
     /// fallback glyphs (`☐`/`☑`, `○`/`◉`) are emitted into cells. (The split
-    /// resize grip is always a plain `■` character and does not depend on this
+    /// resize grip is always a plain `█` character and does not depend on this
     /// flag.)
     pub fn set_vector_glyphs(&mut self, enabled: bool) {
         self.vector_glyphs = enabled;

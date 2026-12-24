@@ -28,7 +28,7 @@ use crate::style::Style;
 const DEFAULT_GRIP_MENU_MAX_WIDTH: u16 = 32;
 const DEFAULT_GRIP_MENU_MAX_ROWS: u16 = 8;
 
-const GRIP_GLYPH: char = '■';
+const GRIP_GLYPH: char = '█';
 const GRIP_BG: Color = Color::hex(0x0F172A);
 const GRIP_NORMAL_FG: Color = Color::hex(0xCBD5E1);
 const GRIP_HOVER_FG: Color = Color::hex(0x56CCF2);
@@ -60,7 +60,7 @@ impl GripVisual {
     }
 }
 
-/// Draw the single-character grip (`■`) in its 1×1 cell.
+/// Draw the single-character grip (`█`) in its 1×1 cell.
 ///
 /// The same ordinary character is used on native windows and in
 /// plain-text/`--dump` output (no vector layers). An explicit opaque fixed
@@ -309,7 +309,7 @@ impl SplitState {
     ///   (`(layout.second.right() - 1, layout.second.y)`), the right end of
     ///   the divider.
     ///
-    /// It renders a single ordinary `■` character (the same character on
+    /// It renders a single ordinary `█` character (the same character on
     /// native windows and in plain-text/`--dump` output) styled with an
     /// explicit fixed high-contrast palette independent of `SplitStyle`/cell
     /// background: opaque dark background `#0F172A`, silver-grey `#CBD5E1`
@@ -1021,7 +1021,7 @@ impl SplitState {
     /// without drawing character divider cells.
     ///
     /// When [`SplitState::resize_grip`] is also enabled, the 1×1 cell at
-    /// [`SplitState::grip_rect`] gets the single ordinary character `■` (no
+    /// [`SplitState::grip_rect`] gets the single ordinary character `█` (no
     /// vector layers; identical in native and plain-text/`--dump` output) with
     /// an explicit fixed opaque background `#0F172A` and high-contrast
     /// foreground: silver-grey `#CBD5E1` normal, cyan `#56CCF2` hovered,
@@ -1461,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn overlay_resize_grip_renders_single_square_character_and_state_colors() {
+    fn overlay_resize_grip_renders_single_block_character_and_state_colors() {
         use crate::style::Mods;
         assert_eq!(crate::buffer::char_width(GRIP_GLYPH), 1);
         let style = SplitStyle {
@@ -1489,7 +1489,7 @@ mod tests {
         let assert_cell = |buf: &Buffer, fg: Color, bold: bool| {
             assert!(buf.vectors().is_empty());
             let cell = buf.cell(19, 8);
-            assert_eq!(cell.ch, '■');
+            assert_eq!(cell.ch, '█');
             assert_eq!(cell.ch, GRIP_GLYPH);
             assert_eq!(cell.style.fg, fg);
             assert_eq!(cell.style.bg, GRIP_BG);
@@ -1555,7 +1555,7 @@ mod tests {
         );
         assert!(!vsplit.is_dragging());
 
-        // Horizontal split renders the same single '■' at first pane top-right.
+        // Horizontal split renders the same single '█' at first pane top-right.
         let h_area = Rect::new(2, 3, 30, 8);
         let hsplit = SplitState::horizontal(10)
             .overlay_divider(true)
@@ -1565,7 +1565,7 @@ mod tests {
         let hbuf = render_grip(32, 10, &hsplit, &hlayout, &style, base, true);
         assert!(hbuf.vectors().is_empty());
         let hcell = hbuf.cell(11, 3);
-        assert_eq!(hcell.ch, '■');
+        assert_eq!(hcell.ch, '█');
         assert_eq!(hcell.style.fg, GRIP_NORMAL_FG);
         assert_eq!(hcell.style.bg, GRIP_BG);
         assert_eq!(hbuf.cell(12, 3).ch, '#');
