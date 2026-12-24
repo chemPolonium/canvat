@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.11.0
 
 ### Added
 - **`DropdownButton` / `DropdownOutcome`**: complete reusable trigger + popup
@@ -32,9 +32,8 @@ are allowed and expected between releases.
   top-right `(layout.second.right() - 1, layout.second.y)` (right end of the
   horizontal boundary). Collapsed splits and empty panes return no grip. The
   grip is a single ordinary `█` character (U+2588 FULL BLOCK, naturally tall in
-  a character cell) — identical on native windows and
-  with no vector layer or multi-layer graphic —
-  drawn with an explicit fixed opaque background `#0F172A` and fixed
+  a character cell) with no vector layer or multi-layer graphic, drawn with an
+  explicit fixed opaque background `#0F172A` and fixed
   high-contrast foreground independent of cell backgrounds and `SplitStyle`
   (`#CBD5E1` normal, `#56CCF2` hovered, `#FFD166` dragging; active states
   bold), so it stays visible over any header fill/theme with clear state
