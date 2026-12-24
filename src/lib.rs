@@ -181,7 +181,7 @@
 //! * **Off-screen rendering & PNG export** — [`render_buffer`] renders any
 //!   [`Buffer`] (cells, vectors, big text, pixel text, rules and embedded
 //!   images) off-screen with Direct2D + DirectWrite into an [`Image`] using
-//!   [`RenderOptions`] (font family/height, CJK sizing, DPI, background);
+//!   [`RenderOptions`] (font family/height, DPI, background);
 //!   [`render_buffer_rgba`] returns raw RGBA bytes and (with the `image`
 //!   feature) [`render_buffer_png`] / [`save_buffer_png`] export PNG files
 //!   without opening a window.
@@ -197,8 +197,7 @@
 //!   return [`Result<T>`] with the unified [`Error`] type (`Io` or `Message`).
 //!
 //! The native window backend is configured with [`WindowConfig`], including
-//! font family, CJK fallback family and how CJK glyphs fill their two-cell
-//! span (`Fill` / `Center` / `Natural`). GUI-subsystem binaries that also
+//! font family/height and DPI behavior. GUI-subsystem binaries that also
 //! support terminal/CLI modes can call [`attach_parent_console`] at startup;
 //! [`run_window`] also closes a console window owned solely by the process so
 //! it does not pop up over the GUI.
@@ -313,8 +312,9 @@ pub use tree::{
 };
 pub use vector::{Fill, Path, Stroke, VectorCanvas, VectorLayer};
 pub use widgets::{
-    ButtonState, CheckboxState, ControlStyle, ListEvent, ListState, ProgressOptions, ProgressState,
-    RadioGroupState, ScrollAreaState, ScrollState, SliderState, SwitchState, TabsState, WHEEL_STEP,
+    ButtonState, CHOICE_GLYPH_WIDTH, CHOICE_LABEL_X, CheckboxState, ControlStyle, ListEvent,
+    ListState, ProgressOptions, ProgressState, RadioGroupState, ScrollAreaState, ScrollState,
+    SliderState, SwitchState, TabsState, WHEEL_STEP,
 };
 
 #[cfg(all(feature = "window", windows))]
@@ -324,8 +324,8 @@ pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
 pub use window::{
     BORDERLESS_CONTROL_CELLS, BORDERLESS_CONTROLS_WIDTH, BORDERLESS_TITLEBAR_ROWS,
-    BorderlessChrome, CjkSizing, PersistedState, RenderOptions, WindowConfig, WindowPlacement,
-    render_buffer, render_buffer_rgba, run_window, run_window_with,
+    BorderlessChrome, PersistedState, RenderOptions, WindowConfig, WindowPlacement, render_buffer,
+    render_buffer_rgba, run_window, run_window_with,
 };
 #[cfg(all(feature = "window", feature = "image", windows))]
 pub use window::{render_buffer_png, save_buffer_png};

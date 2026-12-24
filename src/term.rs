@@ -64,6 +64,7 @@ pub fn run_terminal_with<A: App>(mut app: A, config: RuntimeConfig) -> crate::Re
     let (cw, ch) = terminal::size()?;
     let (mut w, mut h) = (cw.max(1), ch.max(1));
     let mut buf = Buffer::new(w, h);
+    buf.set_vector_glyphs(false);
     let mut ctx = Context::new(w, h);
     let wake_flag = Arc::new(AtomicBool::new(false));
     ctx.set_repaint_handle(RepaintHandle::new({

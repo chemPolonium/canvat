@@ -31,6 +31,13 @@ are allowed and expected between releases.
   adjustment while active drags continue; claim only actual widget hit regions
   (for example `TabsState::hit(...).is_some()` or button rects), not whole
   container rows, so gaps between clickable items remain draggable.
+- **Unified choice glyphs**: `CheckboxState`, `RadioGroupState` and
+  `MultiSelectState` popup rows share a 2×1-cell glyph slot
+  (`CHOICE_GLYPH_WIDTH`, label at `CHOICE_LABEL_X`). Native/off-screen buffers
+  draw vector rounded-square/check and ring/center-dot shapes through
+  `View::vector_with_viewbox`; terminal/`--dump` buffers with
+  `Buffer::set_vector_glyphs(false)` (set automatically by the terminal
+  backend) draw Unicode `☐`/`☑` and `○`/`◉` fallback characters.
 - **Fractional table header resize zones**: `TableState` header column resize
   handles now cover ±1/2 character cell around each column divider line instead
   of only the last cell. Added `hit_mouse`, `pointer_shape_at_mouse` and
@@ -40,6 +47,17 @@ are allowed and expected between releases.
   splits with low-priority tabs/buttons, `DropdownButton` with a custom trigger
   and clamped overlapping popup, and virtualized `TableState` with half-cell
   header resize.
+
+### Changed
+- **Font chain simplified**: the native window default primary chain is now
+  `Sarasa Fixed SC` → `SimHei` (both cover Latin and CJK, keeping the cell
+  aspect ratio stable on Windows); missing symbols use DirectWrite system
+  fallback such as Segoe UI Symbol. Removed the separate CJK fallback
+  configuration and mapping (`WindowConfig::cjk_font_family`,
+  `WindowConfig::cjk_sizing`, `RenderOptions::cjk_font_family`,
+  `RenderOptions::cjk_sizing`, `CjkSizing`).
+- **Feature showcase example**: updated to reflect unified choice glyphs and
+  current docs while keeping the overlay split/low-priority routing examples.
 
 ### Removed
 - Removed obsolete P0/P1 acceptance demos (`examples/roxy_like.rs`,

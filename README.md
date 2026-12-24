@@ -23,7 +23,7 @@
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
-- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线/CJK fallback），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；终端后端回退为普通字符。
+- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线及 CJK 字符），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；终端后端回退为普通字符。
 - **像素定位文字层**：`View::vector_text(x, y, text, style, &TextLayerOptions)` 在浮点字符格坐标处添加 `TextLayer`，支持字号（设备像素，默认 10px）、粗体、`Align` 对齐、前景色与可选底色；由 DirectWrite 直接按像素渲染，不占用或修改字符格，适合密集图表刻度/游标读数。
 - **离屏渲染与 PNG 导出**：`render_buffer(&Buffer, &RenderOptions)` 在无窗口情况下复用 Direct2D + DirectWrite 绘制路径，把完整 `Buffer`（字符格、矢量层、BigText、像素文字层、规则线与已写入格子的图片）渲染为 RGBA `Image`；`render_buffer_rgba` 返回原始 RGBA 字节；启用 `image` feature 时 `render_buffer_png` / `save_buffer_png` 以及 `Image::encode_png` / `Image::save_png` 可编码并写出 PNG。
 - **图片与盲文点阵**：`Image` 支持半块字符、ASCII、盲文三种字符网格渲染模式；`BrailleCanvas` 提供 2×4 点/格的字符层绘图。
@@ -131,7 +131,7 @@ cargo run --example input -- --window --size=96x22
 
 ![Widget gallery demo](assets/widgets.png)
 
-展示框架内置控件：可点击按钮（含禁用态）、复选框、开关、单选组、滑块、进度条、标签页与文本输入；支持鼠标悬停/点击/拖拽、`Tab`/`Shift+Tab` 焦点切换、`Enter`/`Space` 激活、方向键/`Home`/`End`/`PageUp`/`PageDown` 调整以及 I-beam / 手型指针切换。
+展示框架内置控件：可点击按钮（含禁用态）、复选框、开关、单选组、滑块、进度条、标签页与文本输入；复选框和单选组统一使用 2×1 格槽位（原生/离屏为矢量圆角方框/对勾与圆环/圆点，终端/`--dump` 自动回退 Unicode `☐`/`☑` 与 `○`/`◉`），支持鼠标悬停/点击/拖拽、`Tab`/`Shift+Tab` 焦点切换、`Enter`/`Space` 激活、方向键/`Home`/`End`/`PageUp`/`PageDown` 调整以及 I-beam / 手型指针切换。
 
 ```powershell
 cargo run --example widgets
@@ -284,7 +284,7 @@ view.big_text_scaled(20, 1, "OK", 2, Style::new().fg(Color::hex(0x4EDD96)));
 ```
 
 - 图层记录 `rect`（目标矩形）、`clip`（裁剪后的可见部分）、文本、样式和选项，可通过 `Buffer::big_texts()` 遍历；
-- 原生窗口后端用 DirectWrite 按矩形像素尺寸缩放渲染，支持粗体/斜体/下划线、CJK fallback 和可选背景；绘制顺序为 单元格背景 → 矢量图层 → 普通字符 → 大字图层 → 边界规则线，因此规则线仍可压在大字上；
+- 原生窗口后端用 DirectWrite 按矩形像素尺寸缩放渲染，支持粗体/斜体/下划线、CJK 字符和可选背景；绘制顺序为 单元格背景 → 矢量图层 → 普通字符 → 大字图层 → 边界规则线，因此规则线仍可压在大字上；
 - 坐标仍以字符格为单位；`Fit` 保持字体宽高比并在剩余空间内按 `Align` / `VAlign` 对齐，`Stretch` 分别横向/纵向填满矩形；
 - `View::darken` / `View::cover` 会压暗或裁剪/移除被遮罩的大字图层片段；
 - 终端后端回退为普通字符（绘制在图层左上角），`--dump` 忽略大字图层。示例见 `examples/big_text.rs`。
@@ -337,7 +337,7 @@ let png = canvat::render_buffer_png(&buf, &options)?;    // PNG bytes
 canvat::save_buffer_png(&buf, &options, "export.png")?;  // write file
 ```
 
-- `RenderOptions` 镜像 `WindowConfig` 的字体/DPI 配置：`font_height`（默认 16）、`font_family`、`cjk_font_family`、`cjk_sizing`、`dpi`（默认 96）、`dpi_aware`（默认开启）、`background`，并提供 `RenderOptions::from_window_config(&cfg)`；
+- `RenderOptions` 镜像 `WindowConfig` 的字体/DPI 配置：`font_height`（默认 16）、`font_family`、`dpi`（默认 96）、`dpi_aware`（默认开启）、`background`，并提供 `RenderOptions::from_window_config(&cfg)`；
 - 图像尺寸为 `buffer.width() × cell_w` 与 `buffer.height() × cell_h`，其中字符格度量按所选字体计算，与原生窗口一致；
 - 渲染顺序与窗口后端一致：单元格背景 → 矢量层 → 字符/半块/盲文 → BigText → 像素文字层 → 边界规则线；输出为不透明 RGBA；
 - `Image::to_rgba` 可随时取得原始 RGBA 字节，`Image::encode_png` / `Image::save_png` 在启用 `image` feature 时编码/写出 PNG；示例见 `examples/export_png.rs`。
@@ -646,8 +646,8 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 ```
 
 - **按钮** `ButtonState`：`handle_mouse(rect, event)`（左键按下抬起算点击）、`handle_key(Key::Enter | Key::Char(' '))`、`set_enabled`、`set_focused`、`render(view, rect, label, &ControlStyle)`。
-- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换，绘制 `[x]`/`[ ]` 与 `[ ON ]`/`[ OFF]` + 标签。
-- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，绘制 `(*)` / `( )` 选项列。
+- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换。复选框在统一的 2×1 格槽位（`CHOICE_GLYPH_WIDTH`）及 1 格间距（标签从 `CHOICE_LABEL_X` 开始）中绘制：原生窗口/离屏 PNG 用 `View::vector_with_viewbox` 绘制矢量圆角方框与对勾；终端/`--dump` 在 `Buffer::set_vector_glyphs(false)` 时（终端后端自动设置）回退为 `☐`/`☑` Unicode 字符。开关继续绘制 `[ ON ]`/`[ OFF]` + 标签。
+- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，使用与复选框相同的 2×1 槽位：原生/离屏绘制圆环和选中时的中心圆点，终端/`--dump` 绘制 Unicode `○`/`◉`；`MultiSelectState` 弹窗清单也复用同一勾选图形。
 - **滑块** `SliderState`：支持单击/拖拽定位、方向键/PageUp/PageDown/Home/End、`set_value` / `set_ratio` / `increment`、`value()` / `ratio()`，绘制 `━` 填充、`●` 滑块与 `─` 轨道。
 - **进度条** `ProgressState` + `ProgressOptions`：`set_value` / `set_ratio`、`ratio()` / `percent()`、`render(view, rect, &ProgressOptions)`（字符格填充/轨道/居中百分比，可配置字符与样式）；像素平滑矢量进度条使用 `BarStyle::draw_progress` / `draw_progress_value`，或 `ProgressState::render_vector(view, rect, orientation, &BarStyle)`，详见上文“像素矢量条 `BarStyle`”。
 - **标签页** `TabsState`：`new` / `set_tabs`、`selected` / `select` / `move_by`、`handle_key`、`hit`、`handle_mouse`、`render(view, rect, &ControlStyle)`。
@@ -678,11 +678,9 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
   - 单元格背景、边界规则、半块/方块字符、盲文点：Direct2D 填充矩形/圆点；
   - 文字：DirectWrite 排版，按字体变体与颜色批量 `DrawGlyphRun` 保持字符格对齐；缺少主字体字形的字符（以及宽字符、非 BMP 字符、带下划线的单元格）按单格锚定使用缓存的 `IDWriteTextLayout` 回退，不会带动相邻文字偏离字符格；
   - 矢量图层：转换为 `ID2D1PathGeometry`，原生抗锯齿填充/描边。
-- **字体**：优先主字体族 `Sarasa Fixed SC`（拉丁与 CJK 同一字体家族，中英文风格统一）；未安装时回退到 `Consolas` → `Cascadia Mono` → `Cascadia Code` → `JetBrains Mono` → `Courier New` 主字体链，并配合 CJK fallback 字体族。字号会微调为整像素字符宽度，使字符格严格对齐。
+- **字体**：默认主字体链 `Sarasa Fixed SC` → `SimHei`（更纱黑体/黑体都同时含拉丁与 CJK 字符，字符格宽高比稳定，无需再区分 CJK fallback 字体链）；Windows 自带 `SimHei`，缺失符号交给 DirectWrite 系统 fallback（如 Segoe UI Symbol），不再继续显式回退到 Consolas/Cascadia 等。字号会微调为整像素字符宽度，使字符格严格对齐。
   - `WindowConfig` 可配置：
-    - `font_family`（`.font_family("Consolas")`）：首选主字体；不可用时回退到内置候选链（默认先尝试 `Sarasa Fixed SC`，其次 `Consolas` 等）；
-    - `cjk_font_family`（`.cjk_font_family("SimHei")`）：首选 CJK fallback 字体；默认顺序 `SimHei`（普通黑体）→ `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`；
-    - `cjk_sizing`（`.cjk_sizing(CjkSizing::...)`）：`Fill`（默认，缩放 CJK 字体使 1em 恰好填满两个字符格）、`Center`（保持主字体字号，在双格内水平居中）、`Natural`（保持主字体字号，左对齐）；
+    - `font_family`（`.font_family("Consolas")`）：首选主字体；不可用时按内置候选链 `Sarasa Fixed SC` → `SimHei` 回退；
     - `min_size(cols, rows)`：最小整格客户区尺寸（`WM_GETMINMAXINFO` + `WM_SIZING`/`WM_SIZE` 吸附均会遵守）；
     - `borderless(bool)` / `borderless_chrome(BorderlessChrome)` / `fullscreen(bool)`：无边框窗口、无边框 chrome 模式（默认 `BorderlessChrome::Integrated` 集成模式，可选 `Standalone` 独立 1 行标题栏或 `None`）与启动时无边框全屏。无边框底层**保留原生 `WS_OVERLAPPEDWINDOW` 顶层样式**（`WS_CAPTION` / `WS_THICKFRAME` / min/max / sysmenu），通过 `WM_NCCALCSIZE` 返回 0 隐藏原生标题栏并让客户区覆盖整窗，同时调用 DWM（`DwmSetWindowAttribute(DWMWA_NCRENDERING_POLICY, DWMNCRP_ENABLED)`、Win11 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`、`DwmExtendFrameIntoClientArea` 1px 边框扩展）保留 Windows 10/11 原生圆角、细边框、阴影、缩放边框及最小化/最大化/贴靠动画；配合自定义 `WM_NCHITTEST` 提供可靠的原生拖动/拖到屏幕顶部最大化/左右贴靠/双击标题栏最大化还原与四边四角整格缩放（最大化与全屏切为方角，最大化仍可用按钮和还原拖动，最小尺寸由 `WM_GETMINMAXINFO` 保证）；最大化时 `WM_NCCALCSIZE` 将客户区精确固定到当前显示器工作区（抵消原生最大化窗口不可见的缩放边框外扩），应用行 0、窗口按钮、底部行与任务栏完整可见，还原回到之前的正常几何与圆角；`Context::set_background_color` 只改渲染背景和缓冲清屏，不触碰窗口样式/DWM，因此切换主题/背景不会丢失圆角或阴影。**集成模式**不保留额外行（`Context::titlebar_rows() == 0`），应用 `Context`/`View` 网格与行 0 原样作为窗口顶行；右上角最右 `BORDERLESS_CONTROLS_WIDTH = 9` 格由框架覆盖最小化 / 最大化-还原（图标随 `IsZoomed` 变化）/ 关闭矢量按钮，应用通过 `Context::window_controls_rect()` / `Context::window_controls_width()`（`update`）或 `View::window_controls_rect()`（`draw`）获取预留矩形并避开布局；按钮正常态不覆盖应用自绘的单元格背景，采用控件区行 0 的单元格前景/背景色并在其上派生悬停/按下底色（关闭悬停为红色），与宿主菜单栏融为一体，点击由框架消费不透传；应用将行 0 空白区域用 `View::add_window_drag_rect(rect)`（可在当前帧多次调用）或 `View::set_window_drag_rect(rect)` 注册为标题栏拖动区（按当前帧生效；窗口按钮与边缘缩放优先，未注册的菜单标题仍为普通应用单元格可悬停/点击）。**独立模式** `BorderlessChrome::Standalone` 在应用网格上方额外保留 `BORDERLESS_TITLEBAR_ROWS = 1` 行框架标题栏（标题、底色、分隔线与三按钮）；`BorderlessChrome::None` 不绘制/命中框架按钮但保留边缘缩放。关闭走 `WM_CLOSE`（保留 `Event::CloseRequested` / `Context::cancel_close()` 未保存确认），最小化走系统最小化，最大化/还原走原生最大化状态与显示器工作区；全屏隐藏 chrome 与三按钮（`titlebar_rows() == 0`、`window_controls_rect() == None`）并让应用铺满整屏，退出全屏恢复；
     - `maximized(bool)`：启动时最大化；`placement(WindowPlacement)`：显式初始位置/整格尺寸/最大化状态；`state_path(path)`：共享 `key=value` 状态文件（与 `WindowPlacement` 同一文件，自动创建父目录；恢复位置会夹取回主显示器工作区）。除保留的几何键 `x/y/cols/rows/maximized` 外，其他键作为应用持久状态保存并保留未知键；退出时随 placement 一起写回（旧版仅几何文件与 `WindowPlacement::load/save/parse` 保持兼容）。启动前可用 `PersistedState::load(path)` 读取键（如 `theme`）并在构造/首帧前应用；运行中通过 `Context::state_value(key)` 读取、`Context::set_state_value(key, value)` 设置/更新（`remove_state_value` / `state_values` 辅助），均在同一状态文件持久化；缺失或损坏的文件会安全回退默认值而不阻止窗口打开；
@@ -799,7 +797,7 @@ assets/
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。
 - `View::clear` 只重置视图内的字符层；`Buffer::clear` 清空整屏字符、规则、矢量图层与大字图层；`Buffer::fill` 用指定字符样式整体替换缓冲区（同时清空规则、矢量层与大字层）。
 - `Buffer::resize` 保留重叠区域的字符与规则；矢量图层与大字图层保持绝对单元格坐标，由后端在渲染时裁剪。
-- 窗口后端仅在 Windows 上可用；默认优先使用 `Sarasa Fixed SC`，缺失时回退到 `Consolas` 等主字体链 + 至少一个 CJK fallback 字体（如 `SimHei`；均按候选顺序回退）。
+- 窗口后端仅在 Windows 上可用；默认字体链为 `Sarasa Fixed SC` → `SimHei`（二者均同时覆盖拉丁与 CJK，不再设置独立 CJK fallback；缺失符号走 DirectWrite 系统 fallback 如 Segoe UI Symbol）。
 - 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、文本/数值字段、列表/二维滚动、可拖拽分栏、tooltip、确认框、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
 - 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
 - 终端后端鼠标事件只有字符格精度（`MouseEvent::x_frac` / `y_frac` 为 0），像素级平滑滚动条拖动仅在原生窗口后端可用。精确式触控板滚轮目前通过累积小 delta 为整步滚动并支持灵敏度配置，尚未提供亚字符平滑滚动/惯性或 `WM_POINTERWHEEL`/手势路径。

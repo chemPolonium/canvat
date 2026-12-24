@@ -5,7 +5,9 @@
 //! Showcases the framework's built-in control state + render helpers:
 //! buttons, checkboxes, an on/off switch, a radio group, a slider, progress
 //! bars, tabs and a text input, all on the same character-cell grid with
-//! mouse hover/click, keyboard focus cycling and pointer shapes.
+//! mouse hover/click, keyboard focus cycling and pointer shapes. Checkboxes
+//! and radios share a 2-cell vector glyph slot on native/off-screen backends
+//! and fall back to Unicode characters in terminals and `--dump` output.
 //!
 //! Run modes:
 //!   cargo run --example widgets                    native Direct2D window
@@ -900,6 +902,7 @@ fn run_dump(w: u16, h: u16) {
     let mut app = WidgetsApp::new();
     app.ticks = 2;
     let mut buf = Buffer::new(w, h);
+    buf.set_vector_glyphs(false);
     {
         let mut view = buf.view();
         app.draw(&mut view);

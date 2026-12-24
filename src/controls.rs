@@ -1062,7 +1062,8 @@ impl MultiSelectState {
         }
     }
 
-    /// Render the popup checklist (search row, `[x]` / `[ ]` rows).
+    /// Render the popup checklist with the unified checkbox glyphs (search
+    /// row plus checkmark rows).
     pub fn render_popup(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
         if rect.is_empty() {
             return;
@@ -1095,9 +1096,23 @@ impl MultiSelectState {
             } else {
                 style.text
             };
-            let check = if self.checked[option] { "[x]" } else { "[ ]" };
-            let text = format!(" {check} {}", self.options[option]);
-            field.print_clipped(0, y, rect.w, &text, row_style);
+            crate::widgets::draw_choice_glyph(
+                &mut field,
+                1,
+                y,
+                crate::widgets::ChoiceGlyph::Checkbox {
+                    checked: self.checked[option],
+                },
+                row_style,
+            );
+            let label_x = 1 + crate::widgets::CHOICE_LABEL_X;
+            field.print_clipped(
+                label_x,
+                y,
+                rect.w.saturating_sub(label_x),
+                &self.options[option],
+                row_style,
+            );
         }
     }
 }

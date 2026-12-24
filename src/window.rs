@@ -4,12 +4,11 @@
 //! reported in cell coordinates, and everything is drawn from the [`Buffer`]:
 //!
 //! * cell backgrounds and grid rules are Direct2D filled rectangles,
-//! * cell text is laid out and rendered by DirectWrite, preferring Sarasa
-//!   Fixed SC (including its CJK glyphs); when unavailable it falls back to a
-//!   primary monospace chain (Consolas / Cascadia Mono / Cascadia Code /
-//!   JetBrains Mono / Courier New) with CJK fallback explicitly mapped to an
-//!   ordinary sans-serif family (SimHei / Microsoft YaHei / NSimSun / SimSun /
-//!   MS Gothic) aligned to the primary baseline,
+//! * cell text is laid out and rendered by DirectWrite, preferring the
+//!   `Sarasa Fixed SC` → `SimHei` primary chain (both cover Latin and CJK in
+//!   one family, keeping the cell aspect ratio stable on every Windows
+//!   install). Missing symbols fall back to system symbol fonts such as
+//!   Segoe UI Symbol; no separate CJK fallback family is needed,
 //! * block-element glyphs (half blocks, quadrants) and Braille dot glyphs are
 //!   Direct2D vector rectangles / dots (independent of font glyph coverage),
 //! * [`crate::vector`] layers are converted to real Direct2D path geometries
@@ -384,26 +383,11 @@ const BIG_TEXT_CACHE_CAP: usize = 512;
 const WHEEL_DELTA: f32 = 120.0;
 const WHEEL_DELTA_I16: i16 = 120;
 
-/// Preferred primary monospace families: Sarasa Fixed SC first (covers both
-/// Latin and CJK consistently); otherwise the Consolas-based chain with the
-/// explicit CJK fallback below.
-const FONT_CANDIDATES: [&str; 6] = [
-    "Sarasa Fixed SC",
-    "Consolas",
-    "Cascadia Mono",
-    "Cascadia Code",
-    "JetBrains Mono",
-    "Courier New",
-];
-
-/// Preferred CJK fallback families (ordinary sans-serif / Heiti first).
-const CJK_FONT_CANDIDATES: [&str; 5] = [
-    "SimHei",
-    "Microsoft YaHei",
-    "NSimSun",
-    "SimSun",
-    "MS Gothic",
-];
+/// Preferred primary families: Sarasa Fixed SC first (Latin + CJK in one
+/// family with stable cell aspect), then SimHei (ordinary Heiti guaranteed on
+/// Windows). Missing symbols after these use DirectWrite's system fallback
+/// (Segoe UI Symbol and similar); no further explicit fallback is chained.
+const FONT_CANDIDATES: [&str; 2] = ["Sarasa Fixed SC", "SimHei"];
 
 /// Horizontal width in cells of one borderless chrome control button.
 pub const BORDERLESS_CONTROL_CELLS: u16 = 3;
@@ -440,22 +424,6 @@ pub enum BorderlessChrome {
 /// application grid in [`BorderlessChrome::Standalone`] mode (also reported
 /// by [`Context::titlebar_rows`]; always `0` in integrated mode).
 pub const BORDERLESS_TITLEBAR_ROWS: u16 = 1;
-
-/// How CJK fallback glyphs are sized and positioned within their two-cell
-/// span.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CjkSizing {
-    /// Scale the CJK fallback font so one em fills exactly two character
-    /// cells (no extra inter-character gap).
-    #[default]
-    Fill,
-    /// Keep the CJK fallback at the primary font size and center each glyph
-    /// in its two-cell span.
-    Center,
-    /// Keep the CJK fallback at the primary font size, left-aligned in the
-    /// two-cell span.
-    Natural,
-}
 
 /// Saved window geometry and startup state for [`WindowConfig::state_path`].
 ///
@@ -698,20 +666,14 @@ pub struct WindowConfig {
     /// larger). When [`WindowConfig::dpi_aware`] is enabled (the default),
     /// this is scaled by the display DPI; otherwise it is raw device pixels.
     pub font_height: i32,
-    /// Preferred primary monospace font family. `None` (default) picks the
-    /// first available family: `Sarasa Fixed SC` (Latin + CJK in one family),
-    /// otherwise `Consolas` → `Cascadia Mono` → `Cascadia Code` →
-    /// `JetBrains Mono` → `Courier New`. If the requested family is not
+    /// Preferred primary font family. `None` (default) picks the first
+    /// available family from the built-in candidate list: `Sarasa Fixed SC`
+    /// (Latin + CJK in one family), then `SimHei` (Heiti, guaranteed on
+    /// Windows). Both families cover Latin and CJK with a stable cell aspect
+    /// ratio; missing symbols use system fallback fonts such as Segoe UI
+    /// Symbol, with no further explicit chain. If the requested family is not
     /// installed, the candidate list is used too.
     pub font_family: Option<String>,
-    /// Preferred CJK fallback font family. `None` (default) picks the first
-    /// available family from the built-in CJK candidate list (`SimHei` →
-    /// `Microsoft YaHei` → `NSimSun` → `SimSun` → `MS Gothic`). Used for CJK
-    /// glyphs missing from the primary face (normally when `Sarasa Fixed SC`
-    /// is unavailable and the primary is Consolas).
-    pub cjk_font_family: Option<String>,
-    /// How CJK fallback glyphs fit into their two-cell span.
-    pub cjk_sizing: CjkSizing,
     /// Minimum window width in character columns (default: 1).
     pub min_cols: u16,
     /// Minimum window height in character rows (default: 1).
@@ -802,8 +764,6 @@ impl WindowConfig {
             rows,
             font_height: 16,
             font_family: None,
-            cjk_font_family: None,
-            cjk_sizing: CjkSizing::Fill,
             min_cols: 1,
             min_rows: 1,
             borderless: false,
@@ -830,18 +790,6 @@ impl WindowConfig {
     /// Prefer `family` as the primary monospace font.
     pub fn font_family(mut self, family: impl Into<String>) -> Self {
         self.font_family = Some(family.into());
-        self
-    }
-
-    /// Prefer `family` as the CJK fallback font.
-    pub fn cjk_font_family(mut self, family: impl Into<String>) -> Self {
-        self.cjk_font_family = Some(family.into());
-        self
-    }
-
-    /// Choose how CJK glyphs fill their two-cell span.
-    pub fn cjk_sizing(mut self, sizing: CjkSizing) -> Self {
-        self.cjk_sizing = sizing;
         self
     }
 
@@ -949,13 +897,9 @@ pub struct RenderOptions {
     /// (width × height in pixels) is derived from the font metrics exactly like
     /// the native window backend.
     pub font_height: i32,
-    /// Preferred primary monospace font family (`None` = automatic selection,
-    /// same candidate chain as [`WindowConfig::font_family`]).
+    /// Preferred primary font family (`None` = automatic selection, same
+    /// candidate chain as [`WindowConfig::font_family`]).
     pub font_family: Option<String>,
-    /// Preferred CJK fallback font family (`None` = automatic selection).
-    pub cjk_font_family: Option<String>,
-    /// How CJK fallback glyphs fit into their two-cell span.
-    pub cjk_sizing: CjkSizing,
     /// Target DPI used when [`RenderOptions::dpi_aware`] is enabled (default:
     /// `96`). For example `192` doubles both font and image pixels.
     pub dpi: u32,
@@ -982,22 +926,18 @@ impl RenderOptions {
         Self {
             font_height: 16,
             font_family: None,
-            cjk_font_family: None,
-            cjk_sizing: CjkSizing::Fill,
             dpi: 96,
             dpi_aware: true,
             background: crate::Color::Reset,
         }
     }
 
-    /// Create options from a [`WindowConfig`] (font family/height/CJK sizing,
+    /// Create options from a [`WindowConfig`] (font family/height,
     /// DPI-awareness flag and background color; `dpi` defaults to 96).
     pub fn from_window_config(config: &WindowConfig) -> Self {
         Self {
             font_height: config.font_height,
             font_family: config.font_family.clone(),
-            cjk_font_family: config.cjk_font_family.clone(),
-            cjk_sizing: config.cjk_sizing,
             dpi: 96,
             dpi_aware: config.dpi_aware,
             background: config.background,
@@ -1013,18 +953,6 @@ impl RenderOptions {
     /// Prefer `family` as the primary monospace font.
     pub fn font_family(mut self, family: impl Into<String>) -> Self {
         self.font_family = Some(family.into());
-        self
-    }
-
-    /// Prefer `family` as the CJK fallback font.
-    pub fn cjk_font_family(mut self, family: impl Into<String>) -> Self {
-        self.cjk_font_family = Some(family.into());
-        self
-    }
-
-    /// Set how CJK fallback glyphs fill their two-cell span.
-    pub fn cjk_sizing(mut self, sizing: CjkSizing) -> Self {
-        self.cjk_sizing = sizing;
         self
     }
 
@@ -1065,8 +993,6 @@ impl RenderOptions {
 pub fn render_buffer(buffer: &Buffer, options: &RenderOptions) -> crate::Result<Image> {
     let font_options = FontOptions {
         family: options.font_family.clone(),
-        cjk_family: options.cjk_font_family.clone(),
-        cjk_sizing: options.cjk_sizing,
     };
     let mut gfx = Gfx::new(
         options.font_height,
@@ -1259,8 +1185,6 @@ pub fn run_window_with<A: App>(app: A, config: WindowConfig) -> crate::Result<()
 
     let font_options = FontOptions {
         family: config.font_family.clone(),
-        cjk_family: config.cjk_font_family.clone(),
-        cjk_sizing: config.cjk_sizing,
     };
     let mut gfx = Gfx::new(config.font_height, dpi, config.dpi_aware, font_options)?;
     gfx.set_background(resolve_background(config.background));
@@ -1672,22 +1596,15 @@ struct TextFormats {
     cell_h: i32,
     text_off: f32,
     baseline: f32,
-    fallback_baseline: f32,
-    fallback_x_off: f32,
     normal: IDWriteTextFormat,
     bold: IDWriteTextFormat,
     italic: IDWriteTextFormat,
     bold_italic: IDWriteTextFormat,
-    cjk_normal: IDWriteTextFormat,
-    cjk_bold: IDWriteTextFormat,
-    cjk_italic: IDWriteTextFormat,
-    cjk_bold_italic: IDWriteTextFormat,
     big_normal: IDWriteTextFormat,
     big_bold: IDWriteTextFormat,
     big_italic: IDWriteTextFormat,
     big_bold_italic: IDWriteTextFormat,
     family: String,
-    cjk_family: String,
     glyphs: [GlyphFont; 4],
 }
 
@@ -1698,15 +1615,6 @@ impl TextFormats {
             (true, false) => &self.bold,
             (false, true) => &self.italic,
             (false, false) => &self.normal,
-        }
-    }
-
-    fn cjk_format_for(&self, eff: Eff) -> &IDWriteTextFormat {
-        match (eff.bold, eff.italic) {
-            (true, true) => &self.cjk_bold_italic,
-            (true, false) => &self.cjk_bold,
-            (false, true) => &self.cjk_italic,
-            (false, false) => &self.cjk_normal,
         }
     }
 
@@ -1778,11 +1686,7 @@ fn choose_family(
 }
 
 fn choose_font_family(dwrite: &IDWriteFactory, requested: Option<&str>) -> String {
-    choose_family(dwrite, requested, &FONT_CANDIDATES, "Consolas")
-}
-
-fn choose_cjk_family(dwrite: &IDWriteFactory, requested: Option<&str>) -> String {
-    choose_family(dwrite, requested, &CJK_FONT_CANDIDATES, "Microsoft YaHei")
+    choose_family(dwrite, requested, &FONT_CANDIDATES, "SimHei")
 }
 
 fn make_glyph_font(
@@ -1879,8 +1783,6 @@ fn measure_baseline(
 #[derive(Clone, Debug)]
 struct FontOptions {
     family: Option<String>,
-    cjk_family: Option<String>,
-    cjk_sizing: CjkSizing,
 }
 
 fn create_text_formats(
@@ -1976,57 +1878,6 @@ fn create_text_formats(
 
     let baseline = measure_baseline(dwrite, &normal, "Mg")?;
 
-    // Explicit CJK fallback family (ordinary Heiti/sans-serif) so Chinese
-    // glyphs do not depend on the system's often odd default fallback choice.
-    let fallback_family = choose_cjk_family(dwrite, options.cjk_family.as_deref());
-    let cjk_probe = make_format(
-        dwrite,
-        &fallback_family,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_STYLE_NORMAL,
-        100.0,
-    )?;
-    let cjk_m = measure_text(dwrite, &cjk_probe, "中中")?;
-    let cjk_advance_ratio = ((cjk_m.widthIncludingTrailingWhitespace / 2.0) / 100.0).max(0.01);
-    let two_cells = 2.0 * cell_w as f32;
-    let (cjk_font_size, fallback_x_off) = match options.cjk_sizing {
-        CjkSizing::Fill => (two_cells / cjk_advance_ratio, 0.0),
-        CjkSizing::Center => {
-            let adv = font_size * cjk_advance_ratio;
-            (font_size, ((two_cells - adv).max(0.0)) * 0.5)
-        }
-        CjkSizing::Natural => (font_size, 0.0),
-    };
-    let cjk_normal = make_format(
-        dwrite,
-        &fallback_family,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_STYLE_NORMAL,
-        cjk_font_size,
-    )?;
-    let cjk_bold = make_format(
-        dwrite,
-        &fallback_family,
-        DWRITE_FONT_WEIGHT_BOLD,
-        DWRITE_FONT_STYLE_NORMAL,
-        cjk_font_size,
-    )?;
-    let cjk_italic = make_format(
-        dwrite,
-        &fallback_family,
-        DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_STYLE_ITALIC,
-        cjk_font_size,
-    )?;
-    let cjk_bold_italic = make_format(
-        dwrite,
-        &fallback_family,
-        DWRITE_FONT_WEIGHT_BOLD,
-        DWRITE_FONT_STYLE_ITALIC,
-        cjk_font_size,
-    )?;
-    let fallback_baseline = measure_baseline(dwrite, &cjk_normal, "中")?;
-
     let glyphs = [
         make_glyph_font(
             dwrite,
@@ -2063,22 +1914,15 @@ fn create_text_formats(
         cell_h,
         text_off,
         baseline,
-        fallback_baseline,
-        fallback_x_off,
         normal,
         bold,
         italic,
         bold_italic,
-        cjk_normal,
-        cjk_bold,
-        cjk_italic,
-        cjk_bold_italic,
         big_normal,
         big_bold,
         big_italic,
         big_bold_italic,
         family: primary_family,
-        cjk_family: fallback_family,
         glyphs,
     })
 }
@@ -2243,9 +2087,6 @@ struct Gfx {
     /// (normal / bold / italic / bold-italic). Used for width-1 characters
     /// the primary face lacks (symbols, fallback text).
     text_cache: RefCell<[HashMap<String, IDWriteTextLayout>; 4]>,
-    /// Cached DirectWrite layouts for CJK/wide characters rendered with the
-    /// explicit CJK fallback family.
-    cjk_text_cache: RefCell<[HashMap<String, IDWriteTextLayout>; 4]>,
     /// Cached big-text layouts keyed by (text, variant, underline), with LRU
     /// eviction (`last_used` tick).
     big_text_cache: RefCell<HashMap<(String, u8, bool), BigTextLayout>>,
@@ -2316,7 +2157,6 @@ impl Gfx {
             target_size: (0, 0),
             background: DEFAULT_BG,
             text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
-            cjk_text_cache: RefCell::new(std::array::from_fn(|_| HashMap::new())),
             big_text_cache: RefCell::new(HashMap::new()),
             big_text_clock: StdCell::new(0),
             text_layer_formats: RefCell::new(HashMap::new()),
@@ -2355,9 +2195,6 @@ impl Gfx {
         self.fonts = create_text_formats(&self.dwrite, &options, physical)?;
         // Layouts were shaped with the old font size; drop both caches.
         for map in self.text_cache.borrow_mut().iter_mut() {
-            map.clear();
-        }
-        for map in self.cjk_text_cache.borrow_mut().iter_mut() {
             map.clear();
         }
         self.big_text_cache.borrow_mut().clear();
@@ -3005,15 +2842,7 @@ impl Gfx {
                     let mut utf8 = [0u8; 4];
                     let text = ch_code.encode_utf8(&mut utf8);
                     if !self.push_text_glyphs(&mut batches, eff, text, x, py, cw) {
-                        self.draw_text_layout_cached(
-                            rt,
-                            brush,
-                            eff,
-                            text,
-                            px,
-                            py,
-                            is_cjk_char(ch_code),
-                        )?;
+                        self.draw_text_layout_cached(rt, brush, eff, text, px, py)?;
                     }
                     if eff.underline {
                         self.set_brush_key(brush, eff.fg, 1.0);
@@ -3076,7 +2905,6 @@ impl Gfx {
                         &run_text,
                         start_x as f32 * cw,
                         py,
-                        false,
                     )?;
                 }
             }
@@ -3223,7 +3051,6 @@ impl Gfx {
                 );
             }
         }
-        self.apply_cjk_fallback(&layout, text);
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? };
         let tick = self.big_text_clock.get().wrapping_add(1);
@@ -3250,47 +3077,6 @@ impl Gfx {
         }
         cache.insert(key, entry.clone());
         Ok(entry)
-    }
-
-    /// Map CJK runs to the explicit CJK fallback family so Chinese / Japanese
-    /// / Korean glyphs use the configured sans-serif family.
-    fn apply_cjk_fallback(&self, layout: &IDWriteTextLayout, text: &str) {
-        if self.fonts.cjk_family.is_empty() {
-            return;
-        }
-        let family = HSTRING::from(self.fonts.cjk_family.as_str());
-        let mut idx: u32 = 0;
-        let mut run_start: Option<u32> = None;
-        for ch in text.chars() {
-            let len = ch.len_utf16() as u32;
-            if is_cjk_char(ch) {
-                if run_start.is_none() {
-                    run_start = Some(idx);
-                }
-            } else if let Some(start) = run_start.take() {
-                unsafe {
-                    let _ = layout.SetFontFamilyName(
-                        PCWSTR(family.as_ptr()),
-                        DWRITE_TEXT_RANGE {
-                            startPosition: start,
-                            length: idx - start,
-                        },
-                    );
-                }
-            }
-            idx += len;
-        }
-        if let Some(start) = run_start {
-            unsafe {
-                let _ = layout.SetFontFamilyName(
-                    PCWSTR(family.as_ptr()),
-                    DWRITE_TEXT_RANGE {
-                        startPosition: start,
-                        length: idx - start,
-                    },
-                );
-            }
-        }
     }
 
     fn text_layer_format(&self, size: f32, bold: bool) -> Result<IDWriteTextFormat, String> {
@@ -3336,7 +3122,6 @@ impl Gfx {
             self.dwrite
                 .CreateTextLayout(&utf16, &format, 32768.0, 4096.0)
         }?;
-        self.apply_cjk_fallback(&layout, text);
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? };
         let entry = TextLayerLayout {
@@ -3745,11 +3530,8 @@ impl Gfx {
     /// Fallback text drawing through cached DirectWrite text layouts (used
     /// for single characters missing from the primary font face, and non-BMP
     /// text). `px` is the exact left edge of the character cell so fallback
-    /// glyphs never reflow the surrounding grid-aligned runs.
-    ///
-    /// When `use_cjk` is set, the explicit CJK fallback family (ordinary
-    /// sans-serif / Heiti) is used and its baseline is aligned with the
-    /// primary font baseline.
+    /// glyphs never reflow the surrounding grid-aligned runs; missing glyphs
+    /// use DirectWrite's system fallback (for example Segoe UI Symbol).
     #[allow(clippy::too_many_arguments)]
     fn draw_text_layout_cached(
         &self,
@@ -3759,35 +3541,17 @@ impl Gfx {
         text: &str,
         px: f32,
         py: f32,
-        use_cjk: bool,
     ) -> windows::core::Result<()> {
         if text.is_empty() {
             return Ok(());
         }
         self.set_brush_key(brush, eff.fg, 1.0);
         let variant = TextFormats::variant_for(eff);
-        let origin_y = if use_cjk {
-            py + self.fonts.text_off + self.fonts.baseline - self.fonts.fallback_baseline
-        } else {
-            py + self.fonts.text_off
-        };
         let origin = D2D_POINT_2F {
-            x: if use_cjk {
-                px + self.fonts.fallback_x_off
-            } else {
-                px
-            },
-            y: origin_y,
+            x: px,
+            y: py + self.fonts.text_off,
         };
-        if use_cjk {
-            let cache = self.cjk_text_cache.borrow();
-            if let Some(layout) = cache[variant].get(text) {
-                unsafe {
-                    rt.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-                }
-                return Ok(());
-            }
-        } else {
+        {
             let cache = self.text_cache.borrow();
             if let Some(layout) = cache[variant].get(text) {
                 unsafe {
@@ -3797,11 +3561,7 @@ impl Gfx {
             }
         }
         let utf16: Vec<u16> = text.encode_utf16().collect();
-        let format = if use_cjk {
-            self.fonts.cjk_format_for(eff)
-        } else {
-            self.fonts.format_for(eff)
-        };
+        let format = self.fonts.format_for(eff);
         let layout = unsafe {
             self.dwrite
                 .CreateTextLayout(&utf16, format, 32768.0, 4096.0)
@@ -3809,11 +3569,7 @@ impl Gfx {
         unsafe {
             rt.DrawTextLayout(origin, &layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
-        let mut cache = if use_cjk {
-            self.cjk_text_cache.borrow_mut()
-        } else {
-            self.text_cache.borrow_mut()
-        };
+        let mut cache = self.text_cache.borrow_mut();
         let map = &mut cache[variant];
         if map.len() >= TEXT_CACHE_CAP {
             map.clear();
@@ -6027,45 +5783,21 @@ fn is_special_glyph(ch: char) -> bool {
     braille_bits(ch).is_some() || matches!(ch, '▀' | '▄' | '█' | '▌' | '▐')
 }
 
-/// CJK ideographs, kana, Hangul, CJK punctuation and fullwidth forms: these
-/// use the explicit CJK fallback family instead of the system's default
-/// fallback font.
-fn is_cjk_char(ch: char) -> bool {
-    let c = ch as u32;
-    matches!(
-        c,
-        0x2E80..=0x303F
-            | 0x3040..=0x33FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xAC00..=0xD7AF
-            | 0xF900..=0xFAFF
-            | 0xFE30..=0xFE4F
-            | 0xFF00..=0xFFEF
-            | 0x20000..=0x2FA1F
-            | 0x30000..=0x3FFFF
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         BORDERLESS_CONTROL_CELLS, BORDERLESS_CONTROLS_WIDTH, BORDERLESS_TITLEBAR_ROWS,
-        BorderlessChrome, BorderlessHit, ChromeButton, ChromeResizeEdge, CjkSizing, RenderOptions,
+        BorderlessChrome, BorderlessHit, ChromeButton, ChromeResizeEdge, RenderOptions,
         WindowConfig, WindowPlacement, accumulate_wheel_steps, blend_rgb, borderless_chrome_colors,
-        borderless_chrome_geometry, borderless_hit_test, integrated_controls_rect, is_cjk_char,
-        nearest_cells, normalized_wheel_lines, scaled_font_height,
+        borderless_chrome_geometry, borderless_hit_test, integrated_controls_rect, nearest_cells,
+        normalized_wheel_lines, scaled_font_height,
     };
 
     #[test]
     fn window_config_font_options() {
-        assert_eq!(super::FONT_CANDIDATES[0], "Sarasa Fixed SC");
-        assert_eq!(super::FONT_CANDIDATES[1], "Consolas");
-        assert_eq!(super::CJK_FONT_CANDIDATES[0], "SimHei");
+        assert_eq!(super::FONT_CANDIDATES, ["Sarasa Fixed SC", "SimHei"]);
         let cfg = WindowConfig::new("Test", 80, 24)
             .font_family("Consolas")
-            .cjk_font_family("SimHei")
-            .cjk_sizing(CjkSizing::Center)
             .min_size(40, 12)
             .borderless(true)
             .fullscreen(true)
@@ -6083,8 +5815,6 @@ mod tests {
             .wheel_lines_per_notch(2.5)
             .background(crate::Color::rgb(12, 34, 56));
         assert_eq!(cfg.font_family.as_deref(), Some("Consolas"));
-        assert_eq!(cfg.cjk_font_family.as_deref(), Some("SimHei"));
-        assert_eq!(cfg.cjk_sizing, CjkSizing::Center);
         assert_eq!((cfg.min_cols, cfg.min_rows), (40, 12));
         assert!(cfg.borderless);
         assert_eq!(cfg.borderless_chrome, BorderlessChrome::Integrated);
@@ -6105,10 +5835,8 @@ mod tests {
         assert_eq!(cfg.icon_resource, Some(7));
         assert_eq!(cfg.wheel_lines_per_notch, 2.5);
         assert_eq!(cfg.background, crate::Color::rgb(12, 34, 56));
-        assert_eq!(CjkSizing::default(), CjkSizing::Fill);
         let defaults = WindowConfig::new("Test", 80, 24);
         assert!(defaults.font_family.is_none());
-        assert!(defaults.cjk_font_family.is_none());
         assert_eq!((defaults.min_cols, defaults.min_rows), (1, 1));
         assert!(!defaults.borderless);
         assert_eq!(defaults.borderless_chrome, BorderlessChrome::Integrated);
@@ -6460,17 +6188,7 @@ mod tests {
 
     #[test]
     fn big_text_layout_cache_evicts_lru_instead_of_clearing() {
-        let gfx = super::Gfx::new(
-            16,
-            96,
-            true,
-            super::FontOptions {
-                family: None,
-                cjk_family: None,
-                cjk_sizing: CjkSizing::Fill,
-            },
-        )
-        .unwrap();
+        let gfx = super::Gfx::new(16, 96, true, super::FontOptions { family: None }).unwrap();
         let eff = super::Eff {
             fg: (255, 255, 255),
             bg: (0, 0, 0),
@@ -6686,21 +6404,6 @@ mod tests {
     }
 
     #[test]
-    fn cjk_classification_covers_han_and_fullwidth_forms() {
-        assert!(is_cjk_char('中'));
-        assert!(is_cjk_char('文'));
-        assert!(is_cjk_char('，'));
-        assert!(is_cjk_char('。'));
-        assert!(is_cjk_char('Ａ'));
-        assert!(is_cjk_char('あ'));
-        assert!(is_cjk_char('한'));
-        assert!(!is_cjk_char('A'));
-        assert!(!is_cjk_char('1'));
-        assert!(!is_cjk_char('●'));
-        assert!(!is_cjk_char('😀'));
-    }
-
-    #[test]
     fn font_height_scales_with_dpi_when_aware() {
         assert_eq!(scaled_font_height(16, 96, true), 16);
         assert_eq!(scaled_font_height(16, 120, true), 20);
@@ -6728,15 +6431,11 @@ mod tests {
         let opts = RenderOptions::new()
             .font_height(20)
             .font_family("Consolas")
-            .cjk_font_family("SimHei")
-            .cjk_sizing(CjkSizing::Center)
             .dpi(144)
             .dpi_aware(false)
             .background(crate::Color::rgb(1, 2, 3));
         assert_eq!(opts.font_height, 20);
         assert_eq!(opts.font_family.as_deref(), Some("Consolas"));
-        assert_eq!(opts.cjk_font_family.as_deref(), Some("SimHei"));
-        assert_eq!(opts.cjk_sizing, CjkSizing::Center);
         assert_eq!(opts.dpi, 144);
         assert!(!opts.dpi_aware);
         assert_eq!(opts.background, crate::Color::rgb(1, 2, 3));
@@ -6744,15 +6443,11 @@ mod tests {
         let cfg = WindowConfig::new("Export", 80, 24)
             .font_height(18)
             .font_family("Cascadia Mono")
-            .cjk_font_family("Microsoft YaHei")
-            .cjk_sizing(CjkSizing::Natural)
             .dpi_aware(false)
             .background(crate::Color::rgb(7, 8, 9));
         let copied = RenderOptions::from_window_config(&cfg);
         assert_eq!(copied.font_height, 18);
         assert_eq!(copied.font_family.as_deref(), Some("Cascadia Mono"));
-        assert_eq!(copied.cjk_font_family.as_deref(), Some("Microsoft YaHei"));
-        assert_eq!(copied.cjk_sizing, CjkSizing::Natural);
         assert_eq!(copied.dpi, 96);
         assert!(!copied.dpi_aware);
         assert_eq!(copied.background, crate::Color::rgb(7, 8, 9));
@@ -6801,17 +6496,7 @@ mod tests {
 
         // Runtime background change is detected by Gfx and invalidates the
         // presented-frame history (forcing a full clear/redraw).
-        let mut gfx = super::Gfx::new(
-            16,
-            96,
-            true,
-            super::FontOptions {
-                family: None,
-                cjk_family: None,
-                cjk_sizing: CjkSizing::Fill,
-            },
-        )
-        .unwrap();
+        let mut gfx = super::Gfx::new(16, 96, true, super::FontOptions { family: None }).unwrap();
         assert_eq!(gfx.background, super::DEFAULT_BG);
         assert!(!gfx.set_background(super::DEFAULT_BG));
         assert!(gfx.set_background((12, 34, 56)));
@@ -6831,17 +6516,7 @@ mod tests {
             let mut view = buf.view();
             view.fill_bg(view.rect(), Color::rgb(10, 20, 30));
         }
-        let mut gfx = super::Gfx::new(
-            16,
-            96,
-            true,
-            super::FontOptions {
-                family: None,
-                cjk_family: None,
-                cjk_sizing: CjkSizing::Fill,
-            },
-        )
-        .unwrap();
+        let mut gfx = super::Gfx::new(16, 96, true, super::FontOptions { family: None }).unwrap();
         let cw = gfx.fonts.cell_w.max(1) as u32;
         let ch = gfx.fonts.cell_h.max(1) as u32;
         let width = cw * 3;
@@ -6938,8 +6613,6 @@ mod tests {
             true,
             super::FontOptions {
                 family: Some("Consolas".to_string()),
-                cjk_family: Some("SimHei".to_string()),
-                cjk_sizing: CjkSizing::Fill,
             },
         )
         .unwrap();
@@ -6954,10 +6627,7 @@ mod tests {
             .expect("Consolas should miss at least one common UI symbol glyph");
 
         let style = Style::new().fg(Color::rgb(255, 255, 255));
-        let opts = RenderOptions::new()
-            .font_height(16)
-            .font_family("Consolas")
-            .cjk_font_family("SimHei");
+        let opts = RenderOptions::new().font_height(16).font_family("Consolas");
         let render = |text: &str| {
             let mut buf = Buffer::new(11, 1);
             buf.view().print(0, 0, text, style);

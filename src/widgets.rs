@@ -14,6 +14,7 @@ use crate::buffer::{View, text_width};
 use crate::rect::{Align, Rect};
 use crate::scrollbar::ScrollbarStyle;
 use crate::style::Style;
+use crate::vector::{Fill, Stroke};
 
 /// Rows/columns scrolled per mouse wheel notch by list, table and command
 /// palette controls (`3`). Also available as [`ScrollState::WHEEL_STEP`].
@@ -1414,6 +1415,65 @@ impl ButtonState {
     }
 }
 
+/// Width in cells of the shared checkbox/radio glyph slot: 2 cells wide by
+/// one row high (approximately square with the default 1:2 cell aspect).
+pub const CHOICE_GLYPH_WIDTH: u16 = 2;
+
+/// Column where the label starts after the shared 2-cell glyph slot plus one
+/// separating cell.
+pub const CHOICE_LABEL_X: u16 = CHOICE_GLYPH_WIDTH + 1;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ChoiceGlyph {
+    Checkbox { checked: bool },
+    Radio { selected: bool },
+}
+
+/// Draw a unified checkbox/radio glyph in the 2×1-cell slot at `(x, row)`.
+///
+/// Native/vector-capable views get real rounded-square/check or ring/dot
+/// shapes through `View::vector_with_viewbox`; terminal/`--dump` views
+/// (`View::vector_glyphs() == false`) get full-cell Unicode fallback
+/// characters (`☐`/`☑`, `○`/`◉`).
+pub(crate) fn draw_choice_glyph(
+    view: &mut View<'_>,
+    x: u16,
+    row: u16,
+    glyph: ChoiceGlyph,
+    style: Style,
+) {
+    if view.vector_glyphs() {
+        let slot = Rect::new(x, row, CHOICE_GLYPH_WIDTH, 1);
+        let mut canvas = view.vector_with_viewbox(slot, 1.0, 1.0);
+        let outline = Stroke::new(style.fg, 1.5);
+        match glyph {
+            ChoiceGlyph::Checkbox { checked } => {
+                canvas.stroke_rounded_rect(0.15, 0.15, 0.70, 0.70, 0.10, outline);
+                if checked {
+                    canvas.polyline(
+                        &[(0.28, 0.52), (0.44, 0.68), (0.74, 0.32)],
+                        Stroke::new(style.fg, 2.0),
+                    );
+                }
+            }
+            ChoiceGlyph::Radio { selected } => {
+                canvas.stroke_ellipse(0.5, 0.5, 0.35, 0.35, outline);
+                if selected {
+                    canvas.fill_ellipse(0.5, 0.5, 0.16, 0.16, Fill::new(style.fg));
+                }
+            }
+        }
+    } else {
+        let symbol = match glyph {
+            ChoiceGlyph::Checkbox { checked: true } => "☑",
+            ChoiceGlyph::Checkbox { checked: false } => "☐",
+            ChoiceGlyph::Radio { selected: true } => "◉",
+            ChoiceGlyph::Radio { selected: false } => "○",
+        };
+        view.print(x, row, symbol, style);
+    }
+}
+
 /// State for a checkbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckboxState {
@@ -1540,16 +1600,30 @@ impl CheckboxState {
         }
     }
 
-    /// Draw `[x]` / `[ ]` followed by `label` on the first row of `rect`.
+    /// Draw the checkbox glyph followed by `label` on the first row of `rect`.
+    ///
+    /// Native/vector views draw a rounded square (with a checkmark when
+    /// checked) in the shared 2-cell slot via [`View::vector_with_viewbox`];
+    /// terminal/`--dump` views (`Buffer::set_vector_glyphs(false)`) draw the
+    /// Unicode fallback `☐` / `☑`. The label starts at [`CHOICE_LABEL_X`].
     pub fn render(&self, view: &mut View<'_>, rect: Rect, label: &str, style: &ControlStyle) {
         if rect.is_empty() {
             return;
         }
         let effective = style.resolve(self.enabled, self.hovered, self.pressed, self.focused);
         let mut field = view.region(rect);
-        let prefix = if self.checked { "[x] " } else { "[ ] " };
-        field.print(0, 0, prefix, effective);
-        field.print(4, 0, label, effective);
+        let clear_w = CHOICE_LABEL_X.min(field.width());
+        field.fill_char(Rect::new(0, 0, clear_w, 1), ' ', effective);
+        draw_choice_glyph(
+            &mut field,
+            0,
+            0,
+            ChoiceGlyph::Checkbox {
+                checked: self.checked,
+            },
+            effective,
+        );
+        field.print(CHOICE_LABEL_X, 0, label, effective);
     }
 }
 
@@ -1695,7 +1769,8 @@ impl SwitchState {
 /// Radio-button group state for a vertical column of options.
 ///
 /// Each option occupies one row of `rect` (`labels[i]` on row `i`). The
-/// selected option is rendered with `(*)`, unselected options with `( )`.
+/// selected option draws a ring with a center dot and unselected options an
+/// empty ring (vector on native/off-screen, Unicode `◉` / `○` on terminal).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RadioGroupState {
     len: usize,
@@ -1848,13 +1923,19 @@ impl RadioGroupState {
         }
     }
 
-    /// Draw every option vertically inside `rect` as `(*) label` / `( ) label`.
+    /// Draw every option vertically inside `rect`.
+    ///
+    /// Native/vector views draw a ring with a filled center dot for the
+    /// selected option and an empty ring for the others through the shared
+    /// 2-cell slot; terminal/`--dump` views draw Unicode `◉` / `○` fallback
+    /// characters. Labels start at [`CHOICE_LABEL_X`].
     pub fn render(&self, view: &mut View<'_>, rect: Rect, labels: &[&str], style: &ControlStyle) {
         if rect.is_empty() || self.len == 0 {
             return;
         }
         let mut field = view.region(rect);
         let rows = (self.len.min(labels.len())).min(field.height() as usize);
+        let clear_w = CHOICE_LABEL_X.min(field.width());
         for (i, label) in labels.iter().enumerate().take(rows) {
             let selected = i == self.selected;
             let effective = if !self.enabled {
@@ -1866,9 +1947,10 @@ impl RadioGroupState {
             } else {
                 style.normal
             };
-            let prefix = if selected { "(*) " } else { "( ) " };
-            field.print(0, i as u16, prefix, effective);
-            field.print(4, i as u16, label, effective);
+            let y = i as u16;
+            field.fill_char(Rect::new(0, y, clear_w, 1), ' ', effective);
+            draw_choice_glyph(&mut field, 0, y, ChoiceGlyph::Radio { selected }, effective);
+            field.print(CHOICE_LABEL_X, y, label, effective);
         }
     }
 }
@@ -2823,27 +2905,52 @@ mod tests {
     fn checkbox_key_mouse_and_render() {
         let mut c = CheckboxState::new();
         let r = Rect::new(0, 0, 16, 1);
+
+        // Native/vector path: 2×1-cell slot with an empty rounded square.
+        let mut vec_buf = Buffer::new(16, 1);
+        assert!(vec_buf.vector_glyphs());
+        {
+            let mut v = vec_buf.view();
+            c.render(&mut v, r, "Enable", &ControlStyle::default());
+        }
+        assert_eq!(vec_buf.vectors().len(), 1);
+        assert_eq!(vec_buf.vectors()[0].rect(), Rect::new(0, 0, 2, 1));
+        assert_eq!(vec_buf.vectors()[0].op_count(), 1);
+        assert_eq!(vec_buf.cell(0, 0).ch, ' ');
+        assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 0).ch, 'E');
+
         assert!(c.handle_key(Key::Char(' ')));
         assert!(c.is_checked());
+        {
+            let mut v = vec_buf.view();
+            c.render(&mut v, r, "Enable", &ControlStyle::default());
+        }
+        assert_eq!(vec_buf.vectors().len(), 2);
+        assert_eq!(vec_buf.vectors()[1].rect(), Rect::new(0, 0, 2, 1));
+        // Checked adds the checkmark polyline after the box stroke.
+        assert_eq!(vec_buf.vectors()[1].op_count(), 2);
+
+        // Terminal/--dump fallback: full-cell Unicode glyphs.
         let mut buf = Buffer::new(16, 1);
+        buf.set_vector_glyphs(false);
         {
             let mut v = buf.view();
             c.render(&mut v, r, "Enable", &ControlStyle::default());
         }
-        assert_eq!(buf.cell(0, 0).ch, '[');
-        assert_eq!(buf.cell(1, 0).ch, 'x');
-        assert_eq!(buf.cell(2, 0).ch, ']');
-        assert_eq!(buf.cell(4, 0).ch, 'E');
+        assert!(buf.vectors().is_empty());
+        assert_eq!(buf.cell(0, 0).ch, '☑');
+        assert_eq!(buf.cell(CHOICE_LABEL_X, 0).ch, 'E');
 
         assert!(!c.handle_mouse(r, mouse(1, 0, MouseKind::Down(MouseButton::Left))));
         assert!(c.handle_mouse(r, mouse(1, 0, MouseKind::Up(MouseButton::Left))));
         assert!(!c.is_checked());
         let mut buf = Buffer::new(16, 1);
+        buf.set_vector_glyphs(false);
         {
             let mut v = buf.view();
             c.render(&mut v, r, "Enable", &ControlStyle::default());
         }
-        assert_eq!(buf.cell(1, 0).ch, ' ');
+        assert_eq!(buf.cell(0, 0).ch, '☐');
         c.set_enabled(false);
         assert!(!c.handle_key(Key::Enter));
         assert!(!c.handle_mouse(r, mouse(1, 0, MouseKind::Down(MouseButton::Left))));
@@ -2900,16 +3007,35 @@ mod tests {
         assert!(!g.handle_mouse(r, mouse(3, 0, MouseKind::Move)));
         assert_eq!(g.hovered, Some(0));
 
+        // Native/vector path: one 2×1-cell layer per option row; the selected
+        // row has both ring stroke and center dot fill.
+        let mut vec_buf = Buffer::new(12, 3);
+        {
+            let mut v = vec_buf.view();
+            g.render(&mut v, r, &["A", "B", "C"], &ControlStyle::default());
+        }
+        assert_eq!(vec_buf.vectors().len(), 3);
+        for (i, layer) in vec_buf.vectors().iter().enumerate() {
+            assert_eq!(layer.rect(), Rect::new(0, i as u16, 2, 1));
+            assert_eq!(layer.op_count(), if i == 1 { 2 } else { 1 });
+        }
+        assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 0).ch, 'A');
+        assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 1).ch, 'B');
+
+        // Terminal/--dump fallback: Unicode rings with a dot for selected.
         let mut buf = Buffer::new(12, 3);
+        buf.set_vector_glyphs(false);
         {
             let mut v = buf.view();
             g.render(&mut v, r, &["A", "B", "C"], &ControlStyle::default());
         }
-        assert_eq!(buf.cell(0, 0).ch, '(');
-        assert_eq!(buf.cell(1, 0).ch, ' ');
-        assert_eq!(buf.cell(0, 1).ch, '(');
-        assert_eq!(buf.cell(1, 1).ch, '*');
-        assert_eq!(buf.cell(4, 1).ch, 'B');
+        assert!(buf.vectors().is_empty());
+        assert_eq!(buf.cell(0, 0).ch, '○');
+        assert_eq!(buf.cell(0, 1).ch, '◉');
+        assert_eq!(buf.cell(0, 2).ch, '○');
+        assert_eq!(buf.cell(CHOICE_LABEL_X, 0).ch, 'A');
+        assert_eq!(buf.cell(CHOICE_LABEL_X, 1).ch, 'B');
+        assert_eq!(buf.cell(CHOICE_LABEL_X, 2).ch, 'C');
         g.set_len(0);
         assert_eq!(g.selected(), 0);
         assert!(!g.handle_key(Key::Down));
