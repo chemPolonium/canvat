@@ -51,6 +51,47 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-24：CodeEditorState 多光标 / 软换行 / 正则搜索（基于 v0.11.0）
+
+- **多光标**：新增公开 `EditorCursor { cursor: usize, anchor: Option<usize> }`
+  与 `cursors() -> Vec<EditorCursor>`（含主光标按文档顺序）、`extra_cursors() -> &[EditorCursor]`、
+  `cursor_count()`、`set_cursors(&[EditorCursor])`（首项为主光标）、`add_cursor(index)`、
+  `add_cursor_selection(anchor, cursor)`、`toggle_cursor(index)`、`clear_extra_cursors()`、
+  `selected_texts() -> Vec<String>`。快捷键：代码区 `Alt+Click` 添加/移除额外光标；
+  `Ctrl+D` 选择当前词/选区（无选区时先选光标下词）并添加下一个相同匹配；`Ctrl+Alt+↑/↓`
+  在上/下一行同显示列添加光标（可连续叠加）；`Esc` 清除额外光标。所有光标同步插入/
+  粘贴/退格/Delete/Enter/词删除/替换选区，一次编辑作为一个 undo 组；`undo`/`redo` 恢复
+  文本与全部光标/选区。`copy_selection()` 多选区用 `\n` 连接，`cut_selection()` 一次删除
+  全部选区；`render` 绘制全部选区与额外光标（`cursor_screen_rect_at(rect, index)` 查询
+  任意字符索引光标屏幕矩形），搜索选择/reveal 清空额外光标并保持主光标可见。
+- **软换行**：`CodeEditorOptions::soft_wrap: bool`（默认 `false`，不影响现有行为）。
+  开启后按 `layout(area).code_area.w` 将逻辑行折成多个视觉行（宽字符/组合簇完整不拆，
+  tab 按视觉行列展开）；长行不横向滚动（`scroll_col` 恒为 0，横向滚轮忽略）。上/下/
+  PageUp/PageDown、Home/End、鼠标点击/拖拽选区、滚轮/`EditorMetrics::scroll_row`、
+  `reveal`、搜索高亮、断点/debug/issue 行背景都映射正确；行号/断点/折叠标记只在逻辑行
+  首个视觉行绘制，背景覆盖该逻辑行全部视觉行。`set_options` 切换 `soft_wrap` 时保留顶部
+  可见逻辑行并重置横向滚动。
+- **正则搜索**：`SearchOptions` 新增 `regex: bool`（默认 `false`，保持原有字面量
+  搜索行为）。内置零依赖 Thompson NFA 引擎（线性时间，无灾难性回溯）：支持字面量、`.`（不匹配
+  换行）、`[]` 字符类/`[^]`/范围/`\d\w\s` 及大写取反、`(...)` 捕获组/`(?:...)`、
+  `|`、行感知 `^`/`$`、`* + ?`（含惰性 `*?`/`+?`/`??`）和转义；非法 regex 不 panic，
+  `search_error() -> Option<&str>` 暴露错误，搜索栏追加一行错误提示，同时保留之前的有效
+  `search_matches()`/当前匹配，修复前 `replace_current`/`replace_all` 返回 `false`/`0`。
+  正则替换支持捕获组展开 `$1`、`${1}`、`$0`/`$&`（整段匹配）与 `$$`（字面 `$`）；搜索栏
+  提供可点击 `.*` 按钮（及 `Alt+R`）切换 regex。
+- roxy-can 接入示例：
+  ```rust
+  let mut opts = editor.options();
+  opts.soft_wrap = true;
+  editor.set_options(opts);
+  editor.set_search_options(SearchOptions { regex: true, ..editor.search_options() });
+  editor.set_search_query(r"(\w+)=(\d+)");
+  editor.set_search_replacement("$1: $2");
+  let handled = editor.handle_key(key, ticks, &lang);
+  let cursors = editor.cursors(); // 绘制额外光标/选区
+  let err = editor.search_error();
+  ```
+
 ## 2026-12-24：TextInputState Block 光标保留字形（基于 v0.11.0）
 
 - 修复 `CursorShape::Block`（默认输入框光标形状）在 `TextInputState::render`

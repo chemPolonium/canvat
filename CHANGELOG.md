@@ -6,6 +6,41 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **`CodeEditorState` multi-cursor, soft wrap and regex search**:
+  - **Multi-cursor**: `EditorCursor { cursor, anchor }` and public
+    `cursors()`, `extra_cursors()`, `cursor_count()`, `set_cursors(&[...])`,
+    `add_cursor(index)`, `add_cursor_selection(anchor, cursor)`,
+    `toggle_cursor(index)`, `clear_extra_cursors()` and `selected_texts()`.
+    `Alt+Click` in the code area toggles an extra cursor, `Ctrl+D` selects the
+    next occurrence of the current word/selection, `Ctrl+Alt+↑/↓` adds cursors
+    on the adjacent line at the same display column and `Esc` clears extras.
+    Typing, paste/insert, Backspace/Delete, Enter, word/range deletion and
+    selection replacement edit every cursor/selection in one undo group;
+    undo/redo restores text and all cursors/selections. `copy_selection()`
+    joins multiple selection texts with `\n`, `cut_selection()` removes all
+    selections atomically, and `render` draws all selections and extra cursor
+    cells (`cursor_screen_rect_at(rect, index)` reports their geometry).
+  - **Soft wrap**: `CodeEditorOptions::soft_wrap` (default `false`) wraps each
+    logical line into visual rows at the available code viewport width,
+    keeping wide/CJK glyphs and Unicode clusters intact with per-row tab
+    stops. Vertical motion/Page keys, Home/End, mouse clicks and drag
+    selection, wheel/`scroll_row`, `reveal`, search highlights, debug/issue
+    backgrounds, breakpoint/fold markers and line numbers map to the correct
+    logical lines/visual rows (line number/breakpoint/fold marker only on the
+    first row, row backgrounds on every row). Horizontal scrolling is
+    disabled (`scroll_col == 0`), and toggling soft wrap preserves the top
+    visible logical line.
+  - **Regex search/replace**: `SearchOptions::regex` (default `false`) selects
+    the built-in zero-dependency Thompson-NFA engine (linear time, no
+    catastrophic backtracking): literals, `.` (non-newline), character
+    classes `[...]`/`[^...]`/ranges/`\d\w\s` and uppercase negations,
+    `(...)` capture groups and `(?:...)`, alternation `|`, line-aware `^`/`$`,
+    quantifiers `* + ?` with lazy variants, escapes and `\n\r\t`.
+    Replacement expands captures via `$1`, `${1}`, `$0`/`$&` and `$$`; literal
+    mode remains literal text. Invalid patterns never panic, keep the previous
+    matches/current selection intact, expose `search_error() -> Option<&str>`,
+    render an error row in the search bar, and refuse replacement until fixed.
+    The search bar gains a clickable `.*` regex toggle (also `Alt+R`).
 - **`TextInputState` mouse selection**: `render` now records the last non-empty
   rectangle (`last_rect() -> Option<Rect>`, cleared by an empty render), and
   added `handle_mouse(rect, event, ticks) -> bool`,

@@ -3,9 +3,10 @@
 //! [`CodeEditorState`] is a lightweight, zero-dependency code editor for
 //! canvat's character grid. It builds on the same cell-grid model as
 //! [`TextInputState`] but adds the pieces a real script
-//! editor needs: line numbers, gutters, undo/redo, line operations, folding,
-//! syntax highlighting spans, search/replace, diagnostics, breakpoints, debug
-//! lines, completion popups and signature hints.
+//! editor needs: line numbers, gutters, undo/redo, multi-cursor editing,
+//! optional soft wrapping, line operations, folding, syntax highlighting spans,
+//! literal/regex search & replace, diagnostics, breakpoints, debug lines,
+//! completion popups and signature hints.
 //!
 //! Language-specific behaviour is injected through [`CodeLanguage`]. The
 //! editor never hardcodes a script language: applications supply a language
@@ -398,6 +399,10 @@ pub struct CodeEditorOptions {
     pub auto_indent: bool,
     /// Auto-close brackets/quotes and skip over existing closing pairs.
     pub auto_close_brackets: bool,
+    /// Soft-wrap long logical lines at the available code viewport width
+    /// (default `false`). When enabled, horizontal scrolling is disabled and
+    /// logical lines expand into multiple visual rows.
+    pub soft_wrap: bool,
     /// Cursor blink half-period in ticks (`0` disables blinking).
     pub blink_half_period: u32,
 }
@@ -411,6 +416,7 @@ impl Default for CodeEditorOptions {
             tab_width: 4,
             auto_indent: true,
             auto_close_brackets: true,
+            soft_wrap: false,
             blink_half_period: 5,
         }
     }
@@ -627,6 +633,19 @@ pub struct SearchOptions {
     pub case_sensitive: bool,
     /// Match whole words only (default `false`).
     pub whole_word: bool,
+    /// Treat the query as a regular expression (default `false` = literal).
+    ///
+    /// The built-in zero-dependency regex engine supports literals, `.`,
+    /// character classes `[...]`, grouping `(...)` / `(?:...)`, alternation
+    /// `|`, anchors `^` / `$` (line-aware), quantifiers `*`, `+`, `?` (with
+    /// optional lazy `*?` / `+?` / `??`) and escapes (`\\`, `\n`, `\t`,
+    /// `\d`, `\w`, `\s` and their negated uppercase forms). Matching uses a
+    /// Thompson NFA, so it is linear-time and avoids catastrophic backtracking.
+    /// In regex mode replacements expand capture references: `$0` / `$&`
+    /// (whole match), `$1`, `$2`, ... (capture groups), `${1}` and `$$`
+    /// (literal `$`). Invalid patterns set [`CodeEditorState::search_error`]
+    /// and preserve the previous matches.
+    pub regex: bool,
 }
 
 /// One search match in document character indices.
@@ -636,6 +655,53 @@ pub struct SearchMatch {
     pub start: usize,
     /// Exclusive end char index.
     pub end: usize,
+}
+
+type CaptureRanges = Vec<Option<(usize, usize)>>;
+type MatchCaptures = Vec<CaptureRanges>;
+
+/// A cursor and optional selection anchor in document char indices.
+///
+/// `cursor` is the active end; `anchor` is the fixed selection end (`None`
+/// when there is no selection). Used by [`CodeEditorState::cursors`] and
+/// [`CodeEditorState::set_cursors`] to inspect or configure multi-cursor
+/// state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EditorCursor {
+    /// Active caret position (Unicode scalar index).
+    pub cursor: usize,
+    /// Selection anchor (`None` when only a caret is present).
+    pub anchor: Option<usize>,
+}
+
+impl EditorCursor {
+    /// Create a caret-only cursor at `cursor`.
+    pub const fn new(cursor: usize) -> Self {
+        Self {
+            cursor,
+            anchor: None,
+        }
+    }
+
+    /// Create a cursor with a selection anchor.
+    pub const fn with_selection(anchor: usize, cursor: usize) -> Self {
+        Self {
+            cursor,
+            anchor: Some(anchor),
+        }
+    }
+
+    /// Normalized `(start, end)` selection range, if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        if anchor == self.cursor {
+            None
+        } else if anchor < self.cursor {
+            Some((anchor, self.cursor))
+        } else {
+            Some((self.cursor, anchor))
+        }
+    }
 }
 
 /// Events emitted by editor input/state changes; drain with
@@ -686,9 +752,10 @@ pub struct EditorMetrics {
     pub viewport_rows: u16,
     /// Visible code column count.
     pub viewport_cols: u16,
-    /// First visible row index into the visible (fold-aware) line list.
+    /// First visible row index into visual rows (same as the fold-aware line
+    /// list when soft wrap is off; counts wrapped visual rows when on).
     pub scroll_row: usize,
-    /// First visible code display column.
+    /// First visible code display column (always `0` while soft wrap is on).
     pub scroll_col: u16,
 }
 
@@ -1237,6 +1304,48 @@ fn chars_eq_ignore_case(a: char, b: char) -> bool {
     }
 }
 
+/// Split one logical line's chars into visual segments for soft wrapping.
+/// `width == 0` disables wrapping (one segment covering the whole line).
+/// Unicode clusters (combining marks / ZWJ sequences) and wide glyphs are
+/// kept intact; tabs expand against the local column of each visual row.
+fn line_segments(chars: &[char], width: u16, tab_width: u16) -> Vec<(usize, usize)> {
+    if width == 0 {
+        return vec![(0, chars.len())];
+    }
+    let width = width.max(1);
+    let tab = tab_width.max(1);
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut col = 0u16;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let j = next_cluster(chars, i);
+        let w = if j == i + 1 && chars[i] == '\t' {
+            tab - (col % tab)
+        } else {
+            chars[i..j]
+                .iter()
+                .map(|&c| char_width(c))
+                .fold(0u16, |a, b| a.saturating_add(b))
+        };
+        if w > 0 && col > 0 && col.saturating_add(w) > width {
+            out.push((start, i));
+            start = i;
+            col = 0;
+            continue;
+        }
+        col = col.saturating_add(w);
+        i = j;
+        if col >= width && i < chars.len() {
+            out.push((start, i));
+            start = i;
+            col = 0;
+        }
+    }
+    out.push((start, chars.len()));
+    out
+}
+
 fn display_col_of_prefix(chars: &[char], char_offset: usize, tab_width: u16) -> u16 {
     let tab_width = tab_width.max(1);
     let mut col = 0u16;
@@ -1314,7 +1423,11 @@ struct SearchState {
     focus: SearchFocus,
     options: SearchOptions,
     matches: Vec<SearchMatch>,
+    /// Capture ranges (slots `0..=groups` per match) aligned with `matches`.
+    captures: MatchCaptures,
     current: Option<usize>,
+    /// Last regex compilation error, shown in the search bar.
+    regex_error: Option<String>,
 }
 
 impl Default for SearchState {
@@ -1327,7 +1440,9 @@ impl Default for SearchState {
             focus: SearchFocus::Query,
             options: SearchOptions::default(),
             matches: Vec::new(),
+            captures: Vec::new(),
             current: None,
+            regex_error: None,
         }
     }
 }
@@ -1343,6 +1458,7 @@ struct Snapshot {
     text: String,
     cursor: usize,
     anchor: Option<usize>,
+    extra_cursors: Vec<EditorCursor>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1351,6 +1467,34 @@ enum EditKind {
     Backspace,
     Delete,
     Other,
+}
+
+#[derive(Clone, Debug)]
+struct CursorEditSpec {
+    owner: usize,
+    start: usize,
+    end: usize,
+    insert: String,
+    caret_offset: usize,
+}
+
+#[derive(Clone, Debug)]
+struct MergedCursorEdit {
+    start: usize,
+    end: usize,
+    insert: String,
+    caret_offset: usize,
+    owners: Vec<usize>,
+}
+
+/// One visual row produced by soft-wrapping a logical line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VisualRow {
+    line_idx: usize,
+    seg_start: usize,
+    seg_end: usize,
+    seg_idx: usize,
+    seg_count: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -1370,6 +1514,8 @@ pub struct CodeEditorState {
     line_starts: Vec<usize>,
     cursor: usize,
     anchor: Option<usize>,
+    /// Additional cursors/selections for simultaneous multi-cursor editing.
+    extra_cursors: Vec<EditorCursor>,
     preferred_col: Option<u16>,
     revision: u64,
     undo_stack: Vec<Snapshot>,
@@ -1420,6 +1566,7 @@ impl CodeEditorState {
             line_starts: vec![0],
             cursor: 0,
             anchor: None,
+            extra_cursors: Vec::new(),
             preferred_col: None,
             revision: 0,
             undo_stack: Vec::new(),
@@ -1468,9 +1615,47 @@ impl CodeEditorState {
         self.options
     }
 
-    /// Set editor options.
+    /// Set editor options. Toggling [`CodeEditorOptions::soft_wrap`] keeps the
+    /// top visible logical line and resets horizontal scroll; enabling soft
+    /// wrap forces `scroll_col` to `0` and clamps `scroll_row` to visual rows.
     pub fn set_options(&mut self, options: CodeEditorOptions) {
+        if options == self.options {
+            return;
+        }
+        let old_soft = self.options.soft_wrap;
+        let saved_top_line = if self.viewport_cols > 0 {
+            let visible = self.visible_lines_with();
+            let rows = self.visual_rows_with_width(&visible, self.viewport_cols);
+            rows.get(self.scroll_row)
+                .map(|r| r.line_idx)
+                .or_else(|| visible.get(self.scroll_row).copied())
+        } else {
+            None
+        };
         self.options = options;
+        if self.options.soft_wrap {
+            self.scroll_col = 0;
+        }
+        if old_soft != self.options.soft_wrap {
+            self.preferred_col = None;
+            if self.viewport_cols > 0 {
+                let visible = self.visible_lines_with();
+                let rows = self.visual_rows_with_width(&visible, self.viewport_cols);
+                if let Some(line) = saved_top_line {
+                    if self.options.soft_wrap {
+                        if let Some(idx) = rows
+                            .iter()
+                            .position(|r| r.line_idx == line && r.seg_idx == 0)
+                        {
+                            self.scroll_row = idx;
+                        }
+                    } else if let Some(idx) = visible.iter().position(|&l| l == line) {
+                        self.scroll_row = idx;
+                    }
+                }
+            }
+            self.preferred_col = None;
+        }
     }
 
     /// Builder variant of [`CodeEditorState::set_options`].
@@ -1500,6 +1685,7 @@ impl CodeEditorState {
         self.text = normalize_text(text.as_ref());
         self.cursor = 0;
         self.anchor = None;
+        self.extra_cursors.clear();
         self.preferred_col = None;
         self.last_edit = None;
         self.collapsed.clear();
@@ -1583,6 +1769,7 @@ impl CodeEditorState {
         let before = self.marker();
         self.cursor = index.min(self.char_len);
         self.anchor = None;
+        self.extra_cursors.clear();
         self.preferred_col = None;
         self.last_edit = None;
         self.dragging = false;
@@ -1603,6 +1790,7 @@ impl CodeEditorState {
             self.anchor = Some(start);
             self.cursor = end;
         }
+        self.extra_cursors.clear();
         self.preferred_col = None;
         self.last_edit = None;
         self.needs_language_refresh = true;
@@ -1615,12 +1803,463 @@ impl CodeEditorState {
         self.select_range(0, self.char_len);
     }
 
-    /// Copy selected text.
-    pub fn copy_selection(&self) -> Option<String> {
-        self.selected_text().map(ToString::to_string)
+    // ------------------------------------------------------------ multi-cursor
+
+    /// Additional cursors/selections in document order (excluding the primary
+    /// cursor returned by [`Self::cursor`] / [`Self::selection`]).
+    pub fn extra_cursors(&self) -> &[EditorCursor] {
+        &self.extra_cursors
     }
 
-    /// Cut selected text, returning it and deleting the selection.
+    /// All cursors including the primary, sorted by document position.
+    pub fn cursors(&self) -> Vec<EditorCursor> {
+        let mut all = self.cursor_states_ordered();
+        all.sort_by_key(|c| {
+            let start = c.selection().map(|(s, _)| s).unwrap_or(c.cursor);
+            let end = c.selection().map(|(_, e)| e).unwrap_or(c.cursor);
+            (start, end, c.cursor)
+        });
+        all.dedup();
+        all
+    }
+
+    /// Number of active cursors (primary + extras).
+    pub fn cursor_count(&self) -> usize {
+        1 + self.extra_cursors.len()
+    }
+
+    /// Remove all extra cursors (keeps the primary cursor/selection).
+    pub fn clear_extra_cursors(&mut self) {
+        if !self.extra_cursors.is_empty() {
+            self.extra_cursors.clear();
+            self.last_edit = None;
+            self.pending_events.push(EditorEvent::CursorMoved);
+        }
+    }
+
+    /// Add a caret-only cursor at `index` (clamped). Returns `true` if added.
+    pub fn add_cursor(&mut self, index: usize) -> bool {
+        let idx = index.min(self.char_len);
+        if self.cursor == idx && self.anchor.is_none()
+            || self
+                .extra_cursors
+                .iter()
+                .any(|c| c.cursor == idx && c.anchor.is_none())
+        {
+            return false;
+        }
+        self.extra_cursors.push(EditorCursor::new(idx));
+        self.last_edit = None;
+        self.needs_language_refresh = true;
+        self.normalize_extra_cursors();
+        self.pending_events.push(EditorEvent::CursorMoved);
+        true
+    }
+
+    /// Add a cursor with a selection range `anchor..cursor` (clamped).
+    /// Returns `true` if added.
+    pub fn add_cursor_selection(&mut self, anchor: usize, cursor: usize) -> bool {
+        let anchor = anchor.min(self.char_len);
+        let cursor = cursor.min(self.char_len);
+        if anchor == cursor {
+            return self.add_cursor(cursor);
+        }
+        let state = EditorCursor::with_selection(anchor, cursor);
+        let range = state.selection();
+        if (self.selection() == range && self.cursor == cursor)
+            || self
+                .extra_cursors
+                .iter()
+                .any(|c| c.selection() == range && c.cursor == cursor)
+        {
+            return false;
+        }
+        self.extra_cursors.push(state);
+        self.last_edit = None;
+        self.needs_language_refresh = true;
+        self.normalize_extra_cursors();
+        self.pending_events.push(EditorEvent::CursorMoved);
+        true
+    }
+
+    /// Toggle a caret at `index`: removes an existing extra cursor anchored at
+    /// `index`, otherwise adds one. The primary cursor itself is never removed.
+    /// Returns `true` if the multi-cursor set changed.
+    pub fn toggle_cursor(&mut self, index: usize) -> bool {
+        let idx = index.min(self.char_len);
+        if let Some(pos) = self
+            .extra_cursors
+            .iter()
+            .position(|c| c.cursor == idx || c.anchor == Some(idx))
+        {
+            self.extra_cursors.remove(pos);
+            self.last_edit = None;
+            self.pending_events.push(EditorEvent::CursorMoved);
+            return true;
+        }
+        if self.cursor == idx && self.anchor.is_none() {
+            return false;
+        }
+        self.extra_cursors.push(EditorCursor::new(idx));
+        self.last_edit = None;
+        self.needs_language_refresh = true;
+        self.normalize_extra_cursors();
+        self.pending_events.push(EditorEvent::CursorMoved);
+        true
+    }
+
+    /// Replace the full cursor set. The first entry becomes the primary cursor
+    /// (or an empty caret at 0 when `cursors` is empty); remaining entries
+    /// become extra cursors. Duplicate cursors are removed.
+    pub fn set_cursors(&mut self, cursors: &[EditorCursor]) {
+        let before = self.marker();
+        self.extra_cursors.clear();
+        if let Some(first) = cursors.first() {
+            self.cursor = first.cursor.min(self.char_len);
+            self.anchor = first
+                .anchor
+                .map(|a| a.min(self.char_len))
+                .filter(|&a| a != self.cursor);
+            for c in cursors.iter().skip(1) {
+                self.extra_cursors.push(EditorCursor {
+                    cursor: c.cursor.min(self.char_len),
+                    anchor: c.anchor.map(|a| a.min(self.char_len)),
+                });
+            }
+        } else {
+            self.cursor = 0;
+            self.anchor = None;
+        }
+        self.preferred_col = None;
+        self.last_edit = None;
+        self.normalize_extra_cursors();
+        self.needs_language_refresh = true;
+        self.ensure_cursor_visible_basic();
+        self.pending_events.push(EditorEvent::CursorMoved);
+        self.emit_diff(before);
+    }
+
+    /// Copy all non-empty selection texts (primary and extras) in document
+    /// order, one entry per selection.
+    pub fn selected_texts(&self) -> Vec<String> {
+        let mut ranges: Vec<(usize, usize)> = self
+            .cursor_states_ordered()
+            .into_iter()
+            .filter_map(|c| c.selection())
+            .filter(|&(s, e)| s < e)
+            .collect();
+        ranges.sort_unstable();
+        ranges.dedup();
+        ranges
+            .into_iter()
+            .map(|(s, e)| {
+                let a = char_to_byte(&self.text, s);
+                let b = char_to_byte(&self.text, e);
+                self.text[a..b].to_string()
+            })
+            .collect()
+    }
+
+    fn add_cursor_vertical(&mut self, delta: i32) -> bool {
+        if delta == 0 || self.line_count() == 0 {
+            return false;
+        }
+        let states = self.cursor_states_ordered();
+        let line0s = states
+            .iter()
+            .map(|c| self.line_col_at(c.cursor).line as usize - 1);
+        let edge = if delta < 0 {
+            line0s.min().unwrap_or(0)
+        } else {
+            line0s.max().unwrap_or(0)
+        };
+        let raw = edge as i32 + delta;
+        if raw < 0 || raw >= self.line_count() as i32 {
+            return false;
+        }
+        let target = raw as usize;
+        let target_col = self
+            .preferred_col
+            .unwrap_or_else(|| self.cursor_local_display_col());
+        let (start, end) = self.line_bounds(target);
+        let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
+        let offset = char_offset_for_display_col(&chars, target_col, self.options.tab_width);
+        self.add_cursor(start + offset)
+    }
+
+    /// Add the next occurrence of the current word/selection as a cursor
+    /// selection (`Ctrl+D`). Returns `true` when the word or an occurrence was
+    /// selected/added.
+    pub fn add_next_occurrence(&mut self) -> bool {
+        let chars: Vec<char> = self.text.chars().collect();
+        if chars.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        if self.selection().is_none() {
+            let Some((start, end)) = self.word_range_at(self.cursor) else {
+                return false;
+            };
+            self.anchor = Some(start);
+            self.cursor = end;
+            self.preferred_col = None;
+            self.last_edit = None;
+            self.needs_language_refresh = true;
+            changed = true;
+        }
+        let Some((start, end)) = self.selection() else {
+            return changed;
+        };
+        let needle: Vec<char> = chars[start..end].to_vec();
+        if needle.is_empty() {
+            return changed;
+        }
+        let search_from = self
+            .cursor_states_ordered()
+            .into_iter()
+            .filter_map(|c| c.selection().map(|(_, e)| e).or(Some(c.cursor)))
+            .max()
+            .unwrap_or(end);
+        if needle.len() <= chars.len() {
+            let mut i = search_from.min(chars.len());
+            while i + needle.len() <= chars.len() {
+                if chars[i..i + needle.len()] == needle[..] {
+                    let added = self.add_cursor_selection(i, i + needle.len());
+                    changed |= added;
+                    break;
+                }
+                i += 1;
+            }
+        }
+        if changed {
+            self.preferred_col = None;
+            self.last_edit = None;
+            self.ensure_cursor_visible_basic();
+            self.needs_language_refresh = true;
+            self.pending_events.push(EditorEvent::CursorMoved);
+        }
+        changed
+    }
+
+    fn cursor_states_ordered(&self) -> Vec<EditorCursor> {
+        let mut out = Vec::with_capacity(1 + self.extra_cursors.len());
+        out.push(EditorCursor {
+            cursor: self.cursor.min(self.char_len),
+            anchor: self.anchor.map(|a| a.min(self.char_len)),
+        });
+        for c in &self.extra_cursors {
+            out.push(EditorCursor {
+                cursor: c.cursor.min(self.char_len),
+                anchor: c.anchor.map(|a| a.min(self.char_len)),
+            });
+        }
+        out
+    }
+
+    fn all_selection_ranges(&self) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = self
+            .cursor_states_ordered()
+            .into_iter()
+            .filter_map(|c| c.selection())
+            .filter(|&(s, e)| s < e)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    fn normalize_extra_cursors(&mut self) {
+        let primary = EditorCursor {
+            cursor: self.cursor.min(self.char_len),
+            anchor: self
+                .anchor
+                .map(|a| a.min(self.char_len))
+                .filter(|&a| a != self.cursor),
+        };
+        for c in &mut self.extra_cursors {
+            c.cursor = c.cursor.min(self.char_len);
+            c.anchor = c
+                .anchor
+                .map(|a| a.min(self.char_len))
+                .filter(|&a| a != c.cursor);
+        }
+        self.extra_cursors.retain(|c| *c != primary);
+        self.extra_cursors.sort_by_key(|c| {
+            let start = c.selection().map(|(s, _)| s).unwrap_or(c.cursor);
+            let end = c.selection().map(|(_, e)| e).unwrap_or(c.cursor);
+            (start, end, c.cursor)
+        });
+        self.extra_cursors.dedup();
+    }
+
+    fn word_range_at(&self, index: usize) -> Option<(usize, usize)> {
+        let chars: Vec<char> = self.text.chars().collect();
+        if chars.is_empty() {
+            return None;
+        }
+        let len = chars.len();
+        let mut probe = index.min(len.saturating_sub(1));
+        if !is_word_char(chars[probe]) {
+            if probe > 0 && is_word_char(chars[probe - 1]) {
+                probe -= 1;
+            } else {
+                let mut j = index.min(len);
+                while j < len && !is_word_char(chars[j]) {
+                    j += 1;
+                }
+                if j >= len {
+                    return None;
+                }
+                probe = j;
+            }
+        }
+        let mut start = probe;
+        while start > 0 && is_word_char(chars[start - 1]) {
+            start -= 1;
+        }
+        let mut end = probe + 1;
+        while end < len && is_word_char(chars[end]) {
+            end += 1;
+        }
+        Some((start, end))
+    }
+
+    fn apply_cursor_edit_specs(&mut self, mut specs: Vec<CursorEditSpec>, kind: EditKind) -> bool {
+        let total_owners = 1 + self.extra_cursors.len();
+        if specs.is_empty()
+            || !specs
+                .iter()
+                .any(|s| s.start.min(s.end) < s.start.max(s.end) || !s.insert.is_empty())
+        {
+            return false;
+        }
+        specs.sort_by_key(|s| (s.start.min(s.end), s.end.max(s.start), s.owner));
+        let char_len = self.char_len;
+        let mut merged: Vec<MergedCursorEdit> = Vec::new();
+        for spec in specs {
+            let a = spec.start.min(char_len);
+            let b = spec.end.min(char_len);
+            let (start, end) = if a <= b { (a, b) } else { (b, a) };
+            let mut merged_into = false;
+            if let Some(last) = merged.last_mut() {
+                let overlaps = start < last.end || (start == last.start && end == last.end);
+                if overlaps {
+                    if end > last.end {
+                        last.end = end;
+                    }
+                    if last.insert.is_empty() && last.caret_offset == 0 && !spec.insert.is_empty() {
+                        last.insert = spec.insert.clone();
+                        last.caret_offset = spec.caret_offset;
+                    }
+                    last.owners.push(spec.owner);
+                    merged_into = true;
+                }
+            }
+            if !merged_into {
+                merged.push(MergedCursorEdit {
+                    start,
+                    end,
+                    insert: spec.insert,
+                    caret_offset: spec.caret_offset,
+                    owners: vec![spec.owner],
+                });
+            }
+        }
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut out = String::with_capacity(self.text.len() + 16);
+        let mut out_len = 0usize;
+        let mut pos = 0usize;
+        let mut results: Vec<(usize, Option<usize>)> = vec![(0, None); total_owners];
+        let mut assigned = vec![false; total_owners];
+        for edit in &merged {
+            let start = edit.start.min(chars.len()).max(pos);
+            let end = edit.end.min(chars.len()).max(start);
+            for &ch in &chars[pos..start] {
+                out.push(ch);
+                out_len += 1;
+            }
+            let base = out_len;
+            let insert_chars: Vec<char> = edit.insert.chars().collect();
+            for &ch in &insert_chars {
+                out.push(ch);
+                out_len += 1;
+            }
+            let caret = base + edit.caret_offset.min(insert_chars.len());
+            for &owner in &edit.owners {
+                if owner < results.len() {
+                    results[owner] = (caret, None);
+                    assigned[owner] = true;
+                }
+            }
+            pos = end;
+        }
+        for &ch in &chars[pos..] {
+            out.push(ch);
+        }
+
+        self.begin_edit(kind);
+        self.text = out;
+        self.extra_cursors.clear();
+        self.anchor = None;
+        self.revision = self.revision.wrapping_add(1);
+        self.recompute_lines();
+        let total_len = self.char_len;
+        if let Some(&(cursor, _)) = results.first() {
+            self.cursor = cursor.min(total_len);
+        }
+        for (owner, &(cursor, _)) in results.iter().enumerate().skip(1) {
+            if assigned.get(owner).copied().unwrap_or(false) {
+                self.extra_cursors
+                    .push(EditorCursor::new(cursor.min(total_len)));
+            }
+        }
+        self.normalize_extra_cursors();
+        self.finish_edit();
+        true
+    }
+
+    fn insert_specs(&self, insert: &str, caret_offset: usize) -> Vec<CursorEditSpec> {
+        let insert_len = insert.chars().count();
+        let caret_offset = caret_offset.min(insert_len);
+        self.cursor_states_ordered()
+            .into_iter()
+            .enumerate()
+            .map(|(owner, c)| {
+                let (start, end) = c.selection().unwrap_or((c.cursor, c.cursor));
+                CursorEditSpec {
+                    owner,
+                    start,
+                    end,
+                    insert: insert.to_string(),
+                    caret_offset,
+                }
+            })
+            .collect()
+    }
+
+    fn passive_spec(cur: usize, owner: usize) -> CursorEditSpec {
+        CursorEditSpec {
+            owner,
+            start: cur,
+            end: cur,
+            insert: String::new(),
+            caret_offset: 0,
+        }
+    }
+
+    /// Copy selected text. With multiple cursors, all non-empty selections are
+    /// returned in document order joined by `\n` (single selection unchanged).
+    pub fn copy_selection(&self) -> Option<String> {
+        let texts = self.selected_texts();
+        if texts.is_empty() {
+            None
+        } else {
+            Some(texts.join("\n"))
+        }
+    }
+
+    /// Cut selected text, returning it and deleting the selection(s) as one
+    /// undo group.
     pub fn cut_selection(&mut self) -> Option<String> {
         let text = self.copy_selection()?;
         let before = self.marker();
@@ -1658,6 +2297,7 @@ impl CodeEditorState {
             text: self.text.clone(),
             cursor: self.cursor,
             anchor: self.anchor,
+            extra_cursors: self.extra_cursors.clone(),
         });
         self.restore_snapshot(snapshot);
         self.last_edit = None;
@@ -1675,6 +2315,7 @@ impl CodeEditorState {
             text: self.text.clone(),
             cursor: self.cursor,
             anchor: self.anchor,
+            extra_cursors: self.extra_cursors.clone(),
         });
         self.restore_snapshot(snapshot);
         self.last_edit = None;
@@ -1690,6 +2331,7 @@ impl CodeEditorState {
         self.unfold_containing(line0);
         self.cursor = self.char_index_at(LineCol::new(line0 as u32 + 1, col.max(1)));
         self.anchor = None;
+        self.extra_cursors.clear();
         self.preferred_col = None;
         self.last_edit = None;
         self.needs_language_refresh = true;
@@ -1853,6 +2495,16 @@ impl CodeEditorState {
         self.search.options
     }
 
+    /// Last regex compilation error, if the query is an invalid regex.
+    ///
+    /// While set, the previous valid matches/current selection are preserved;
+    /// the search bar renders an error row and [`Self::replace_current`] /
+    /// [`Self::replace_all`] refuse to modify the document until the pattern
+    /// is fixed or regex mode is disabled.
+    pub fn search_error(&self) -> Option<&str> {
+        self.search.regex_error.as_deref()
+    }
+
     /// Set search options and recompute matches.
     pub fn set_search_options(&mut self, options: SearchOptions) {
         let before = self.marker();
@@ -1894,7 +2546,9 @@ impl CodeEditorState {
         }
         self.search.open = false;
         self.search.matches.clear();
+        self.search.captures.clear();
         self.search.current = None;
+        self.search.regex_error = None;
         self.needs_language_refresh = true;
         self.pending_events.push(EditorEvent::SearchChanged);
     }
@@ -1908,7 +2562,7 @@ impl CodeEditorState {
         }
         let selected_current = self.search.current.is_some_and(|current| {
             let m = self.search.matches[current];
-            self.selection() == Some((m.start, m.end))
+            self.anchor == Some(m.start) && self.cursor == m.end
         });
         let next = if selected_current {
             self.search
@@ -1931,7 +2585,7 @@ impl CodeEditorState {
         }
         let selected_current = self.search.current.is_some_and(|current| {
             let m = self.search.matches[current];
-            self.selection() == Some((m.start, m.end))
+            self.anchor == Some(m.start) && self.cursor == m.end
         });
         let prev = if selected_current {
             self.search
@@ -1947,7 +2601,13 @@ impl CodeEditorState {
 
     /// Replace the current search match and move to the next one.
     pub fn replace_current(&mut self) -> bool {
+        if self.search.regex_error.is_some() {
+            return false;
+        }
         self.recompute_search();
+        if self.search.regex_error.is_some() {
+            return false;
+        }
         let Some(index) = self.search.current else {
             return false;
         };
@@ -1955,7 +2615,19 @@ impl CodeEditorState {
             return false;
         };
         let before = self.marker();
-        let replacement = self.search.replacement.text().to_string();
+        let template = self.search.replacement.text().to_string();
+        let replacement = if self.search.options.regex {
+            let chars: Vec<char> = self.text.chars().collect();
+            let captures = self
+                .search
+                .captures
+                .get(index)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            expand_replacement(&template, captures, &chars)
+        } else {
+            template
+        };
         self.replace_range_with_kind(m.start, m.end, &replacement, EditKind::Other);
         self.recompute_search();
         if !self.search.matches.is_empty() {
@@ -1969,31 +2641,46 @@ impl CodeEditorState {
 
     /// Replace all search matches in one undo group.
     pub fn replace_all(&mut self) -> usize {
+        if self.search.regex_error.is_some() {
+            return 0;
+        }
         self.recompute_search();
+        if self.search.regex_error.is_some() {
+            return 0;
+        }
         let matches = self.search.matches.clone();
         if matches.is_empty() {
             return 0;
         }
         let before = self.marker();
         self.push_undo_snapshot();
-        let replacement = self.search.replacement.text().to_string();
+        let template = self.search.replacement.text().to_string();
         let chars: Vec<char> = self.text.chars().collect();
+        let captures = self.search.captures.clone();
         let mut out = String::new();
         let mut pos = 0usize;
-        for m in &matches {
+        let mut replaced = 0usize;
+        for (idx, m) in matches.iter().enumerate() {
             let start = m.start.min(chars.len());
             let end = m.end.min(chars.len());
             if start < pos || start > end {
                 continue;
             }
             out.extend(chars[pos..start].iter());
-            out.push_str(&replacement);
+            if self.search.options.regex {
+                let cap_slice = captures.get(idx).map(Vec::as_slice).unwrap_or(&[]);
+                out.push_str(&expand_replacement(&template, cap_slice, &chars));
+            } else {
+                out.push_str(&template);
+            }
             pos = end;
+            replaced += 1;
         }
         out.extend(chars[pos..].iter());
         self.text = out;
         self.cursor = 0;
         self.anchor = None;
+        self.extra_cursors.clear();
         self.preferred_col = None;
         self.last_edit = None;
         self.revision = self.revision.wrapping_add(1);
@@ -2004,7 +2691,7 @@ impl CodeEditorState {
         self.signature = None;
         self.pending_events.push(EditorEvent::SearchChanged);
         self.emit_diff(before);
-        matches.len()
+        replaced
     }
 
     // ------------------------------------------------------------- completion
@@ -2109,6 +2796,7 @@ impl CodeEditorState {
             text: self.text.clone(),
             cursor: self.cursor,
             anchor: self.anchor,
+            extra_cursors: self.extra_cursors.clone(),
         });
         if self.undo_stack.len() > MAX_UNDO {
             self.undo_stack.remove(0);
@@ -2120,11 +2808,17 @@ impl CodeEditorState {
         self.text = snapshot.text;
         self.cursor = snapshot.cursor.min(self.char_len);
         self.anchor = snapshot.anchor.map(|a| a.min(self.char_len));
+        self.extra_cursors = snapshot.extra_cursors;
         self.preferred_col = None;
         self.revision = self.revision.wrapping_add(1);
         self.recompute_lines();
         self.cursor = self.cursor.min(self.char_len);
         self.anchor = self.anchor.map(|a| a.min(self.char_len));
+        for cursor in &mut self.extra_cursors {
+            cursor.cursor = cursor.cursor.min(self.char_len);
+            cursor.anchor = cursor.anchor.map(|a| a.min(self.char_len));
+        }
+        self.normalize_extra_cursors();
         self.needs_language_refresh = true;
         self.completion = None;
         self.signature = None;
@@ -2157,21 +2851,8 @@ impl CodeEditorState {
 
     fn insert_with_kind(&mut self, text: &str, kind: EditKind) -> bool {
         let insert = normalize_text(text);
-        let (sel_start, sel_end) = self.selection().unwrap_or((self.cursor, self.cursor));
-        if insert.is_empty() && sel_start == sel_end {
-            return false;
-        }
-        self.begin_edit(kind);
-        let start_b = char_to_byte(&self.text, sel_start);
-        let end_b = char_to_byte(&self.text, sel_end);
-        self.text.replace_range(start_b..end_b, &insert);
-        let inserted = insert.chars().count();
-        self.cursor = sel_start + inserted;
-        self.anchor = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.recompute_lines();
-        self.finish_edit();
-        true
+        let specs = self.insert_specs(&insert, insert.chars().count());
+        self.apply_cursor_edit_specs(specs, kind)
     }
 
     fn replace_range_with_kind(
@@ -2188,6 +2869,7 @@ impl CodeEditorState {
             return false;
         }
         self.begin_edit(kind);
+        self.extra_cursors.clear();
         let start_b = char_to_byte(&self.text, start);
         let end_b = char_to_byte(&self.text, end);
         self.text.replace_range(start_b..end_b, &insert);
@@ -2201,19 +2883,28 @@ impl CodeEditorState {
     }
 
     fn delete_selection_with_kind(&mut self, kind: EditKind) -> bool {
-        let Some((start, end)) = self.selection() else {
+        let states = self.cursor_states_ordered();
+        if !states.iter().any(|c| c.selection().is_some()) {
             return false;
-        };
-        self.begin_edit(kind);
-        let start_b = char_to_byte(&self.text, start);
-        let end_b = char_to_byte(&self.text, end);
-        self.text.replace_range(start_b..end_b, "");
-        self.cursor = start;
-        self.anchor = None;
-        self.revision = self.revision.wrapping_add(1);
-        self.recompute_lines();
-        self.finish_edit();
-        true
+        }
+        let specs: Vec<CursorEditSpec> = states
+            .into_iter()
+            .enumerate()
+            .map(|(owner, c)| {
+                if let Some((start, end)) = c.selection() {
+                    CursorEditSpec {
+                        owner,
+                        start,
+                        end,
+                        insert: String::new(),
+                        caret_offset: 0,
+                    }
+                } else {
+                    Self::passive_spec(c.cursor, owner)
+                }
+            })
+            .collect();
+        self.apply_cursor_edit_specs(specs, kind)
     }
 
     fn refresh_language_internal(&mut self, lang: &dyn CodeLanguage, explicit: bool) {
@@ -2296,18 +2987,46 @@ impl CodeEditorState {
     }
 
     fn recompute_search(&mut self) {
-        let query: Vec<char> = self.search.query.text().chars().collect();
-        let matches = if query.is_empty() {
-            Vec::new()
+        if self.search.options.regex {
+            let pattern = self.search.query.text().to_string();
+            if pattern.is_empty() {
+                self.search.regex_error = None;
+                self.search.matches.clear();
+                self.search.captures.clear();
+                self.search.current = None;
+                return;
+            }
+            match CompiledRegex::compile(&pattern, self.search.options.case_sensitive) {
+                Ok(regex) => {
+                    let chars: Vec<char> = self.text.chars().collect();
+                    let (matches, captures) =
+                        regex.find_all(&chars, self.search.options.whole_word);
+                    self.search.regex_error = None;
+                    self.search.matches = matches;
+                    self.search.captures = captures;
+                }
+                Err(err) => {
+                    // Preserve the previous valid matches/current selection.
+                    self.search.regex_error = Some(err);
+                    return;
+                }
+            }
         } else {
-            find_matches(
-                &self.text,
-                &query,
-                self.search.options.case_sensitive,
-                self.search.options.whole_word,
-            )
-        };
-        self.search.matches = matches;
+            self.search.regex_error = None;
+            let query: Vec<char> = self.search.query.text().chars().collect();
+            let matches = if query.is_empty() {
+                Vec::new()
+            } else {
+                find_matches(
+                    &self.text,
+                    &query,
+                    self.search.options.case_sensitive,
+                    self.search.options.whole_word,
+                )
+            };
+            self.search.matches = matches;
+            self.search.captures = vec![Vec::new(); self.search.matches.len()];
+        }
         if self.search.matches.is_empty() {
             self.search.current = None;
         } else {
@@ -2328,6 +3047,7 @@ impl CodeEditorState {
         self.search.current = Some(index);
         self.anchor = Some(m.start);
         self.cursor = m.end;
+        self.extra_cursors.clear();
         self.preferred_col = None;
         self.last_edit = None;
         self.needs_language_refresh = true;
@@ -2418,19 +3138,23 @@ impl CodeEditorState {
             return;
         }
         self.scroll_to_cursor = false;
-        let cursor_line = self.cursor().line as usize - 1;
-        let visible = self.visible_lines_with();
-        if let Some(idx) = visible.iter().position(|&line| line == cursor_line)
+        let rows = self.visual_rows_current();
+        let row_idx = self
+            .visual_location_in_rows(&rows, self.cursor)
+            .map(|(r, _)| r);
+        if let Some(idx) = row_idx
             && self.viewport_rows > 0
         {
-            let rows = self.viewport_rows as usize;
+            let rows_h = self.viewport_rows as usize;
             if idx < self.scroll_row {
                 self.scroll_row = idx;
-            } else if idx >= self.scroll_row + rows {
-                self.scroll_row = idx + 1 - rows;
+            } else if idx >= self.scroll_row + rows_h {
+                self.scroll_row = idx + 1 - rows_h;
             }
         }
-        if self.viewport_cols > 0 {
+        if self.options.soft_wrap {
+            self.scroll_col = 0;
+        } else if self.viewport_cols > 0 {
             let cursor_col = self.display_col_at_cursor();
             let cols = self.viewport_cols;
             if cursor_col < self.scroll_col {
@@ -2439,6 +3163,120 @@ impl CodeEditorState {
                 self.scroll_col = cursor_col.saturating_add(1).saturating_sub(cols);
             }
         }
+    }
+
+    fn effective_wrap_width(&self) -> u16 {
+        if self.options.soft_wrap && self.viewport_cols > 0 {
+            self.viewport_cols
+        } else {
+            0
+        }
+    }
+
+    fn visual_rows_with_width(&self, visible: &[usize], wrap_width: u16) -> Vec<VisualRow> {
+        let width = if self.options.soft_wrap && wrap_width > 0 {
+            wrap_width
+        } else {
+            0
+        };
+        let mut out = Vec::new();
+        for &line_idx in visible {
+            let (start, end) = self.line_bounds(line_idx);
+            let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
+            let segs = line_segments(&chars, width, self.options.tab_width);
+            let count = segs.len();
+            for (seg_idx, (seg_start, seg_end)) in segs.into_iter().enumerate() {
+                out.push(VisualRow {
+                    line_idx,
+                    seg_start,
+                    seg_end,
+                    seg_idx,
+                    seg_count: count,
+                });
+            }
+        }
+        out
+    }
+
+    fn visual_rows_current(&self) -> Vec<VisualRow> {
+        let visible = self.visible_lines_with();
+        self.visual_rows_with_width(&visible, self.effective_wrap_width())
+    }
+
+    /// Map a document char index to `(visual_row_index, local_display_col)`
+    /// in `rows`, using visual-row-local tab stops.
+    fn visual_location_in_rows(&self, rows: &[VisualRow], index: usize) -> Option<(usize, u16)> {
+        let index = index.min(self.char_len);
+        let line_idx = self.line_col_at(index).line as usize - 1;
+        let (line_start, line_end) = self.line_bounds(line_idx);
+        let line_len = line_end.saturating_sub(line_start);
+        let offset = index.saturating_sub(line_start).min(line_len);
+        let chars: Vec<char> = self.text.chars().skip(line_start).take(line_len).collect();
+        let mut last = None;
+        for (ri, row) in rows.iter().enumerate() {
+            if row.line_idx != line_idx {
+                continue;
+            }
+            let seg_end = row.seg_end.min(chars.len());
+            let seg_start = row.seg_start.min(seg_end);
+            let seg_chars = &chars[seg_start..seg_end];
+            let local_off = offset.saturating_sub(seg_start).min(seg_chars.len());
+            let col = display_col_of_prefix(seg_chars, local_off, self.options.tab_width);
+            last = Some((ri, col));
+            if offset < row.seg_end || (offset == row.seg_end && row.seg_idx + 1 == row.seg_count) {
+                return Some((ri, col));
+            }
+        }
+        last
+    }
+
+    fn cursor_screen_rect_for_index(
+        &self,
+        layout: &EditorLayout,
+        rows: &[VisualRow],
+        index: usize,
+    ) -> Rect {
+        let area = layout.code_area;
+        if area.is_empty() {
+            return Rect::default();
+        }
+        let Some((row_idx, col)) = self.visual_location_in_rows(rows, index) else {
+            return Rect::default();
+        };
+        if row_idx < self.scroll_row || row_idx >= self.scroll_row + area.h as usize {
+            return Rect::default();
+        }
+        let soft = self.options.soft_wrap;
+        let rel_col = if soft {
+            col.min(area.w.saturating_sub(1))
+        } else {
+            if col < self.scroll_col || col >= self.scroll_col.saturating_add(area.w) {
+                return Rect::default();
+            }
+            col.saturating_sub(self.scroll_col)
+        };
+        if rel_col >= area.w {
+            return Rect::default();
+        }
+        let x = area.x + rel_col;
+        let y = area.y + (row_idx - self.scroll_row) as u16;
+        Rect::new(x, y, 1, 1)
+    }
+
+    fn cursor_local_display_col(&self) -> u16 {
+        let rows = self.visual_rows_current();
+        self.visual_location_in_rows(&rows, self.cursor)
+            .map(|(_, col)| col)
+            .unwrap_or_else(|| self.display_col_at_cursor())
+    }
+
+    /// Map a document char index to `(visual_row_index, local_display_col)`
+    /// relative to the current viewport; useful for host overlays.
+    pub fn cursor_screen_rect_at(&self, rect: Rect, index: usize) -> Rect {
+        let layout = self.layout(rect);
+        let visible = self.visible_lines_with();
+        let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
+        self.cursor_screen_rect_for_index(&layout, &rows, index)
     }
 
     fn display_col_at_cursor(&self) -> u16 {
@@ -2502,6 +3340,744 @@ fn find_matches(
     out
 }
 
+fn draw_cursor_cell(view: &mut View<'_>, rect: Rect, cursor_style: Style) {
+    if rect.is_empty() {
+        return;
+    }
+    let abs_x = view.abs_rect().x + rect.x;
+    let abs_y = view.abs_rect().y + rect.y;
+    let cell = view.buf.cell(abs_x, abs_y);
+    let ch = if cell.ch == '\0' || cell.ch == ' ' {
+        ' '
+    } else {
+        cell.ch
+    };
+    let mut s = String::new();
+    s.push(ch);
+    view.print(rect.x, rect.y, &s, cursor_style);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClassItem {
+    Range(char, char),
+    Digit,
+    NotDigit,
+    Word,
+    NotWord,
+    Space,
+    NotSpace,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CharClass {
+    negated: bool,
+    items: Vec<ClassItem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RepeatKind {
+    Star,
+    Plus,
+    Optional,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RegexAst {
+    Empty,
+    Char(char),
+    Dot,
+    Class(CharClass),
+    AnchorStart,
+    AnchorEnd,
+    Seq(Vec<RegexAst>),
+    Alt(Vec<RegexAst>),
+    Repeat {
+        node: Box<RegexAst>,
+        kind: RepeatKind,
+        greedy: bool,
+    },
+    Group {
+        index: Option<usize>,
+        node: Box<RegexAst>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Inst {
+    Char(char),
+    Dot,
+    Class(CharClass),
+    AnchorStart,
+    AnchorEnd,
+    Split(usize, usize),
+    Jump(usize),
+    Save(usize),
+    Match,
+}
+
+struct RegexParser {
+    chars: Vec<char>,
+    pos: usize,
+    groups: usize,
+}
+
+impl RegexParser {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    fn next(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += 1;
+        Some(c)
+    }
+
+    fn parse_alt(&mut self) -> Result<RegexAst, String> {
+        let mut alts = vec![self.parse_seq()?];
+        while self.peek() == Some('|') {
+            self.pos += 1;
+            alts.push(self.parse_seq()?);
+        }
+        if alts.len() == 1 {
+            Ok(alts.pop().unwrap())
+        } else {
+            Ok(RegexAst::Alt(alts))
+        }
+    }
+
+    fn parse_seq(&mut self) -> Result<RegexAst, String> {
+        let mut parts = Vec::new();
+        while let Some(c) = self.peek() {
+            if c == ')' || c == '|' {
+                break;
+            }
+            let atom = self.parse_atom()?;
+            parts.push(self.parse_quantifier(atom)?);
+        }
+        if parts.is_empty() {
+            Ok(RegexAst::Empty)
+        } else if parts.len() == 1 {
+            Ok(parts.pop().unwrap())
+        } else {
+            Ok(RegexAst::Seq(parts))
+        }
+    }
+
+    fn parse_quantifier(&mut self, atom: RegexAst) -> Result<RegexAst, String> {
+        let kind = match self.peek() {
+            Some('*') => RepeatKind::Star,
+            Some('+') => RepeatKind::Plus,
+            Some('?') => RepeatKind::Optional,
+            _ => return Ok(atom),
+        };
+        self.pos += 1;
+        let greedy = if self.peek() == Some('?') && !matches!(atom, RegexAst::Empty) {
+            self.pos += 1;
+            false
+        } else {
+            true
+        };
+        if matches!(self.peek(), Some('*' | '+' | '?')) {
+            return Err("multiple quantifiers".into());
+        }
+        Ok(RegexAst::Repeat {
+            node: Box::new(atom),
+            kind,
+            greedy,
+        })
+    }
+
+    fn parse_atom(&mut self) -> Result<RegexAst, String> {
+        let c = self
+            .next()
+            .ok_or_else(|| "unexpected end of pattern".to_string())?;
+        match c {
+            '(' => {
+                if self.peek() == Some('?') {
+                    self.pos += 1;
+                    match self.next() {
+                        Some(':') => {
+                            let node = self.parse_alt()?;
+                            if self.next() != Some(')') {
+                                return Err("unclosed group".into());
+                            }
+                            Ok(RegexAst::Group {
+                                index: None,
+                                node: Box::new(node),
+                            })
+                        }
+                        Some(other) => Err(format!("unsupported group syntax '(?{other}'")),
+                        None => Err("unclosed group".into()),
+                    }
+                } else {
+                    self.groups += 1;
+                    let index = self.groups;
+                    let node = self.parse_alt()?;
+                    if self.next() != Some(')') {
+                        return Err("unclosed group".into());
+                    }
+                    Ok(RegexAst::Group {
+                        index: Some(index),
+                        node: Box::new(node),
+                    })
+                }
+            }
+            '[' => Ok(RegexAst::Class(self.parse_class()?)),
+            '.' => Ok(RegexAst::Dot),
+            '^' => Ok(RegexAst::AnchorStart),
+            '$' => Ok(RegexAst::AnchorEnd),
+            '\\' => self.parse_escape_atom(),
+            '*' | '+' | '?' => Err("dangling quantifier".into()),
+            ')' => Err("unmatched ')'".into()),
+            other => Ok(RegexAst::Char(other)),
+        }
+    }
+
+    fn parse_escape_atom(&mut self) -> Result<RegexAst, String> {
+        let c = self
+            .next()
+            .ok_or_else(|| "trailing backslash".to_string())?;
+        match c {
+            'd' => Ok(RegexAst::Class(CharClass {
+                negated: false,
+                items: vec![ClassItem::Digit],
+            })),
+            'D' => Ok(RegexAst::Class(CharClass {
+                negated: false,
+                items: vec![ClassItem::NotDigit],
+            })),
+            'w' => Ok(RegexAst::Class(CharClass {
+                negated: false,
+                items: vec![ClassItem::Word],
+            })),
+            'W' => Ok(RegexAst::Class(CharClass {
+                negated: false,
+                items: vec![ClassItem::NotWord],
+            })),
+            's' => Ok(RegexAst::Class(CharClass {
+                negated: false,
+                items: vec![ClassItem::Space],
+            })),
+            'S' => Ok(RegexAst::Class(CharClass {
+                negated: false,
+                items: vec![ClassItem::NotSpace],
+            })),
+            'n' => Ok(RegexAst::Char('\n')),
+            'r' => Ok(RegexAst::Char('\r')),
+            't' => Ok(RegexAst::Char('\t')),
+            '1'..='9' => Err("backreferences are not supported".into()),
+            other => Ok(RegexAst::Char(other)),
+        }
+    }
+
+    fn parse_class_escape(&mut self) -> Result<ClassItem, String> {
+        let c = self
+            .next()
+            .ok_or_else(|| "unclosed character class".to_string())?;
+        Ok(match c {
+            'd' => ClassItem::Digit,
+            'D' => ClassItem::NotDigit,
+            'w' => ClassItem::Word,
+            'W' => ClassItem::NotWord,
+            's' => ClassItem::Space,
+            'S' => ClassItem::NotSpace,
+            'n' => ClassItem::Range('\n', '\n'),
+            'r' => ClassItem::Range('\r', '\r'),
+            't' => ClassItem::Range('\t', '\t'),
+            other => ClassItem::Range(other, other),
+        })
+    }
+
+    fn parse_class(&mut self) -> Result<CharClass, String> {
+        let mut negated = false;
+        if self.peek() == Some('^') {
+            negated = true;
+            self.pos += 1;
+        }
+        let mut items = Vec::new();
+        let mut first = true;
+        loop {
+            let c = self
+                .next()
+                .ok_or_else(|| "unclosed character class".to_string())?;
+            if c == ']' && !first {
+                break;
+            }
+            first = false;
+            if c == '\\' {
+                items.push(self.parse_class_escape()?);
+                continue;
+            }
+            if self.peek() == Some('-') && self.chars.get(self.pos + 1).is_some_and(|&n| n != ']') {
+                self.pos += 1;
+                let end_raw = self
+                    .next()
+                    .ok_or_else(|| "unclosed character class".to_string())?;
+                let end = if end_raw == '\\' {
+                    match self
+                        .next()
+                        .ok_or_else(|| "unclosed character class".to_string())?
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        other => other,
+                    }
+                } else {
+                    end_raw
+                };
+                if end < c {
+                    return Err("invalid character range".into());
+                }
+                items.push(ClassItem::Range(c, end));
+            } else {
+                items.push(ClassItem::Range(c, c));
+            }
+        }
+        if items.is_empty() {
+            return Err("empty character class".into());
+        }
+        Ok(CharClass { negated, items })
+    }
+}
+
+fn emit_regex_ast(ast: &RegexAst, prog: &mut Vec<Inst>) {
+    match ast {
+        RegexAst::Empty => {}
+        RegexAst::Char(c) => prog.push(Inst::Char(*c)),
+        RegexAst::Dot => prog.push(Inst::Dot),
+        RegexAst::Class(class) => prog.push(Inst::Class(class.clone())),
+        RegexAst::AnchorStart => prog.push(Inst::AnchorStart),
+        RegexAst::AnchorEnd => prog.push(Inst::AnchorEnd),
+        RegexAst::Seq(parts) => {
+            for part in parts {
+                emit_regex_ast(part, prog);
+            }
+        }
+        RegexAst::Alt(alts) => {
+            if alts.len() == 1 {
+                emit_regex_ast(&alts[0], prog);
+                return;
+            }
+            let mut jumps = Vec::new();
+            for (i, alt) in alts.iter().enumerate() {
+                if i + 1 < alts.len() {
+                    let split = prog.len();
+                    prog.push(Inst::Split(0, 0));
+                    let body = prog.len();
+                    emit_regex_ast(alt, prog);
+                    let jump = prog.len();
+                    prog.push(Inst::Jump(0));
+                    let next = prog.len();
+                    prog[split] = Inst::Split(body, next);
+                    jumps.push(jump);
+                } else {
+                    emit_regex_ast(alt, prog);
+                }
+            }
+            let end = prog.len();
+            for jump in jumps {
+                if let Inst::Jump(target) = &mut prog[jump] {
+                    *target = end;
+                }
+            }
+        }
+        RegexAst::Repeat { node, kind, greedy } => match kind {
+            RepeatKind::Star => {
+                let split = prog.len();
+                prog.push(Inst::Split(0, 0));
+                let body = prog.len();
+                emit_regex_ast(node, prog);
+                prog.push(Inst::Jump(split));
+                let after = prog.len();
+                prog[split] = if *greedy {
+                    Inst::Split(body, after)
+                } else {
+                    Inst::Split(after, body)
+                };
+            }
+            RepeatKind::Plus => {
+                let body = prog.len();
+                emit_regex_ast(node, prog);
+                let split = prog.len();
+                prog.push(Inst::Split(0, 0));
+                let after = prog.len();
+                prog[split] = if *greedy {
+                    Inst::Split(body, after)
+                } else {
+                    Inst::Split(after, body)
+                };
+            }
+            RepeatKind::Optional => {
+                let split = prog.len();
+                prog.push(Inst::Split(0, 0));
+                let body = prog.len();
+                emit_regex_ast(node, prog);
+                let after = prog.len();
+                prog[split] = if *greedy {
+                    Inst::Split(body, after)
+                } else {
+                    Inst::Split(after, body)
+                };
+            }
+        },
+        RegexAst::Group { index, node } => {
+            if let Some(index) = index {
+                prog.push(Inst::Save(2 * index));
+                emit_regex_ast(node, prog);
+                prog.push(Inst::Save(2 * index + 1));
+            } else {
+                emit_regex_ast(node, prog);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompiledRegex {
+    prog: Vec<Inst>,
+    groups: usize,
+    case_sensitive: bool,
+}
+
+#[derive(Clone)]
+struct VmThread {
+    pc: usize,
+    caps: Vec<Option<usize>>,
+}
+
+impl CompiledRegex {
+    fn compile(pattern: &str, case_sensitive: bool) -> Result<Self, String> {
+        if pattern.is_empty() {
+            return Ok(Self {
+                prog: vec![Inst::Save(0), Inst::Save(1), Inst::Match],
+                groups: 0,
+                case_sensitive,
+            });
+        }
+        let mut parser = RegexParser {
+            chars: pattern.chars().collect(),
+            pos: 0,
+            groups: 0,
+        };
+        let ast = parser.parse_alt()?;
+        if parser.pos < parser.chars.len() {
+            return Err("unmatched ')'".into());
+        }
+        let groups = parser.groups;
+        let mut prog = Vec::new();
+        prog.push(Inst::Save(0));
+        emit_regex_ast(&ast, &mut prog);
+        prog.push(Inst::Save(1));
+        prog.push(Inst::Match);
+        Ok(Self {
+            prog,
+            groups,
+            case_sensitive,
+        })
+    }
+
+    fn char_eq(&self, a: char, b: char) -> bool {
+        if self.case_sensitive {
+            a == b
+        } else {
+            chars_eq_ignore_case(a, b)
+        }
+    }
+
+    fn char_in_range(&self, ch: char, start: char, end: char) -> bool {
+        if ch >= start && ch <= end {
+            return true;
+        }
+        if self.case_sensitive {
+            return false;
+        }
+        for lower in ch.to_lowercase() {
+            if lower >= start && lower <= end {
+                return true;
+            }
+        }
+        for upper in ch.to_uppercase() {
+            if upper >= start && upper <= end {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn class_matches(&self, class: &CharClass, ch: char) -> bool {
+        let hit = class.items.iter().any(|item| match item {
+            ClassItem::Range(a, b) => self.char_in_range(ch, *a, *b),
+            ClassItem::Digit => ch.is_ascii_digit(),
+            ClassItem::NotDigit => !ch.is_ascii_digit(),
+            ClassItem::Word => is_word_char(ch),
+            ClassItem::NotWord => !is_word_char(ch),
+            ClassItem::Space => ch.is_whitespace(),
+            ClassItem::NotSpace => !ch.is_whitespace(),
+        });
+        if class.negated { !hit } else { hit }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_thread(
+        &self,
+        list: &mut Vec<VmThread>,
+        pc: usize,
+        mut caps: Vec<Option<usize>>,
+        pos: usize,
+        chars: &[char],
+        seen: &mut [u32],
+        generation: u32,
+    ) {
+        if pc >= self.prog.len() || seen[pc] == generation {
+            return;
+        }
+        seen[pc] = generation;
+        match &self.prog[pc] {
+            Inst::Jump(target) => {
+                self.add_thread(list, *target, caps, pos, chars, seen, generation);
+            }
+            Inst::Split(a, b) => {
+                self.add_thread(list, *a, caps.clone(), pos, chars, seen, generation);
+                self.add_thread(list, *b, caps, pos, chars, seen, generation);
+            }
+            Inst::Save(slot) => {
+                if *slot < caps.len() {
+                    caps[*slot] = Some(pos);
+                }
+                self.add_thread(list, pc + 1, caps, pos, chars, seen, generation);
+            }
+            Inst::AnchorStart => {
+                if pos == 0 || chars.get(pos.saturating_sub(1)) == Some(&'\n') {
+                    self.add_thread(list, pc + 1, caps, pos, chars, seen, generation);
+                }
+            }
+            Inst::AnchorEnd => {
+                if pos == chars.len() || chars.get(pos) == Some(&'\n') {
+                    self.add_thread(list, pc + 1, caps, pos, chars, seen, generation);
+                }
+            }
+            _ => list.push(VmThread { pc, caps }),
+        }
+    }
+
+    fn find_from(&self, chars: &[char], from: usize) -> Option<Vec<Option<usize>>> {
+        let n = chars.len();
+        if from > n {
+            return None;
+        }
+        let slots = 2 * (self.groups + 1);
+        let mut clist: Vec<VmThread> = Vec::new();
+        let mut nlist: Vec<VmThread> = Vec::new();
+        let mut matched: Option<Vec<Option<usize>>> = None;
+        let mut seen = vec![0u32; self.prog.len()];
+        let mut generation = 0u32;
+        let mut pos = from;
+        loop {
+            if matched.is_none() {
+                generation = generation.wrapping_add(1);
+                if generation == 0 {
+                    seen.fill(0);
+                    generation = 1;
+                }
+                for thread in &clist {
+                    seen[thread.pc] = generation;
+                }
+                let mut caps = vec![None; slots];
+                if !caps.is_empty() {
+                    caps[0] = Some(pos);
+                }
+                self.add_thread(&mut clist, 0, caps, pos, chars, &mut seen, generation);
+            }
+            generation = generation.wrapping_add(1);
+            if generation == 0 {
+                seen.fill(0);
+                generation = 1;
+            }
+            let current = std::mem::take(&mut clist);
+            let mut cut = false;
+            for thread in current {
+                if cut {
+                    continue;
+                }
+                match &self.prog[thread.pc] {
+                    Inst::Match => {
+                        matched = Some(thread.caps);
+                        cut = true;
+                    }
+                    Inst::Char(expected) => {
+                        if pos < n && self.char_eq(chars[pos], *expected) {
+                            self.add_thread(
+                                &mut nlist,
+                                thread.pc + 1,
+                                thread.caps,
+                                pos + 1,
+                                chars,
+                                &mut seen,
+                                generation,
+                            );
+                        }
+                    }
+                    Inst::Dot => {
+                        if pos < n && chars[pos] != '\n' {
+                            self.add_thread(
+                                &mut nlist,
+                                thread.pc + 1,
+                                thread.caps,
+                                pos + 1,
+                                chars,
+                                &mut seen,
+                                generation,
+                            );
+                        }
+                    }
+                    Inst::Class(class) if pos < n && self.class_matches(class, chars[pos]) => {
+                        self.add_thread(
+                            &mut nlist,
+                            thread.pc + 1,
+                            thread.caps,
+                            pos + 1,
+                            chars,
+                            &mut seen,
+                            generation,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            if pos >= n {
+                break;
+            }
+            if nlist.is_empty() {
+                if matched.is_some() {
+                    break;
+                }
+                pos += 1;
+                continue;
+            }
+            clist = std::mem::take(&mut nlist);
+            pos += 1;
+        }
+        matched
+    }
+
+    fn find_all(&self, chars: &[char], whole_word: bool) -> (Vec<SearchMatch>, MatchCaptures) {
+        let mut matches = Vec::new();
+        let mut captures = Vec::new();
+        let mut start = 0usize;
+        while start <= chars.len() {
+            let Some(caps) = self.find_from(chars, start) else {
+                break;
+            };
+            let s = caps.first().and_then(|v| *v).unwrap_or(start);
+            let e = caps.get(1).and_then(|v| *v).unwrap_or(s);
+            let word_ok = !whole_word
+                || (s <= e
+                    && (s == 0 || !is_word_char(chars[s - 1]))
+                    && (e >= chars.len() || !is_word_char(chars[e])));
+            if word_ok {
+                let mut cap_pairs = Vec::with_capacity(self.groups + 1);
+                for group in 0..=self.groups {
+                    let a = caps.get(2 * group).and_then(|v| *v);
+                    let b = caps.get(2 * group + 1).and_then(|v| *v);
+                    cap_pairs.push(match (a, b) {
+                        (Some(a), Some(b)) if a <= b => Some((a, b)),
+                        _ => None,
+                    });
+                }
+                matches.push(SearchMatch { start: s, end: e });
+                captures.push(cap_pairs);
+                if e > s {
+                    start = e;
+                } else if e < chars.len() {
+                    start = e + 1;
+                } else {
+                    break;
+                }
+            } else if s < chars.len() {
+                start = s + 1;
+            } else {
+                break;
+            }
+        }
+        (matches, captures)
+    }
+}
+
+fn expand_replacement(
+    template: &str,
+    captures: &[Option<(usize, usize)>],
+    chars: &[char],
+) -> String {
+    let mut out = String::new();
+    let chars_t: Vec<char> = template.chars().collect();
+    let mut i = 0usize;
+    let group_text = |index: usize| -> String {
+        captures
+            .get(index)
+            .and_then(|v| *v)
+            .map(|(a, b)| {
+                let a = a.min(chars.len());
+                let b = b.min(chars.len()).max(a);
+                chars[a..b].iter().collect()
+            })
+            .unwrap_or_default()
+    };
+    while i < chars_t.len() {
+        let c = chars_t[i];
+        if c != '$' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if i + 1 >= chars_t.len() {
+            out.push('$');
+            break;
+        }
+        let n = chars_t[i + 1];
+        if n == '$' {
+            out.push('$');
+            i += 2;
+        } else if n == '&' {
+            out.push_str(&group_text(0));
+            i += 2;
+        } else if n.is_ascii_digit() {
+            let mut j = i + 1;
+            let mut idx = 0usize;
+            while j < chars_t.len() && chars_t[j].is_ascii_digit() {
+                idx = idx
+                    .saturating_mul(10)
+                    .saturating_add(chars_t[j] as usize - '0' as usize);
+                j += 1;
+            }
+            out.push_str(&group_text(idx));
+            i = j;
+        } else if n == '{' {
+            let mut j = i + 2;
+            let mut idx = 0usize;
+            let mut digits = 0usize;
+            while j < chars_t.len() && chars_t[j].is_ascii_digit() {
+                idx = idx
+                    .saturating_mul(10)
+                    .saturating_add(chars_t[j] as usize - '0' as usize);
+                digits += 1;
+                j += 1;
+            }
+            if digits > 0 && chars_t.get(j) == Some(&'}') {
+                out.push_str(&group_text(idx));
+                i = j + 1;
+            } else {
+                out.push('$');
+                i += 1;
+            }
+        } else {
+            out.push('$');
+            i += 1;
+        }
+    }
+    out
+}
+
 fn merge_overlay(base: Style, overlay: Style) -> Style {
     let mut out = base;
     if !overlay.fg.is_reset() {
@@ -2523,6 +4099,7 @@ fn merge_overlay(base: Style, overlay: Style) -> Style {
 impl CodeEditorState {
     fn move_to(&mut self, index: usize, extend: bool) {
         let index = index.min(self.char_len);
+        self.extra_cursors.clear();
         if extend {
             if self.anchor.is_none() {
                 self.anchor = Some(self.cursor);
@@ -2541,6 +4118,7 @@ impl CodeEditorState {
         if let Some((start, _)) = self.selection() {
             self.anchor = None;
             self.cursor = start;
+            self.extra_cursors.clear();
             self.preferred_col = None;
             self.last_edit = None;
             self.needs_language_refresh = true;
@@ -2554,6 +4132,7 @@ impl CodeEditorState {
         if let Some((_, end)) = self.selection() {
             self.anchor = None;
             self.cursor = end;
+            self.extra_cursors.clear();
             self.preferred_col = None;
             self.last_edit = None;
             self.needs_language_refresh = true;
@@ -2626,21 +4205,31 @@ impl CodeEditorState {
     }
 
     fn move_vertical(&mut self, delta: i32, extend: bool) {
-        let pos = self.cursor();
-        let current_line = pos.line as usize - 1;
-        let target_line =
-            (current_line as i32 + delta).clamp(0, self.line_count() as i32 - 1) as usize;
-        if target_line == current_line {
+        if delta == 0 || self.line_count() == 0 {
             return;
         }
-        let target_col = self
-            .preferred_col
-            .unwrap_or_else(|| self.display_col_at_cursor());
-        let (start, end) = self.line_bounds(target_line);
-        let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
-        let offset = char_offset_for_display_col(&chars, target_col, self.options.tab_width);
-        let index = start + offset;
-        self.move_to(index, extend);
+        let rows = self.visual_rows_current();
+        let Some((row_idx, current_col)) = self.visual_location_in_rows(&rows, self.cursor) else {
+            return;
+        };
+        let target_row = (row_idx as i32 + delta).clamp(0, rows.len() as i32 - 1) as usize;
+        if target_row == row_idx {
+            return;
+        }
+        let target_col = self.preferred_col.unwrap_or(current_col);
+        let row = rows[target_row];
+        let (line_start, line_end) = self.line_bounds(row.line_idx);
+        let chars: Vec<char> = self
+            .text
+            .chars()
+            .skip(line_start)
+            .take(line_end.saturating_sub(line_start))
+            .collect();
+        let seg_end = row.seg_end.min(chars.len());
+        let seg_start = row.seg_start.min(seg_end);
+        let seg_chars = &chars[seg_start..seg_end];
+        let offset = char_offset_for_display_col(seg_chars, target_col, self.options.tab_width);
+        self.move_to(line_start + seg_start + offset, extend);
         self.preferred_col = Some(target_col);
     }
 
@@ -2648,6 +4237,37 @@ impl CodeEditorState {
         if whole_doc {
             self.move_to(0, extend);
             return;
+        }
+        if self.options.soft_wrap {
+            let rows = self.visual_rows_current();
+            if let Some((row_idx, _)) = self.visual_location_in_rows(&rows, self.cursor) {
+                let row = rows[row_idx];
+                let (line_start, line_end) = self.line_bounds(row.line_idx);
+                let chars: Vec<char> = self
+                    .text
+                    .chars()
+                    .skip(line_start)
+                    .take(line_end.saturating_sub(line_start))
+                    .collect();
+                let seg_end = row.seg_end.min(chars.len());
+                let seg_start = row.seg_start.min(seg_end);
+                let seg_chars = &chars[seg_start..seg_end];
+                let first_non_ws = seg_chars
+                    .iter()
+                    .position(|c| !c.is_whitespace())
+                    .unwrap_or(seg_chars.len());
+                let current_off = self
+                    .cursor
+                    .saturating_sub(line_start + seg_start)
+                    .min(seg_chars.len());
+                let target_off = if current_off == first_non_ws {
+                    0
+                } else {
+                    first_non_ws
+                };
+                self.move_to(line_start + seg_start + target_off, extend);
+                return;
+            }
         }
         let pos = self.cursor();
         let line0 = pos.line as usize - 1;
@@ -2670,6 +4290,15 @@ impl CodeEditorState {
         if whole_doc {
             self.move_to(self.char_len, extend);
             return;
+        }
+        if self.options.soft_wrap {
+            let rows = self.visual_rows_current();
+            if let Some((row_idx, _)) = self.visual_location_in_rows(&rows, self.cursor) {
+                let row = rows[row_idx];
+                let (line_start, _) = self.line_bounds(row.line_idx);
+                self.move_to(line_start + row.seg_end, extend);
+                return;
+            }
         }
         let pos = self.cursor();
         let line0 = pos.line as usize - 1;
@@ -2696,6 +4325,47 @@ impl CodeEditorState {
     }
 
     fn backspace_internal(&mut self) -> bool {
+        if !self.extra_cursors.is_empty() {
+            let chars: Vec<char> = self.text.chars().collect();
+            let states = self.cursor_states_ordered();
+            let mut any = false;
+            let specs: Vec<CursorEditSpec> = states
+                .into_iter()
+                .enumerate()
+                .map(|(owner, c)| {
+                    if let Some((start, end)) = c.selection() {
+                        any = true;
+                        CursorEditSpec {
+                            owner,
+                            start,
+                            end,
+                            insert: String::new(),
+                            caret_offset: 0,
+                        }
+                    } else if c.cursor > 0 {
+                        let from = prev_cluster(&chars, c.cursor);
+                        if from < c.cursor {
+                            any = true;
+                            CursorEditSpec {
+                                owner,
+                                start: from,
+                                end: c.cursor,
+                                insert: String::new(),
+                                caret_offset: 0,
+                            }
+                        } else {
+                            Self::passive_spec(c.cursor, owner)
+                        }
+                    } else {
+                        Self::passive_spec(c.cursor, owner)
+                    }
+                })
+                .collect();
+            if !any {
+                return false;
+            }
+            return self.apply_cursor_edit_specs(specs, EditKind::Backspace);
+        }
         if self.delete_selection_with_kind(EditKind::Backspace) {
             return true;
         }
@@ -2739,6 +4409,48 @@ impl CodeEditorState {
     }
 
     fn delete_internal(&mut self) -> bool {
+        if !self.extra_cursors.is_empty() {
+            let chars: Vec<char> = self.text.chars().collect();
+            let len = chars.len();
+            let states = self.cursor_states_ordered();
+            let mut any = false;
+            let specs: Vec<CursorEditSpec> = states
+                .into_iter()
+                .enumerate()
+                .map(|(owner, c)| {
+                    if let Some((start, end)) = c.selection() {
+                        any = true;
+                        CursorEditSpec {
+                            owner,
+                            start,
+                            end,
+                            insert: String::new(),
+                            caret_offset: 0,
+                        }
+                    } else if c.cursor < len {
+                        any = true;
+                        let to = if chars[c.cursor] == '\n' {
+                            c.cursor + 1
+                        } else {
+                            next_cluster(&chars, c.cursor)
+                        };
+                        CursorEditSpec {
+                            owner,
+                            start: c.cursor,
+                            end: to,
+                            insert: String::new(),
+                            caret_offset: 0,
+                        }
+                    } else {
+                        Self::passive_spec(c.cursor, owner)
+                    }
+                })
+                .collect();
+            if !any {
+                return false;
+            }
+            return self.apply_cursor_edit_specs(specs, EditKind::Delete);
+        }
         if self.delete_selection_with_kind(EditKind::Delete) {
             return true;
         }
@@ -2755,40 +4467,71 @@ impl CodeEditorState {
     }
 
     fn delete_word(&mut self, direction: i32) -> bool {
-        if self.delete_selection_with_kind(EditKind::Other) {
-            return true;
-        }
         let chars: Vec<char> = self.text.chars().collect();
         let len = chars.len();
-        let mut i = self.cursor.min(len);
-        if direction > 0 {
-            if i >= len {
-                return false;
-            }
-            while i < len && !is_word_char(chars[i]) {
-                i += 1;
-            }
-            while i < len && is_word_char(chars[i]) {
-                i += 1;
-            }
-            self.delete_range_with_kind(self.cursor, i, EditKind::Other)
-        } else {
-            if i == 0 {
-                return false;
-            }
-            while i > 0 && !is_word_char(chars[i - 1]) {
-                i -= 1;
-            }
-            while i > 0 && is_word_char(chars[i - 1]) {
-                i -= 1;
-            }
-            self.delete_range_with_kind(i, self.cursor, EditKind::Other)
+        let states = self.cursor_states_ordered();
+        let mut any = false;
+        let specs: Vec<CursorEditSpec> = states
+            .into_iter()
+            .enumerate()
+            .map(|(owner, c)| {
+                if let Some((start, end)) = c.selection() {
+                    any = true;
+                    return CursorEditSpec {
+                        owner,
+                        start,
+                        end,
+                        insert: String::new(),
+                        caret_offset: 0,
+                    };
+                }
+                let mut i = c.cursor.min(len);
+                let mut range = None;
+                if direction > 0 {
+                    if i < len {
+                        while i < len && !is_word_char(chars[i]) {
+                            i += 1;
+                        }
+                        while i < len && is_word_char(chars[i]) {
+                            i += 1;
+                        }
+                        if i > c.cursor {
+                            range = Some((c.cursor, i));
+                        }
+                    }
+                } else if i > 0 {
+                    while i > 0 && !is_word_char(chars[i - 1]) {
+                        i -= 1;
+                    }
+                    while i > 0 && is_word_char(chars[i - 1]) {
+                        i -= 1;
+                    }
+                    if i < c.cursor {
+                        range = Some((i, c.cursor));
+                    }
+                }
+                if let Some((start, end)) = range {
+                    any = true;
+                    CursorEditSpec {
+                        owner,
+                        start,
+                        end,
+                        insert: String::new(),
+                        caret_offset: 0,
+                    }
+                } else {
+                    Self::passive_spec(c.cursor, owner)
+                }
+            })
+            .collect();
+        if !any {
+            return false;
         }
+        self.apply_cursor_edit_specs(specs, EditKind::Other)
     }
 
-    fn insert_newline(&mut self, lang: &dyn CodeLanguage) -> bool {
-        let before = self.marker();
-        let pos = self.cursor();
+    fn indent_text_for_newline(&self, index: usize, lang: &dyn CodeLanguage) -> String {
+        let pos = self.line_col_at(index);
         let line0 = pos.line as usize - 1;
         let (line_start, line_end) = self.line_bounds(line0);
         let line_chars: Vec<char> = self
@@ -2797,7 +4540,7 @@ impl CodeEditorState {
             .skip(line_start)
             .take(line_end - line_start)
             .collect();
-        let cursor_off = self.cursor.saturating_sub(line_start).min(line_chars.len());
+        let cursor_off = index.saturating_sub(line_start).min(line_chars.len());
         let before_cursor = &line_chars[..cursor_off];
         let mut indent = 0usize;
         if self.options.auto_indent {
@@ -2819,16 +4562,43 @@ impl CodeEditorState {
         }
         let mut insert = String::from("\n");
         insert.extend(std::iter::repeat_n(' ', indent));
-        self.insert_with_kind(&insert, EditKind::Other);
-        self.emit_diff(before);
-        true
+        insert
+    }
+
+    fn insert_newline(&mut self, lang: &dyn CodeLanguage) -> bool {
+        let before = self.marker();
+        let states = self.cursor_states_ordered();
+        let specs: Vec<CursorEditSpec> = states
+            .into_iter()
+            .enumerate()
+            .map(|(owner, c)| {
+                let insert = self.indent_text_for_newline(c.cursor, lang);
+                let caret = insert.chars().count();
+                let (start, end) = c.selection().unwrap_or((c.cursor, c.cursor));
+                CursorEditSpec {
+                    owner,
+                    start,
+                    end,
+                    insert,
+                    caret_offset: caret,
+                }
+            })
+            .collect();
+        let changed = self.apply_cursor_edit_specs(specs, EditKind::Other);
+        if changed {
+            self.emit_diff(before);
+        }
+        changed
     }
 
     fn handle_char(&mut self, ch: char, lang: &dyn CodeLanguage) -> bool {
         let before = self.marker();
         let chars: Vec<char> = self.text.chars().collect();
         let next = chars.get(self.cursor).copied();
-        if self.options.auto_close_brackets && self.selection().is_none() {
+        if self.options.auto_close_brackets
+            && self.extra_cursors.is_empty()
+            && self.selection().is_none()
+        {
             if (is_closing_bracket(ch) || ch == '"' || ch == '\'') && next == Some(ch) {
                 self.cursor += 1;
                 self.anchor = None;
@@ -2903,6 +4673,7 @@ impl CodeEditorState {
         let cursor_pos = self.cursor();
         let anchor_pos = self.anchor.map(|a| self.line_col_at(a));
         self.begin_edit(EditKind::Other);
+        self.extra_cursors.clear();
         let mut deltas = vec![0i32; lines.len()];
         for (idx, line) in lines.iter_mut().enumerate().take(last + 1).skip(first) {
             if outdent {
@@ -2949,7 +4720,7 @@ impl CodeEditorState {
             return self.indent_lines(first, last, false);
         }
         let before = self.marker();
-        let col = self.display_col_at_cursor();
+        let col = self.cursor_local_display_col();
         let tab = self.options.tab_width.max(1);
         let width = tab - (col % tab);
         let spaces = " ".repeat(width as usize);
@@ -2991,6 +4762,7 @@ impl CodeEditorState {
         let anchor_pos = self.anchor.map(|a| self.line_col_at(a));
         let mut deltas = vec![0i32; lines.len()];
         self.begin_edit(EditKind::Other);
+        self.extra_cursors.clear();
         for &idx in &non_empty {
             let line = &mut lines[idx];
             let indent = line.chars().take_while(|&c| c == ' ' || c == '\t').count();
@@ -3049,6 +4821,7 @@ impl CodeEditorState {
         let anchor_pos = self.anchor.map(|a| self.line_col_at(a));
         let delta = if up { -1i32 } else { 1i32 };
         self.begin_edit(EditKind::Other);
+        self.extra_cursors.clear();
         self.text = lines.join("\n");
         self.revision = self.revision.wrapping_add(1);
         self.recompute_lines();
@@ -3085,6 +4858,7 @@ impl CodeEditorState {
         let cursor_pos = self.cursor();
         let anchor_pos = self.anchor.map(|a| self.line_col_at(a));
         self.begin_edit(EditKind::Other);
+        self.extra_cursors.clear();
         self.text = lines.join("\n");
         self.revision = self.revision.wrapping_add(1);
         self.recompute_lines();
@@ -3238,6 +5012,33 @@ impl CodeEditorState {
             self.last_activity = ticks;
             return EditorOutcome {
                 handled: true,
+                changed: false,
+            };
+        }
+        if !key.ctrl && !key.alt && key.key == Key::Esc && !self.extra_cursors.is_empty() {
+            self.clear_extra_cursors();
+            self.last_activity = ticks;
+            self.emit_diff(before);
+            return EditorOutcome {
+                handled: true,
+                changed: false,
+            };
+        }
+        if key.ctrl && key.alt && !key.shift && matches!(key.key, Key::Up | Key::Down) {
+            handled = self.add_cursor_vertical(if key.key == Key::Up { -1 } else { 1 });
+            self.last_activity = ticks;
+            self.emit_diff(before);
+            return EditorOutcome {
+                handled,
+                changed: false,
+            };
+        }
+        if key.ctrl && !key.alt && !key.shift && key.is_ctrl('d') {
+            handled = self.add_next_occurrence();
+            self.last_activity = ticks;
+            self.emit_diff(before);
+            return EditorOutcome {
+                handled,
                 changed: false,
             };
         }
@@ -3427,6 +5228,12 @@ impl CodeEditorState {
             self.search.focus = SearchFocus::Replace;
             return true;
         }
+        if key.alt && !key.ctrl && matches!(key.key, Key::Char('r' | 'R')) {
+            self.search.options.regex = !self.search.options.regex;
+            self.recompute_search();
+            self.pending_events.push(EditorEvent::SearchChanged);
+            return true;
+        }
         if !key.ctrl && !key.alt && key.key == Key::Esc {
             self.close_search();
             return true;
@@ -3472,12 +5279,13 @@ impl CodeEditorState {
     // ------------------------------------------------------------- layout
 
     fn layout(&self, rect: Rect) -> EditorLayout {
-        let search_h = if self.search.open {
+        let base_h = if self.search.open {
             if self.search.replace_mode { 2 } else { 1 }
         } else {
             0
-        }
-        .min(rect.h);
+        };
+        let show_error = self.search.open && self.search.regex_error.is_some() && rect.h > base_h;
+        let search_h = (base_h + u16::from(show_error)).min(rect.h);
         let search_bar = Rect::new(rect.x, rect.y, rect.w, search_h);
         let code = Rect::new(
             rect.x,
@@ -3517,6 +5325,8 @@ impl CodeEditorState {
         let mut replace_rect = Rect::default();
         let mut prev_rect = Rect::default();
         let mut next_rect = Rect::default();
+        let mut regex_rect = Rect::default();
+        let mut error_rect = Rect::default();
         let mut replace_btn = Rect::default();
         let mut all_btn = Rect::default();
         if search_h > 0 && rect.w > 0 {
@@ -3524,15 +5334,19 @@ impl CodeEditorState {
             let label_w = 5u16.min(rect.w);
             let avail = rect.w.saturating_sub(label_w);
             let btn_w = if avail >= 16 { 6 } else { 0 };
-            let query_w = avail.saturating_sub(btn_w * 2).max(1);
-            query_rect = Rect::new(
-                rect.x.saturating_add(label_w),
-                row0_y,
-                query_w.min(avail.max(1)),
-                1,
-            );
+            let regex_w = if avail >= 20 { 4 } else { 0 };
+            let query_w = avail
+                .saturating_sub(btn_w * 2 + regex_w)
+                .max(1)
+                .min(avail.max(1));
+            query_rect = Rect::new(rect.x.saturating_add(label_w), row0_y, query_w, 1);
+            let mut x = query_rect.right();
+            if regex_w > 0 {
+                regex_rect = Rect::new(x, row0_y, regex_w, 1);
+                x = x.saturating_add(regex_w);
+            }
             if btn_w > 0 {
-                prev_rect = Rect::new(query_rect.right(), row0_y, btn_w, 1);
+                prev_rect = Rect::new(x, row0_y, btn_w, 1);
                 next_rect = Rect::new(prev_rect.right(), row0_y, btn_w, 1);
             }
             if self.search.replace_mode && search_h > 1 {
@@ -3550,6 +5364,9 @@ impl CodeEditorState {
                     all_btn = Rect::new(replace_btn.right(), row1_y, all_w, 1);
                 }
             }
+            if show_error && search_h > base_h {
+                error_rect = Rect::new(rect.x, rect.y + base_h, rect.w, 1);
+            }
         }
         EditorLayout {
             rect,
@@ -3558,6 +5375,8 @@ impl CodeEditorState {
             search_replace: replace_rect,
             search_prev: prev_rect,
             search_next: next_rect,
+            search_regex: regex_rect,
+            search_error: error_rect,
             search_replace_btn: replace_btn,
             search_all_btn: all_btn,
             gutter,
@@ -3605,7 +5424,8 @@ impl CodeEditorState {
             self.ensure_cursor_visible_basic();
         }
         let visible = self.visible_lines_with();
-        let max_scroll = visible.len().saturating_sub(layout.code_area.h as usize);
+        let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
+        let max_scroll = rows.len().saturating_sub(layout.code_area.h as usize);
         self.scroll_row = self.scroll_row.min(max_scroll);
 
         view.fill_char(rect, ' ', style.background);
@@ -3617,19 +5437,21 @@ impl CodeEditorState {
         }
 
         let cursor_line = self.cursor().line as usize - 1;
-        let cursor_rect = self.cursor_screen_rect_with(&layout, &visible);
-        let rows = layout.code_area.h as usize;
-        for row in 0..rows {
-            let Some(&line_idx) = visible.get(self.scroll_row + row) else {
+        let cursor_rect = self.cursor_screen_rect_for_index(&layout, &rows, self.cursor);
+        let visible_rows = layout.code_area.h as usize;
+        for row in 0..visible_rows {
+            let Some(&vrow) = rows.get(self.scroll_row + row) else {
                 break;
             };
+            let line_idx = vrow.line_idx;
             let y = layout.code_area.y + row as u16;
             let line_no = line_idx as u32 + 1;
             let active = line_idx == cursor_line;
             let is_debug = self.debug_line == Some(line_no);
             let is_issue = self.line_has_issue(line_no);
+            let first_seg = vrow.seg_idx == 0;
 
-            // Row backgrounds.
+            // Row backgrounds (every visual row of the logical line).
             let row_bg = if is_debug {
                 Some(style.debug_line)
             } else if is_issue {
@@ -3656,57 +5478,50 @@ impl CodeEditorState {
                 );
             }
 
-            // Gutter contents.
-            if let Some(bp_x) = layout.bp_x
-                && self.breakpoints.contains(&line_no)
-            {
-                view.print(bp_x, y, "●", style.breakpoint);
-            }
+            // Gutter contents (breakpoint/fold/line number on first visual row).
             let is_folded = self.collapsed.contains_key(&line_idx);
             let foldable = self
                 .fold_ranges
                 .get(line_idx)
                 .and_then(|range| *range)
                 .is_some_and(|(start, end)| start == line_idx && end > line_idx);
-            if let Some(fold_x) = layout.fold_x
-                && (foldable || is_folded)
-            {
-                view.print(
-                    fold_x,
-                    y,
-                    if is_folded { "▸" } else { "▾" },
-                    style.fold_marker,
-                );
-            }
-            if let Some(line_x) = layout.line_no_x {
-                let label = line_no.to_string();
-                let st = if active {
-                    style.current_line_number
-                } else {
-                    style.gutter_text
-                };
-                view.print_aligned(line_x, y, layout.line_no_w, &label, Align::Right, st);
+            if first_seg {
+                if let Some(bp_x) = layout.bp_x
+                    && self.breakpoints.contains(&line_no)
+                {
+                    view.print(bp_x, y, "●", style.breakpoint);
+                }
+                if let Some(fold_x) = layout.fold_x
+                    && (foldable || is_folded)
+                {
+                    view.print(
+                        fold_x,
+                        y,
+                        if is_folded { "▸" } else { "▾" },
+                        style.fold_marker,
+                    );
+                }
+                if let Some(line_x) = layout.line_no_x {
+                    let label = line_no.to_string();
+                    let st = if active {
+                        style.current_line_number
+                    } else {
+                        style.gutter_text
+                    };
+                    view.print_aligned(line_x, y, layout.line_no_w, &label, Align::Right, st);
+                }
             }
 
             // Code text.
-            self.render_code_line(view, &layout, y, line_idx, is_folded, active, style);
+            self.render_code_segment(view, &layout, y, vrow, is_folded, style);
         }
 
         // Cursor + IME anchor.
+        let visible_cursor = self.cursor_visible(ticks);
         if !cursor_rect.is_empty() {
-            let visible_cursor = self.cursor_visible(ticks);
             if !self.composition.is_empty() {
                 let preedit_style = style.text.underline();
                 let chars: Vec<char> = self.composition.chars().collect();
-                let line0 = cursor_line;
-                let (start, end) = self.line_bounds(line0);
-                let line_chars: Vec<char> =
-                    self.text.chars().skip(start).take(end - start).collect();
-                let col = display_col_of_prefix(
-                    &line_chars,
-                    self.cursor.saturating_sub(start),
-                    self.options.tab_width,
-                );
                 let mut x = cursor_rect.x;
                 for ch in chars {
                     if x >= layout.code_area.right() {
@@ -3730,22 +5545,20 @@ impl CodeEditorState {
                 }
                 let ime_x = x.min(layout.code_area.right().saturating_sub(1));
                 view.set_ime_position(ime_x, cursor_rect.y);
-                let _ = col;
             } else {
                 if visible_cursor {
-                    let abs_x = view.abs_rect().x + cursor_rect.x;
-                    let abs_y = view.abs_rect().y + cursor_rect.y;
-                    let cell = view.buf.cell(abs_x, abs_y);
-                    let ch = if cell.ch == '\0' || cell.ch == ' ' {
-                        ' '
-                    } else {
-                        cell.ch
-                    };
-                    let mut s = String::new();
-                    s.push(ch);
-                    view.print(cursor_rect.x, cursor_rect.y, &s, style.cursor);
+                    draw_cursor_cell(view, cursor_rect, style.cursor);
                 }
                 view.set_ime_position(cursor_rect.x, cursor_rect.y);
+            }
+        }
+        if visible_cursor {
+            for extra in &self.extra_cursors {
+                let rect = self.cursor_screen_rect_for_index(&layout, &rows, extra.cursor);
+                if rect.is_empty() || rect == cursor_rect {
+                    continue;
+                }
+                draw_cursor_cell(view, rect, style.cursor);
             }
         }
 
@@ -3810,6 +5623,25 @@ impl CodeEditorState {
                 .query
                 .render(view, layout.search_query, ticks, &opts);
         }
+        if !layout.search_regex.is_empty() {
+            let active = self.search.options.regex;
+            let st = if active {
+                style.current_line_number
+            } else {
+                style.gutter_text
+            };
+            if active {
+                view.fill_char(layout.search_regex, ' ', style.active_gutter);
+            }
+            view.print_aligned(
+                layout.search_regex.x,
+                row0,
+                layout.search_regex.w,
+                ".*",
+                Align::Center,
+                st,
+            );
+        }
         if !layout.search_prev.is_empty() {
             view.print(layout.search_prev.x, row0, " Prev ", style.gutter_text);
         }
@@ -3853,23 +5685,35 @@ impl CodeEditorState {
                 view.print(layout.search_all_btn.x, row1, " All ", style.gutter_text);
             }
         }
+        if !layout.search_error.is_empty()
+            && let Some(error) = self.search.regex_error.as_deref()
+        {
+            let text = format!("! {error}");
+            view.print_clipped(
+                layout.search_error.x,
+                layout.search_error.y,
+                layout.search_error.w,
+                &text,
+                style.diagnostic_error,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn render_code_line(
+    fn render_code_segment(
         &self,
         view: &mut View<'_>,
         layout: &EditorLayout,
         y: u16,
-        line_idx: usize,
+        row: VisualRow,
         folded: bool,
-        _active: bool,
         style: &CodeEditorStyle,
     ) {
         let area = layout.code_area;
         if area.is_empty() {
             return;
         }
+        let line_idx = row.line_idx;
         let Some(line_text) = self.line(line_idx) else {
             return;
         };
@@ -3880,21 +5724,27 @@ impl CodeEditorState {
             .get(line_idx)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let selection = self.selection();
+        let selections = self.all_selection_ranges();
         let search_ranges = self.line_search_ranges(line_idx, line_start, chars.len());
+        let soft = self.options.soft_wrap;
+        let scroll = if soft { 0 } else { self.scroll_col };
         let mut display_col = 0u16;
         let mut span_idx = 0usize;
         let mut search_idx = 0usize;
         let tab_width = self.options.tab_width.max(1);
-        for (i, &ch) in chars.iter().enumerate() {
+        let seg_start = row.seg_start.min(chars.len());
+        let seg_end = row.seg_end.min(chars.len()).max(seg_start);
+        for (rel_i, &ch) in chars[seg_start..seg_end].iter().enumerate() {
+            let i = seg_start + rel_i;
             let width = if ch == '\t' {
                 tab_width - (display_col % tab_width)
             } else {
                 char_width(ch)
             };
-            let char_style = if width == 0 {
+            if width == 0 {
                 continue;
-            } else if ch == '\t' {
+            }
+            let char_style = if ch == '\t' {
                 style.text
             } else {
                 while span_idx < spans.len() && spans[span_idx].end as usize <= i {
@@ -3911,10 +5761,7 @@ impl CodeEditorState {
             };
             let mut st = char_style;
             let global = line_start + i;
-            if let Some((sel_start, sel_end)) = selection
-                && global >= sel_start
-                && global < sel_end
-            {
+            if selections.iter().any(|&(s, e)| global >= s && global < e) {
                 st = merge_overlay(st, style.selection);
             }
             while search_idx < search_ranges.len() && search_ranges[search_idx].1 <= i {
@@ -3933,8 +5780,8 @@ impl CodeEditorState {
                     },
                 );
             }
-            if display_col + width > self.scroll_col && display_col < self.scroll_col + area.w {
-                let rel = display_col.saturating_sub(self.scroll_col);
+            if display_col + width > scroll && display_col < scroll + area.w {
+                let rel = display_col.saturating_sub(scroll);
                 let x = area.x + rel;
                 if ch == '\t' {
                     for k in 0..width {
@@ -3958,13 +5805,13 @@ impl CodeEditorState {
                 }
             }
             display_col = display_col.saturating_add(width);
-            if display_col >= self.scroll_col.saturating_add(area.w) {
+            if display_col >= scroll.saturating_add(area.w) {
                 break;
             }
         }
-        if folded {
-            let x = area.x + display_col.saturating_sub(self.scroll_col);
-            if x < area.right() && display_col >= self.scroll_col {
+        if folded && row.seg_idx + 1 == row.seg_count {
+            let x = area.x + display_col.saturating_sub(scroll);
+            if x < area.right() && display_col >= scroll {
                 view.print(x, y, "…", style.fold_placeholder);
             }
         }
@@ -3994,39 +5841,14 @@ impl CodeEditorState {
         out
     }
 
-    fn cursor_screen_rect_with(&self, layout: &EditorLayout, visible: &[usize]) -> Rect {
-        let area = layout.code_area;
-        if area.is_empty() {
-            return Rect::default();
-        }
-        let cursor_line = self.cursor().line as usize - 1;
-        let Some(row) = visible
-            .iter()
-            .enumerate()
-            .find(|&(_, &line)| line == cursor_line)
-            .map(|(row, _)| row)
-        else {
-            return Rect::default();
-        };
-        if row < self.scroll_row || row >= self.scroll_row + area.h as usize {
-            return Rect::default();
-        }
-        let col = self.display_col_at_cursor();
-        if col < self.scroll_col || col >= self.scroll_col.saturating_add(area.w) {
-            return Rect::default();
-        }
-        let x = area.x + (col - self.scroll_col);
-        let y = area.y + (row - self.scroll_row) as u16;
-        Rect::new(x, y, 1, 1)
-    }
-
     /// Cursor cell rectangle for a given editor `rect` in the same coordinate
     /// space passed to [`Self::render`]. Empty when the cursor is scrolled out
     /// of view.
     pub fn cursor_rect(&self, rect: Rect) -> Rect {
         let layout = self.layout(rect);
         let visible = self.visible_lines_with();
-        self.cursor_screen_rect_with(&layout, &visible)
+        let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
+        self.cursor_screen_rect_for_index(&layout, &rows, self.cursor)
     }
 
     fn render_completion_popup(
@@ -4192,25 +6014,28 @@ impl CodeEditorState {
         // Wheel scrolling anywhere in the editor.
         match event.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown if area.contains(event.x, event.y) => {
-                let step = if event.shift { WHEEL_COLS } else { WHEEL_LINES };
                 if event.shift {
-                    if matches!(event.kind, MouseKind::ScrollUp) {
-                        self.scroll_col = self.scroll_col.saturating_sub(step as u16);
-                    } else {
-                        self.scroll_col = self.scroll_col.saturating_add(step as u16);
+                    if !self.options.soft_wrap {
+                        if matches!(event.kind, MouseKind::ScrollUp) {
+                            self.scroll_col = self.scroll_col.saturating_sub(WHEEL_COLS as u16);
+                        } else {
+                            self.scroll_col = self.scroll_col.saturating_add(WHEEL_COLS as u16);
+                        }
                     }
                 } else if matches!(event.kind, MouseKind::ScrollUp) {
-                    self.scroll_row = self.scroll_row.saturating_sub(step);
+                    self.scroll_row = self.scroll_row.saturating_sub(WHEEL_LINES);
                 } else {
-                    self.scroll_row = self.scroll_row.saturating_add(step);
+                    self.scroll_row = self.scroll_row.saturating_add(WHEEL_LINES);
                 }
                 handled = true;
             }
             MouseKind::ScrollLeft | MouseKind::ScrollRight if area.contains(event.x, event.y) => {
-                if matches!(event.kind, MouseKind::ScrollLeft) {
-                    self.scroll_col = self.scroll_col.saturating_sub(WHEEL_COLS as u16);
-                } else {
-                    self.scroll_col = self.scroll_col.saturating_add(WHEEL_COLS as u16);
+                if !self.options.soft_wrap {
+                    if matches!(event.kind, MouseKind::ScrollLeft) {
+                        self.scroll_col = self.scroll_col.saturating_sub(WHEEL_COLS as u16);
+                    } else {
+                        self.scroll_col = self.scroll_col.saturating_add(WHEEL_COLS as u16);
+                    }
                 }
                 handled = true;
             }
@@ -4233,6 +6058,11 @@ impl CodeEditorState {
                     handled = true;
                 } else if layout.search_replace.contains(event.x, event.y) {
                     self.search.focus = SearchFocus::Replace;
+                    handled = true;
+                } else if layout.search_regex.contains(event.x, event.y) {
+                    self.search.options.regex = !self.search.options.regex;
+                    self.recompute_search();
+                    self.pending_events.push(EditorEvent::SearchChanged);
                     handled = true;
                 } else if layout.search_prev.contains(event.x, event.y) {
                     self.search_prev();
@@ -4261,7 +6091,8 @@ impl CodeEditorState {
         // Completion popup click.
         if let Some(popup) = self.completion.clone() {
             let visible = self.visible_lines_with();
-            let cursor_rect = self.cursor_screen_rect_with(&layout, &visible);
+            let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
+            let cursor_rect = self.cursor_screen_rect_for_index(&layout, &rows, self.cursor);
             if let Some(popup_rect) = self.completion_popup_rect(&layout, &cursor_rect, &popup)
                 && popup_rect.contains(event.x, event.y)
                 && matches!(event.kind, MouseKind::Down(MouseButton::Left))
@@ -4291,12 +6122,14 @@ impl CodeEditorState {
 
         self.ensure_folds(lang);
         let visible = self.visible_lines_with();
+        let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
 
         // Gutter clicks.
         if !layout.gutter.is_empty() && layout.gutter.contains(event.x, event.y) {
             if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
                 let row = (event.y - layout.gutter.y) as usize;
-                if let Some(&line_idx) = visible.get(self.scroll_row + row) {
+                if let Some(&vrow) = rows.get(self.scroll_row + row) {
+                    let line_idx = vrow.line_idx;
                     let line = line_idx as u32 + 1;
                     if layout.bp_x == Some(event.x) {
                         self.toggle_breakpoint(line);
@@ -4307,6 +6140,7 @@ impl CodeEditorState {
                         let (line_start, _) = self.line_bounds(line_idx);
                         self.cursor = line_start;
                         self.anchor = None;
+                        self.extra_cursors.clear();
                         self.preferred_col = None;
                         self.last_edit = None;
                         self.needs_language_refresh = true;
@@ -4328,9 +6162,16 @@ impl CodeEditorState {
         // Code area selection / cursor placement.
         if layout.code_area.contains(event.x, event.y) || matches!(event.kind, MouseKind::Drag(_)) {
             match event.kind {
+                MouseKind::Down(MouseButton::Left) if event.alt => {
+                    let idx = self.index_at_screen(&layout, &rows, event.x, event.y);
+                    self.dragging = false;
+                    handled = self.toggle_cursor(idx);
+                    self.needs_language_refresh = true;
+                }
                 MouseKind::Down(MouseButton::Left) => {
-                    let idx = self.index_at_screen(&layout, &visible, event.x, event.y);
+                    let idx = self.index_at_screen(&layout, &rows, event.x, event.y);
                     self.dragging = true;
+                    self.extra_cursors.clear();
                     self.preferred_col = None;
                     self.last_edit = None;
                     if event.clicks >= 2 {
@@ -4344,7 +6185,7 @@ impl CodeEditorState {
                     handled = true;
                 }
                 MouseKind::Drag(MouseButton::Left) if self.dragging => {
-                    let idx = self.index_at_screen(&layout, &visible, event.x, event.y);
+                    let idx = self.index_at_screen(&layout, &rows, event.x, event.y);
                     if self.anchor.is_none() {
                         self.anchor = Some(self.cursor);
                     }
@@ -4417,25 +6258,39 @@ impl CodeEditorState {
         Some(Rect::new(x, y, width, height))
     }
 
-    fn index_at_screen(&self, layout: &EditorLayout, visible: &[usize], x: u16, y: u16) -> usize {
+    fn index_at_screen(&self, layout: &EditorLayout, rows: &[VisualRow], x: u16, y: u16) -> usize {
         let area = layout.code_area;
-        if area.is_empty() || visible.is_empty() {
+        if area.is_empty() || rows.is_empty() {
             return self.cursor.min(self.char_len);
         }
         let clamped_y = y.clamp(area.y, area.bottom().saturating_sub(1));
         let row = (clamped_y - area.y) as usize;
-        let visible_idx = (self.scroll_row + row).min(visible.len() - 1);
-        let line_idx = visible[visible_idx];
-        let target_col = if x < area.x {
-            self.scroll_col
-        } else {
-            self.scroll_col
-                .saturating_add((x - area.x).min(area.w.saturating_sub(1)))
-        };
+        let row_idx = (self.scroll_row + row).min(rows.len() - 1);
+        let vrow = rows[row_idx];
+        let line_idx = vrow.line_idx;
         let (start, end) = self.line_bounds(line_idx);
         let chars: Vec<char> = self.text.chars().skip(start).take(end - start).collect();
-        let off = char_offset_for_display_col(&chars, target_col, self.options.tab_width);
-        start + off
+        if self.options.soft_wrap {
+            let seg_end = vrow.seg_end.min(chars.len());
+            let seg_start = vrow.seg_start.min(seg_end);
+            let seg_chars = &chars[seg_start..seg_end];
+            let target_col = if x < area.x {
+                0
+            } else {
+                (x - area.x).min(area.w.saturating_sub(1))
+            };
+            let off = char_offset_for_display_col(seg_chars, target_col, self.options.tab_width);
+            start + seg_start + off
+        } else {
+            let target_col = if x < area.x {
+                self.scroll_col
+            } else {
+                self.scroll_col
+                    .saturating_add((x - area.x).min(area.w.saturating_sub(1)))
+            };
+            let off = char_offset_for_display_col(&chars, target_col, self.options.tab_width);
+            start + off
+        }
     }
 
     fn select_word_at(&mut self, index: usize) {
@@ -4478,6 +6333,8 @@ struct EditorLayout {
     search_replace: Rect,
     search_prev: Rect,
     search_next: Rect,
+    search_regex: Rect,
+    search_error: Rect,
     search_replace_btn: Rect,
     search_all_btn: Rect,
     gutter: Rect,
@@ -4821,11 +6678,13 @@ mod tests {
         editor.set_search_options(SearchOptions {
             case_sensitive: true,
             whole_word: false,
+            regex: false,
         });
         assert_eq!(editor.search_matches().len(), 2); // foo and foo in food
         editor.set_search_options(SearchOptions {
             case_sensitive: false,
             whole_word: true,
+            regex: false,
         });
         assert_eq!(editor.search_matches().len(), 3); // foo, Foo, FOO
         editor.set_search_options(SearchOptions::default());
@@ -5007,5 +6866,492 @@ mod tests {
         // Diagnostics / issue line background style and error colors are exposed.
         assert!(style.diagnostic_error.mods.contains(Mods::UNDERLINE));
         let _ = Color::rgb(1, 2, 3);
+    }
+
+    #[test]
+    fn multi_cursor_api_mouse_editing_copy_paste_and_undo() {
+        let lang = SimpleLanguage::default();
+        let mut editor = CodeEditorState::with_text("foo bar\nfoo baz");
+        editor.set_cursors(&[
+            EditorCursor::with_selection(0, 3),
+            EditorCursor::with_selection(8, 11),
+        ]);
+        assert_eq!(editor.cursor_count(), 2);
+        assert_eq!(editor.cursors().len(), 2);
+        assert_eq!(editor.extra_cursors().len(), 1);
+        assert_eq!(
+            editor.selected_texts(),
+            vec!["foo".to_string(), "foo".to_string()]
+        );
+        assert_eq!(editor.copy_selection().as_deref(), Some("foo\nfoo"));
+
+        // One multi-cursor replacement is a single undo group.
+        editor.insert_text("X");
+        assert_eq!(editor.text(), "X bar\nX baz");
+        assert_eq!(editor.cursor(), LineCol::new(1, 2));
+        assert_eq!(editor.extra_cursors(), &[EditorCursor::new(7)]);
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "foo bar\nfoo baz");
+        assert_eq!(editor.cursor_count(), 2);
+        assert_eq!(editor.selection(), Some((0, 3)));
+        assert_eq!(editor.extra_cursors()[0].selection(), Some((8, 11)));
+        assert!(editor.redo());
+        assert_eq!(editor.text(), "X bar\nX baz");
+
+        // Paste/insert at multiple carets and backspace/delete all cursors.
+        let mut ed = CodeEditorState::with_text("aa\nbb");
+        ed.set_cursors(&[EditorCursor::new(2), EditorCursor::new(5)]);
+        ed.paste("!");
+        assert_eq!(ed.text(), "aa!\nbb!");
+        assert_eq!(ed.cursor_count(), 2);
+
+        let mut ed = CodeEditorState::with_text("aa\nbb");
+        ed.set_cursors(&[EditorCursor::new(2), EditorCursor::new(5)]);
+        let outcome = ed.handle_key(key(Key::Backspace), 0, &lang);
+        assert!(outcome.changed);
+        assert_eq!(ed.text(), "a\nb");
+        assert_eq!(ed.cursor_count(), 2);
+        assert!(ed.undo());
+        assert_eq!(ed.text(), "aa\nbb");
+
+        let mut ed = CodeEditorState::with_text("ab\ncd");
+        ed.set_cursors(&[EditorCursor::new(0), EditorCursor::new(3)]);
+        ed.handle_key(key(Key::Delete), 0, &lang);
+        assert_eq!(ed.text(), "b\nd");
+
+        // Copy/cut with multiple selections and paste at multiple cursors.
+        let mut ed = CodeEditorState::with_text("foo foo");
+        ed.set_cursors(&[
+            EditorCursor::with_selection(0, 3),
+            EditorCursor::with_selection(4, 7),
+        ]);
+        assert_eq!(ed.copy_selection().as_deref(), Some("foo\nfoo"));
+        assert_eq!(ed.cut_selection().as_deref(), Some("foo\nfoo"));
+        assert_eq!(ed.text(), " ");
+        assert!(ed.undo());
+        assert_eq!(ed.text(), "foo foo");
+        ed.set_cursors(&[EditorCursor::new(0), EditorCursor::new(4)]);
+        ed.paste("X");
+        assert_eq!(ed.text(), "Xfoo Xfoo");
+
+        // Public add/toggle/clear APIs and Alt+Click toggling.
+        let mut ed = CodeEditorState::with_text("abc\ndef");
+        assert!(ed.add_cursor(5));
+        assert_eq!(ed.cursor_count(), 2);
+        assert!(ed.toggle_cursor(5));
+        assert_eq!(ed.cursor_count(), 1);
+        assert!(!ed.toggle_cursor(0));
+        assert!(ed.add_cursor_selection(0, 2));
+        assert_eq!(ed.extra_cursors().len(), 1);
+        ed.clear_extra_cursors();
+        assert_eq!(ed.cursor_count(), 1);
+
+        let (_, metrics) = render(&mut ed, &lang, 40, 8, 0);
+        let code = metrics.code;
+        let alt_down = MouseEvent {
+            alt: true,
+            ..mouse(code.x + 2, code.y, MouseKind::Down(MouseButton::Left), 1)
+        };
+        let outcome = ed.handle_mouse(Rect::new(0, 0, 40, 8), alt_down, &lang);
+        assert!(outcome.handled);
+        assert_eq!(ed.cursor_count(), 2);
+        let outcome = ed.handle_mouse(Rect::new(0, 0, 40, 8), alt_down, &lang);
+        assert!(outcome.handled);
+        assert_eq!(ed.cursor_count(), 1);
+    }
+
+    #[test]
+    fn multi_cursor_keyboard_add_next_and_vertical_and_render() {
+        let lang = SimpleLanguage::default();
+        let mut editor = CodeEditorState::with_text("foo bar foo baz foo");
+        assert_eq!(editor.cursor_index(), 0);
+        assert!(editor.add_next_occurrence());
+        assert_eq!(editor.cursor_count(), 2);
+        assert_eq!(editor.selection(), Some((0, 3)));
+        assert_eq!(editor.extra_cursors()[0].selection(), Some((8, 11)));
+        assert!(editor.add_next_occurrence());
+        assert_eq!(editor.cursor_count(), 3);
+        assert_eq!(editor.extra_cursors()[1].selection(), Some((16, 19)));
+
+        let mut editor = CodeEditorState::with_text("x x");
+        editor.set_cursor_index(0);
+        let ctrl_d = KeyEvent {
+            key: Key::Char('d'),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        };
+        let outcome = editor.handle_key(ctrl_d, 0, &lang);
+        assert!(outcome.handled);
+        assert_eq!(editor.cursor_count(), 2);
+
+        let mut editor = CodeEditorState::with_text("abcd\nx\nabcdef");
+        editor.set_cursor_index(2);
+        let down = KeyEvent {
+            key: Key::Down,
+            ctrl: true,
+            alt: true,
+            shift: false,
+        };
+        assert!(editor.handle_key(down, 0, &lang).handled);
+        assert_eq!(editor.cursor_count(), 2);
+        assert_eq!(editor.extra_cursors()[0].cursor, 6);
+        assert!(editor.handle_key(down, 1, &lang).handled);
+        assert_eq!(editor.cursor_count(), 3);
+        assert_eq!(editor.extra_cursors()[1].cursor, 9);
+
+        let mut editor = CodeEditorState::with_text("abcd\nx\nabcdef");
+        editor.set_cursor_index(9); // line 3 col 3
+        let up = KeyEvent {
+            key: Key::Up,
+            ctrl: true,
+            alt: true,
+            shift: false,
+        };
+        assert!(editor.handle_key(up, 2, &lang).handled);
+        assert_eq!(editor.cursor_count(), 2);
+        assert_eq!(editor.extra_cursors()[0].cursor, 6);
+        assert!(editor.handle_key(up, 3, &lang).handled);
+        assert_eq!(editor.cursor_count(), 3);
+        assert_eq!(editor.extra_cursors()[0].cursor, 2);
+        // Escape clears extra cursors while keeping the primary.
+        let _ = editor.handle_key(
+            KeyEvent {
+                key: Key::Esc,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            },
+            3,
+            &lang,
+        );
+        assert_eq!(editor.cursor_count(), 1);
+
+        // Extra cursor cells and selection highlights render.
+        let style = CodeEditorStyle::dark();
+        let mut editor = CodeEditorState::with_text("abc\ndef\nghi");
+        editor.set_cursors(&[
+            EditorCursor::with_selection(0, 2),
+            EditorCursor::with_selection(5, 7),
+        ]);
+        let mut buf = Buffer::new(30, 6);
+        let metrics = {
+            let mut view = buf.view();
+            editor.render(&mut view, Rect::new(0, 0, 30, 6), &lang, &style, 0)
+        };
+        assert_eq!(buf.cell(metrics.code.x, 0).style.bg, style.selection.bg);
+        assert_eq!(buf.cell(metrics.code.x + 1, 1).style.bg, style.selection.bg);
+        // Primary cursor at end of selection (index 2 on line 1) and extra
+        // cursor at index 7 (line 2, col 3) both get cursor styling.
+        let p = editor.cursor_screen_rect_at(Rect::new(0, 0, 30, 6), 2);
+        let e = editor.cursor_screen_rect_at(Rect::new(0, 0, 30, 6), 7);
+        assert!(!p.is_empty());
+        assert!(!e.is_empty());
+        assert!(buf.cell(p.x, p.y).style.mods.contains(Mods::REVERSED));
+        assert!(buf.cell(e.x, e.y).style.mods.contains(Mods::REVERSED));
+        // Reveal + render keeps primary cursor in view.
+        editor.reveal(3, 1);
+        let (_, metrics) = render(&mut editor, &lang, 30, 6, 0);
+        assert!(!metrics.cursor_rect.is_empty());
+        assert_eq!(editor.cursor(), LineCol::new(3, 1));
+    }
+
+    #[test]
+    fn soft_wrap_render_vertical_mouse_selection_debug_and_search() {
+        let lang = SimpleLanguage::new(["let"]);
+        let opts = CodeEditorOptions {
+            soft_wrap: true,
+            ..Default::default()
+        };
+        let mut editor = CodeEditorState::with_text("0123456789ABCDEF");
+        editor.set_options(opts);
+        // Total width 13: gutter is 5 cells (bp+fold+2 digits+separator),
+        // leaving an 8-cell code viewport -> wraps after 8 chars.
+        let (buf, metrics) = render(&mut editor, &lang, 13, 4, 0);
+        assert_eq!(metrics.code.w, 8);
+        assert_eq!(metrics.scroll_col, 0);
+        assert!(row_text(&buf, 0).contains("01234567"));
+        assert!(row_text(&buf, 1).contains("89ABCDEF"));
+        assert!(row_text(&buf, 0).contains('1'));
+        // Continuation row has no repeated line number.
+        let second_row_gutter = (0..metrics.code.x)
+            .map(|x| buf.cell(x, 1).ch)
+            .collect::<String>();
+        assert!(!second_row_gutter.contains('1'));
+
+        // Vertical movement follows visual rows and preserves the visual col.
+        editor.set_cursor_index(2);
+        editor.handle_key(key(Key::Down), 0, &lang);
+        assert_eq!(editor.cursor_index(), 10);
+        editor.handle_key(key(Key::Up), 1, &lang);
+        assert_eq!(editor.cursor_index(), 2);
+        editor.handle_key(key(Key::Home), 2, &lang);
+        assert_eq!(editor.cursor_index(), 0);
+        editor.handle_key(key(Key::End), 3, &lang);
+        assert_eq!(editor.cursor_index(), 8);
+
+        // Mouse mapping and drag selection across wrapped visual rows.
+        let rect = Rect::new(0, 0, 13, 4);
+        let code = metrics.code;
+        let click_top = mouse(code.x + 2, code.y, MouseKind::Down(MouseButton::Left), 1);
+        editor.handle_mouse(rect, click_top, &lang);
+        assert_eq!(editor.cursor_index(), 2);
+        let drag_bottom = mouse(
+            code.x + 3,
+            code.y + 1,
+            MouseKind::Drag(MouseButton::Left),
+            0,
+        );
+        editor.handle_mouse(rect, drag_bottom, &lang);
+        assert_eq!(editor.selection(), Some((2, 11)));
+        let _ = editor.handle_mouse(
+            rect,
+            mouse(code.x + 3, code.y + 1, MouseKind::Up(MouseButton::Left), 0),
+            &lang,
+        );
+        // Horizontal wheel scrolling is disabled while soft-wrapped.
+        editor.handle_mouse(
+            rect,
+            mouse(code.x + 1, code.y, MouseKind::ScrollRight, 0),
+            &lang,
+        );
+        let (_, metrics) = render(&mut editor, &lang, 13, 4, 0);
+        assert_eq!(metrics.scroll_col, 0);
+
+        // Breakpoint/debug/issue backgrounds cover every visual row of the
+        // logical line; line number and breakpoint appear only on row 0.
+        editor.set_cursor_index(0);
+        editor.set_breakpoints(&[1]);
+        editor.set_debug_line(Some(1));
+        let (buf, metrics) = render(&mut editor, &lang, 13, 4, 0);
+        assert_eq!(buf.cell(0, 0).ch, '●');
+        assert_eq!(
+            buf.cell(metrics.code.x, 0).style.bg,
+            CodeEditorStyle::dark().debug_line.bg
+        );
+        assert_eq!(
+            buf.cell(metrics.code.x, 1).style.bg,
+            CodeEditorStyle::dark().debug_line.bg
+        );
+        assert_ne!(buf.cell(0, 1).ch, '●');
+
+        // Search highlight crosses the wrap boundary: query "6789" covers
+        // cols 6-7 on row 0 and cols 0-1 on row 1.
+        editor.open_search(false);
+        editor.set_search_query("6789");
+        let style = CodeEditorStyle::dark();
+        let mut buf = Buffer::new(13, 4);
+        let metrics = {
+            let mut view = buf.view();
+            editor.render(&mut view, Rect::new(0, 0, 13, 4), &lang, &style, 0)
+        };
+        assert_eq!(metrics.code.y, 1); // search bar occupies one row
+        let row0 = metrics.code.y;
+        let row1 = metrics.code.y + 1;
+        assert_eq!(
+            buf.cell(metrics.code.x + 6, row0).style.bg,
+            style.search_match_current.bg
+        );
+        assert_eq!(
+            buf.cell(metrics.code.x + 7, row0).style.bg,
+            style.search_match_current.bg
+        );
+        assert_eq!(
+            buf.cell(metrics.code.x, row1).style.bg,
+            style.search_match_current.bg
+        );
+        assert_eq!(
+            buf.cell(metrics.code.x + 1, row1).style.bg,
+            style.search_match_current.bg
+        );
+    }
+
+    #[test]
+    fn soft_wrap_scroll_reveal_and_option_toggle() {
+        let lang = SimpleLanguage::default();
+        let text = (0..10)
+            .map(|_| "0123456789ABCDEF".to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut editor = CodeEditorState::with_text(text);
+        let opts = CodeEditorOptions {
+            soft_wrap: true,
+            ..Default::default()
+        };
+        editor.set_options(opts);
+        let rect = Rect::new(0, 0, 13, 3);
+        let (_, _) = {
+            let (buf, metrics) = render(&mut editor, &lang, 13, 3, 0);
+            assert_eq!(metrics.code.w, 8);
+            let _ = buf;
+            (buf, metrics)
+        };
+        // Reveal on line 8, column 3 wraps to visual row 14 and scrolls.
+        editor.reveal(8, 3);
+        let (_, metrics) = render(&mut editor, &lang, 13, 3, 0);
+        assert_eq!(metrics.scroll_row, 12);
+        assert_eq!(metrics.scroll_col, 0);
+        assert!(!metrics.cursor_rect.is_empty());
+        editor.reveal(8, 10);
+        let (_, metrics) = render(&mut editor, &lang, 13, 3, 0);
+        assert_eq!(metrics.scroll_row, 13);
+        assert!(!metrics.cursor_rect.is_empty());
+
+        // Scroll down with wheel, then toggle wrap off/on: top logical line
+        // is preserved when reflowing.
+        editor.reveal(1, 1);
+        render(&mut editor, &lang, 13, 3, 0);
+        let wheel = mouse(1, 1, MouseKind::ScrollDown, 0);
+        editor.handle_mouse(rect, wheel, &lang);
+        let (_, metrics) = render(&mut editor, &lang, 13, 3, 0);
+        assert_eq!(metrics.scroll_row, 3);
+        let mut off = editor.options();
+        off.soft_wrap = false;
+        editor.set_options(off);
+        let (_, metrics) = render(&mut editor, &lang, 13, 3, 0);
+        assert_eq!(metrics.scroll_row, 1);
+        assert_eq!(metrics.scroll_col, 0);
+        let mut on = editor.options();
+        on.soft_wrap = true;
+        editor.set_options(on);
+        let (_, metrics) = render(&mut editor, &lang, 13, 3, 0);
+        assert_eq!(metrics.scroll_row, 2);
+
+        // Wide CJK glyphs stay intact across a wrap boundary.
+        let mut cjk = CodeEditorState::with_text("中文中文");
+        let opts = CodeEditorOptions {
+            soft_wrap: true,
+            ..Default::default()
+        };
+        cjk.set_options(opts);
+        let (buf, metrics) = render(&mut cjk, &lang, 9, 4, 0); // code width 4
+        assert_eq!(metrics.code.w, 4);
+        assert!(row_text(&buf, 0).contains("中文"));
+        assert!(row_text(&buf, 1).contains("中文"));
+        // Click on the second visual row lands at the third scalar char.
+        let rect = Rect::new(0, 0, 9, 4);
+        cjk.handle_mouse(
+            rect,
+            mouse(
+                metrics.code.x,
+                metrics.code.y + 1,
+                MouseKind::Down(MouseButton::Left),
+                1,
+            ),
+            &lang,
+        );
+        assert_eq!(cjk.cursor_index(), 2);
+    }
+
+    #[test]
+    fn regex_search_options_replace_and_invalid_errors() {
+        let lang = SimpleLanguage::default();
+        let mut editor = CodeEditorState::with_text("abc 123\nfoo_bar\nfoo foo\nstart end");
+        let regex_opts = SearchOptions {
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+        };
+        editor.set_search_options(regex_opts);
+        editor.set_search_query("foo|123");
+        assert_eq!(editor.search_error(), None);
+        let matches: Vec<(usize, usize)> = editor
+            .search_matches()
+            .iter()
+            .map(|m| (m.start, m.end))
+            .collect();
+        assert_eq!(matches, vec![(4, 7), (8, 11), (16, 19), (20, 23)]);
+
+        // Anchors, classes, quantifiers and groups.
+        editor.set_search_query("^[a-z]+");
+        assert_eq!(editor.search_matches().len(), 4);
+        editor.set_search_query(r"\d+");
+        assert_eq!(editor.search_matches().len(), 1);
+        editor.set_search_query("o{2}");
+        assert!(editor.search_matches().is_empty()); // braces are literal unless compiled
+
+        // Case-insensitive regex default.
+        let mut ci = CodeEditorState::with_text("Foo FOO food");
+        ci.set_search_options(SearchOptions {
+            case_sensitive: false,
+            whole_word: false,
+            regex: true,
+        });
+        ci.set_search_query("foo");
+        assert_eq!(ci.search_matches().len(), 3);
+        ci.set_search_options(SearchOptions {
+            case_sensitive: false,
+            whole_word: true,
+            regex: true,
+        });
+        assert_eq!(ci.search_matches().len(), 2);
+
+        // Replacement with capture groups, $0 / $$ and replace_current.
+        let mut editor = CodeEditorState::with_text("name: alice, age: 30");
+        editor.open_search(true);
+        editor.set_search_options(SearchOptions {
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+        });
+        editor.set_search_query(r"([a-z]+): ([a-z0-9]+)");
+        editor.set_search_replacement("$2($1)");
+        assert_eq!(editor.search_matches().len(), 2);
+        assert_eq!(editor.replace_all(), 2);
+        assert_eq!(editor.text(), "alice(name), 30(age)");
+        assert!(editor.undo());
+        assert_eq!(editor.text(), "name: alice, age: 30");
+        assert!(editor.search_next());
+        editor.set_search_replacement("[$0|$$]");
+        assert!(editor.replace_current());
+        assert_eq!(editor.text(), "[name: alice|$], age: 30");
+
+        // Invalid regex exposes an error, preserves old matches/current and
+        // refuses replacement; fixing the pattern recovers.
+        let mut editor = CodeEditorState::with_text("foo foo");
+        editor.open_search(false);
+        editor.set_search_options(SearchOptions {
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+        });
+        editor.set_search_query("foo");
+        let old_matches: Vec<SearchMatch> = editor.search_matches().to_vec();
+        let old_current = editor.selection();
+        editor.set_search_query("(foo");
+        assert!(editor.search_error().is_some());
+        assert_eq!(editor.search_matches(), old_matches.as_slice());
+        assert_eq!(editor.selection(), old_current);
+        editor.set_search_replacement("X");
+        assert_eq!(editor.replace_all(), 0);
+        assert_eq!(editor.text(), "foo foo");
+        let (buf, metrics) = render(&mut editor, &lang, 40, 8, 0);
+        assert_eq!(metrics.search_bar.h, 2);
+        assert!(row_text(&buf, 1).contains("unclosed group"));
+        editor.set_search_query("fo+");
+        assert_eq!(editor.search_error(), None);
+        assert_eq!(editor.search_matches().len(), 2);
+        editor.set_search_query("(a+)+b");
+        assert_eq!(editor.search_matches().len(), 0);
+        assert_eq!(editor.search_error(), None);
+
+        // Search bar regex toggle button switches regex mode on click.
+        let mut editor = CodeEditorState::with_text("foo");
+        editor.open_search(false);
+        editor.set_search_query("f.o");
+        assert!(editor.search_matches().is_empty());
+        let rect = Rect::new(0, 0, 40, 8);
+        let _ = render(&mut editor, &lang, 40, 8, 0);
+        let layout = editor.layout(rect);
+        assert!(!layout.search_regex.is_empty());
+        let click = mouse(
+            layout.search_regex.x + 1,
+            layout.search_regex.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        );
+        editor.handle_mouse(rect, click, &lang);
+        assert!(editor.search_options().regex);
+        assert_eq!(editor.search_matches().len(), 1);
     }
 }
