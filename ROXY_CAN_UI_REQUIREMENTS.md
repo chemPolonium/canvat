@@ -11,8 +11,10 @@
 - 虚拟化 `TableState`（Trace / Messages / Statistics / Spec 等）、三态表头排序、
   连续字符格横向滚动、列宽拖拽、行/单元格选择与内置矢量滚动条。
 - `SplitState` 可拖拽分栏（`overlay_divider` 零厚度分隔线本身仅显示、不拦截鼠标；
-  悬停/拖动/双击重置仅由固定右上角 1×1 格 `resize_grip` 把手触发，可选右键
-  `grip_menu` 菜单返回动作索引）、`LayerStack` 浮层、`MenuState` / `MenuBarState`/
+  悬停/拖动/双击重置仅由固定右上角 1×1 格 `resize_grip` 矢量方块把手触发，
+  可选右键 `grip_menu` 菜单返回动作索引；`grip_pointer_shape` 与通用
+  `ResizeAxes` / `pointer_shape` 提供横/竖/四向 resize 光标）、`LayerStack` 浮层、
+  `MenuState` / `MenuBarState`/
   `CommandPaletteState`、`TooltipState`、`ConfirmDialog`、`TextInputState`、`SelectState`、
   `OpenFileDialog` / `SaveFileDialog`、`WindowConfig::state_path` 窗口几何持久化、
   精准触控板滚轮与横向滚轮、`RepaintHandle` 后台唤醒。
@@ -59,10 +61,29 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   固定占用右上角 1×1 格作为唯一拖拽把手：水平 split（竖分隔条）为第一面板右上角
   `(layout.first.right() - 1, layout.first.y)`（竖分隔线顶端左侧一格）；垂直 split
   （横分隔条）为第二面板右上角 `(layout.second.right() - 1, layout.second.y)`
-  （横分隔线右端）。水平 split 显示 `↔`、垂直 split 显示 `↕`；按 `SplitStyle`
-  的 `normal` / `hovered` / `dragging` 样式覆盖在既有填充底色上（保留底色，
-  `--dump` 纯文本同样可见）。不提供左上/右上可选配置；面板为空或 collapsed 时
+  （横分隔线右端）。不提供左上/右上可选配置；面板为空或 collapsed 时
   `grip_rect` 安全返回 `None`。
+- 把手图标重做（不再使用 `↔`/`↕` 字符或箭头形状）：固定 1×1 格内为“有边框
+  小方块”图标；原生/离屏通过 `View::vector_with_viewbox`（0.5×1 近似等距逻辑
+  视框）绘制不透明深色底板 + 亮色方框边框 + 居中实心小方块，使用固定高对比
+  配色（normal 浅银灰、hovered 青色、dragging 琥珀色，边框依次加粗），不依赖
+  页眉底色与 `SplitStyle`，在深/浅主题和任意填充背景上均清晰可见；纯文本 /
+  `--dump`（`Buffer::set_vector_glyphs(false)`）回退为带框方块 Unicode `▣`
+  并写入显式固定前景/背景色。
+- 光标形状：新增 `PointerShape::ResizeAll`（Windows 映射 `IDC_SIZEALL`）与通用
+  `ResizeAxes::{Horizontal, Vertical, Both}` + `pointer_shape(axes, ctrl, shift)`
+  （或 `PointerShape::for_resize_axes`）：`Horizontal` 始终
+  `ResizeHorizontal`、`Vertical` 始终 `ResizeVertical`（忽略 Ctrl/Shift）；
+  `Both` 无修饰 `ResizeAll`、Ctrl -> `ResizeVertical`（锁横向）、Shift ->
+  `ResizeHorizontal`（锁纵向）、Ctrl+Shift -> `ResizeAll`（约束抵消）。新增
+  `SplitState::grip_pointer_shape(ctrl, shift)`：悬停或拖动把手时水平 split
+  返回 `ResizeHorizontal`、垂直 split 返回 `ResizeVertical`（单轴不受 Ctrl/Shift
+  影响），未悬停/未拖动或右键菜单打开时返回 `Arrow`。roxy-can 在 Move/Drag
+  中可直接调用：
+  ```rust
+  ctx.set_cursor(split.grip_pointer_shape(m.ctrl, m.shift));
+  ```
+  其他四向/2D 把手可用 `canvat::pointer_shape(ResizeAxes::Both, ctrl, shift)`。
 - 把手整格命中（含任意小数坐标）；悬停、开始拖动、双击重置均由把手触发，拖动后
   持续捕获直到松开。`grip_rect(&layout) -> Option<Rect>` 与
   `hit_grip(&layout, event)` 可查询几何/命中；`hit_divider` / `hit_divider_mouse`

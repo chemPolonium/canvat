@@ -31,9 +31,14 @@ are allowed and expected between releases.
   boundary's top), and for `SplitOrientation::Vertical` the second pane's
   top-right `(layout.second.right() - 1, layout.second.y)` (right end of the
   horizontal boundary). Collapsed splits and empty panes return no grip. The
-  grip renders `↔` / `↕` with the effective `SplitStyle`
-  normal/hovered/dragging style overlaid on existing cell colors (preserving
-  fill backgrounds and visible in plain-text/`--dump` output). Added
+  grip is a fixed framed-square icon rendered natively as real vectors
+  (`View::vector_with_viewbox` in a 0.5×1 isotropic logical viewbox): an
+  opaque dark backing plate, bright state-colored border and centered solid
+  inner square using built-in high-contrast colors independent of cell
+  backgrounds and `SplitStyle`, with distinct normal / hovered / dragging
+  colors and border widths. Plain-text/`--dump` views
+  (`Buffer::set_vector_glyphs(false)`) draw the framed-square Unicode fallback
+  `▣` with explicit fixed foreground/background colors. Added
   `grip_rect(&layout) -> Option<Rect>` and `hit_grip(&layout, event)`;
   whole-cell grip hits (including fractional coordinates) drive hover, drag
   and double-click reset with active drag capture until release.
@@ -43,6 +48,16 @@ are allowed and expected between releases.
   `content_claimed` inside the grip so the explicit handle wins over header
   controls, keeps claimed-content priority outside the grip, and continues
   active drags regardless of claims.
+- **Resize pointer shapes & cursor helpers**: added
+  `PointerShape::ResizeAll` (four-way resize, mapped to Windows
+  `IDC_SIZEALL`), `ResizeAxes::{Horizontal, Vertical, Both}`, and
+  `pointer_shape(axes, ctrl, shift)` / `PointerShape::for_resize_axes`
+  (single-axis handles ignore `ctrl`/`shift`; `Both` yields `ResizeAll`, `Ctrl`
+  yields `ResizeVertical`, `Shift` yields `ResizeHorizontal`, and `Ctrl+Shift`
+  yields `ResizeAll`). Added `SplitState::grip_pointer_shape(ctrl, shift)`,
+  returning `ResizeHorizontal` for hovered/dragged horizontal splits,
+  `ResizeVertical` for vertical splits, and `Arrow` when inactive or while the
+  grip menu is open; the showcase demo uses it for `Context::set_cursor`.
 - **Opt-in grip context menus**: `.grip_menu(items: Vec<MenuItem>)` /
   `set_grip_menu(items)` configure a `MenuState`-backed right-click menu on
   the overlay grip (default disabled/empty; same items, sections, separators,

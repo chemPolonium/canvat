@@ -275,8 +275,59 @@ pub enum PointerShape {
     /// Vertical resize pointer (up-down arrows) for horizontal dividers/row
     /// resizing (`IDC_SIZENS`).
     ResizeVertical,
+    /// Four-way resize pointer (left-right/up-down arrows) for free 2D or
+    /// corner resize handles (`IDC_SIZEALL`).
+    ResizeAll,
     /// Hide the system pointer over the window.
     Hidden,
+}
+
+/// Which resize axes a pointer target allows.
+///
+/// Used with [`pointer_shape`] to derive a [`PointerShape`] from modifier
+/// constraints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ResizeAxes {
+    /// Horizontal resizing only (left/right).
+    Horizontal,
+    /// Vertical resizing only (up/down).
+    Vertical,
+    /// Free two-axis resizing (all four directions).
+    Both,
+}
+
+impl PointerShape {
+    /// Resolve the pointer shape for allowed resize `axes` and modifier keys.
+    ///
+    /// This is a method-form alias for [`pointer_shape`].
+    pub const fn for_resize_axes(axes: ResizeAxes, ctrl: bool, shift: bool) -> Self {
+        pointer_shape(axes, ctrl, shift)
+    }
+}
+
+/// Resolve a resize [`PointerShape`] from allowed resize `axes` and modifier
+/// keys.
+///
+/// - [`ResizeAxes::Horizontal`] always yields
+///   [`PointerShape::ResizeHorizontal`]; [`ResizeAxes::Vertical`] always
+///   yields [`PointerShape::ResizeVertical`]. `ctrl` / `shift` do not change
+///   single-axis handles.
+/// - [`ResizeAxes::Both`] yields [`PointerShape::ResizeAll`] with no
+///   modifiers. Holding `ctrl` locks horizontal movement and yields
+///   [`PointerShape::ResizeVertical`] (up/down only); holding `shift` locks
+///   vertical movement and yields [`PointerShape::ResizeHorizontal`]
+///   (left/right only); holding both cancels the single-axis constraint and
+///   yields [`PointerShape::ResizeAll`].
+pub const fn pointer_shape(axes: ResizeAxes, ctrl: bool, shift: bool) -> PointerShape {
+    match axes {
+        ResizeAxes::Horizontal => PointerShape::ResizeHorizontal,
+        ResizeAxes::Vertical => PointerShape::ResizeVertical,
+        ResizeAxes::Both => match (ctrl, shift) {
+            (true, false) => PointerShape::ResizeVertical,
+            (false, true) => PointerShape::ResizeHorizontal,
+            _ => PointerShape::ResizeAll,
+        },
+    }
 }
 
 /// A cloneable, thread-safe handle that wakes the backend event loop and

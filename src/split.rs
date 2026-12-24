@@ -13,17 +13,113 @@
 //! application keeps its focus/layout logic and uses [`SplitState::layout`]
 //! for geometry and [`SplitState::render_divider`] for the resize handle.
 
-use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
+use crate::app::{
+    Key, MouseButton, MouseEvent, MouseKind, PointerShape, ResizeAxes, pointer_shape,
+};
 use crate::buffer::View;
+use crate::color::Color;
 use crate::controls::PopupStyle;
 use crate::lines::Line;
 use crate::menu::{MenuItem, MenuOutcome, MenuState};
 use crate::overlay::PopupPlacement;
 use crate::rect::Rect;
 use crate::style::Style;
+use crate::vector::{Fill, Stroke};
 
 const DEFAULT_GRIP_MENU_MAX_WIDTH: u16 = 32;
 const DEFAULT_GRIP_MENU_MAX_ROWS: u16 = 8;
+
+const GRIP_ICON_BG: Color = Color::hex(0x0F172A);
+const GRIP_ICON_NORMAL_BORDER: Color = Color::hex(0xCBD5E1);
+const GRIP_ICON_NORMAL_INNER: Color = Color::hex(0x94A3B8);
+const GRIP_ICON_HOVER_BORDER: Color = Color::hex(0x56CCF2);
+const GRIP_ICON_HOVER_INNER: Color = Color::hex(0x56CCF2);
+const GRIP_ICON_DRAG_BORDER: Color = Color::hex(0xFFD166);
+const GRIP_ICON_DRAG_INNER: Color = Color::hex(0xFFD166);
+const GRIP_ICON_FALLBACK: char = '▣';
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GripVisual {
+    Normal,
+    Hovered,
+    Dragging,
+}
+
+impl GripVisual {
+    const fn border(self) -> Color {
+        match self {
+            Self::Normal => GRIP_ICON_NORMAL_BORDER,
+            Self::Hovered => GRIP_ICON_HOVER_BORDER,
+            Self::Dragging => GRIP_ICON_DRAG_BORDER,
+        }
+    }
+
+    const fn inner(self) -> Color {
+        match self {
+            Self::Normal => GRIP_ICON_NORMAL_INNER,
+            Self::Hovered => GRIP_ICON_HOVER_INNER,
+            Self::Dragging => GRIP_ICON_DRAG_INNER,
+        }
+    }
+
+    const fn stroke_width(self) -> f32 {
+        match self {
+            Self::Normal => 1.25,
+            Self::Hovered => 1.5,
+            Self::Dragging => 1.75,
+        }
+    }
+
+    const fn inner_side(self) -> f32 {
+        match self {
+            Self::Normal => 0.16,
+            Self::Hovered => 0.18,
+            Self::Dragging => 0.20,
+        }
+    }
+}
+
+/// Draw the fixed framed-square grip icon in its 1×1 cell.
+///
+/// Native/vector-capable views draw an opaque dark plate, bright border and
+/// centered solid inner square through [`View::vector_with_viewbox`] using
+/// logical viewbox `0.5 × 1.0` (roughly isotropic for 1:2 character cells).
+/// Plain-text/`--dump` views use the framed-square glyph `▣` with explicit
+/// opaque background and foreground colors. Both paths use the built-in
+/// high-contrast grip palette independent of the underlying cell background
+/// and `SplitStyle`, so the handle stays visible on any header fill and theme.
+fn draw_grip_icon(view: &mut View<'_>, grip: Rect, state: GripVisual) {
+    let border = state.border();
+    if view.vector_glyphs() {
+        // Clear any pre-existing cell glyph; the vector layer paints its own
+        // opaque backing over the cell background.
+        view.print(grip.x, grip.y, " ", Style::new());
+        let mut canvas = view.vector_with_viewbox(grip, 0.5, 1.0);
+        let side = 0.38;
+        let cx = 0.25;
+        let cy = 0.5;
+        let x0 = cx - side * 0.5;
+        let y0 = cy - side * 0.5;
+        let inner = state.inner_side();
+        let ix = cx - inner * 0.5;
+        let iy = cy - inner * 0.5;
+        canvas.fill_rect(x0, y0, side, side, Fill::new(GRIP_ICON_BG));
+        canvas.fill_rect(ix, iy, inner, inner, Fill::new(state.inner()));
+        canvas.stroke_rect(
+            x0,
+            y0,
+            side,
+            side,
+            Stroke::new(border, state.stroke_width()),
+        );
+    } else {
+        let mut style = Style::new().fg(border).bg(GRIP_ICON_BG);
+        if !matches!(state, GripVisual::Normal) {
+            style = style.bold();
+        }
+        view.fill_char(grip, GRIP_ICON_FALLBACK, style);
+    }
+}
 
 /// Which axis a split divides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -262,10 +358,12 @@ impl SplitState {
     ///   (`(layout.second.right() - 1, layout.second.y)`), the right end of
     ///   the divider.
     ///
-    /// It renders a visible `↔` / `↕` glyph with the effective
-    /// [`SplitStyle`] (normal / hovered / dragging) and is the only mouse hit
-    /// target for the overlay divider; the full cell (including fractional
-    /// coordinates) hits. Collapsed splits and empty panes return no grip.
+    /// It renders a fixed framed-square vector icon (opaque dark backing with
+    /// bright border and solid inner square, fixed high-contrast colors
+    /// independent of `SplitStyle`/cell background; `▣` fallback for plain
+    /// text/`--dump`) and is the only mouse hit target for the overlay
+    /// divider; the full cell (including fractional coordinates) hits.
+    /// Collapsed splits and empty panes return no grip.
     ///
     /// Disabled by default, leaving the overlay divider display-only with no
     /// grip glyph or mouse interaction.
@@ -685,6 +783,27 @@ impl SplitState {
             .is_some_and(|grip| grip.contains(event.x, event.y))
     }
 
+    /// Pointer shape for the overlay resize grip in its current interaction
+    /// state.
+    ///
+    /// Returns [`PointerShape::ResizeHorizontal`] via [`pointer_shape`] when a
+    /// horizontal split's grip is hovered or being dragged, and
+    /// [`PointerShape::ResizeVertical`] for a vertical split. Single-axis
+    /// handles ignore `ctrl`/`shift`. Returns [`PointerShape::Arrow`] when the
+    /// grip is neither hovered nor dragging, or while its grip context menu is
+    /// open. Hosts can pass the event's modifier flags directly and apply the
+    /// result to `Context::set_cursor` on mouse move/drag events.
+    pub fn grip_pointer_shape(&self, ctrl: bool, shift: bool) -> PointerShape {
+        if self.grip_menu.is_open() || (!self.hovered && self.drag.is_none()) {
+            return PointerShape::Arrow;
+        }
+        let axes = match self.orientation {
+            SplitOrientation::Horizontal => ResizeAxes::Horizontal,
+            SplitOrientation::Vertical => ResizeAxes::Vertical,
+        };
+        pointer_shape(axes, ctrl, shift)
+    }
+
     fn on_hit_target(&self, layout: &SplitLayout, x: u16, y: u16) -> bool {
         if self.overlay_divider {
             self.grip_rect(layout)
@@ -946,18 +1065,28 @@ impl SplitState {
     /// enabled it instead draws a thin 1px vector rule on the pane boundary
     /// using [`View::hline`] / [`View::vline`] and the effective
     /// [`SplitStyle`] foreground color (`normal`, `hovered` or `dragging`),
-    /// without drawing character divider cells. When [`SplitState::resize_grip`]
-    /// is also enabled, the 1×1 cell at [`SplitState::grip_rect`] gets a
-    /// visible `↔` (horizontal split) or `↕` (vertical split) glyph using the
-    /// same effective style overlaid on the existing cell colors so it stays
-    /// visible over filled backgrounds and in plain-text/`--dump` output.
+    /// without drawing character divider cells.
+    ///
+    /// When [`SplitState::resize_grip`] is also enabled, the 1×1 cell at
+    /// [`SplitState::grip_rect`] gets a fixed framed-square icon (the same
+    /// shape for both orientations): native/offscreen views draw an opaque
+    /// backing plate, bright border and centered solid inner square as real
+    /// vector shapes via [`View::vector_with_viewbox`]; plain-text/`--dump`
+    /// views draw the framed-square glyph `▣`. The built-in high-contrast
+    /// colors do not depend on the cell background or `SplitStyle`, and normal
+    /// / hovered / dragging states use distinct colors and stroke widths.
     pub fn render_divider(&self, view: &mut View<'_>, layout: &SplitLayout, style: &SplitStyle) {
-        let effective = if self.drag.is_some() {
-            style.dragging
+        let state = if self.drag.is_some() {
+            GripVisual::Dragging
         } else if self.hovered {
-            style.hovered
+            GripVisual::Hovered
         } else {
-            style.normal
+            GripVisual::Normal
+        };
+        let effective = match state {
+            GripVisual::Normal => style.normal,
+            GripVisual::Hovered => style.hovered,
+            GripVisual::Dragging => style.dragging,
         };
         if self.overlay_divider {
             if layout.area.is_empty() {
@@ -973,11 +1102,7 @@ impl SplitState {
                 }
             }
             if let Some(grip) = self.grip_rect(layout) {
-                let glyph = match self.orientation {
-                    SplitOrientation::Horizontal => "↔",
-                    SplitOrientation::Vertical => "↕",
-                };
-                view.print(grip.x, grip.y, glyph, effective);
+                draw_grip_icon(view, grip, state);
             }
             return;
         }
@@ -1362,65 +1487,119 @@ mod tests {
         assert_eq!(hs.grip_rect(&hs.layout(Rect::new(0, 0, 0, 5))), None);
     }
 
+    fn grip_icon_ops(buf: &Buffer, grip: Rect) -> (Vec<Color>, Vec<(Color, f32)>) {
+        use crate::vector::VectorOp;
+        let layer = buf
+            .vectors()
+            .iter()
+            .find(|layer| layer.rect() == grip)
+            .expect("grip vector layer");
+        assert_eq!(layer.op_count(), 3);
+        let vb = layer.viewbox();
+        assert!((vb.0 - 0.5).abs() < f32::EPSILON);
+        assert!((vb.1 - 1.0).abs() < f32::EPSILON);
+        let mut fills = Vec::new();
+        let mut strokes = Vec::new();
+        for op in &layer.ops {
+            match op {
+                VectorOp::Fill { fill, .. } => fills.push(fill.color),
+                VectorOp::Stroke { stroke, .. } => strokes.push((stroke.color, stroke.width)),
+            }
+        }
+        (fills, strokes)
+    }
+
+    fn render_grip_vector(
+        width: u16,
+        height: u16,
+        split: &SplitState,
+        layout: &SplitLayout,
+        style: &SplitStyle,
+        fill: Style,
+    ) -> Buffer {
+        let mut buf = Buffer::new(width, height);
+        {
+            let mut view = buf.view();
+            view.fill_char(view.rect(), '#', fill);
+            split.render_divider(&mut view, layout, style);
+        }
+        buf
+    }
+
+    fn render_grip_fallback(
+        width: u16,
+        height: u16,
+        split: &SplitState,
+        layout: &SplitLayout,
+        style: &SplitStyle,
+        fill: Style,
+    ) -> Buffer {
+        let mut buf = Buffer::new(width, height);
+        buf.set_vector_glyphs(false);
+        {
+            let mut view = buf.view();
+            view.fill_char(view.rect(), '#', fill);
+            split.render_divider(&mut view, layout, style);
+        }
+        buf
+    }
+
     #[test]
-    fn overlay_resize_grip_renders_orientation_glyphs_and_state_styles() {
+    fn overlay_resize_grip_renders_framed_square_vectors_and_state_styles() {
         let style = SplitStyle {
             normal: Style::new().fg(Color::rgb(10, 20, 30)).dim(),
             hovered: Style::new().fg(Color::rgb(40, 50, 60)).bold(),
             dragging: Style::new().fg(Color::rgb(70, 80, 90)).bold().reversed(),
         };
-        let base_fg = Color::rgb(200, 210, 220);
-        let base_bg = Color::rgb(3, 6, 9);
-        let base = Style::new().fg(base_fg).bg(base_bg);
+        // Deliberately hostile/arbitrary underlying cell style: the icon must
+        // use its fixed opaque palette, not this background or SplitStyle.
+        let base = Style::new()
+            .fg(Color::rgb(250, 250, 250))
+            .bg(Color::rgb(255, 255, 255));
 
-        // Vertical split: grip sits at the right end of the horizontal
-        // boundary, i.e. the bottom/right pane's top-right cell.
+        // Vertical split: grip is at second pane's top-right cell.
         let v_area = Rect::new(0, 0, 20, 30);
         let mut vsplit = SplitState::vertical(8)
             .overlay_divider(true)
             .resize_grip(true);
-        assert!(vsplit.has_resize_grip());
         let vlayout = vsplit.layout(v_area);
-        assert_eq!(vlayout.second, Rect::new(0, 8, 20, 22));
-        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(19, 8, 1, 1)));
+        let v_grip = Rect::new(19, 8, 1, 1);
+        assert_eq!(vsplit.grip_rect(&vlayout), Some(v_grip));
 
-        let mut buf = Buffer::new(20, 30);
-        buf.set_vector_glyphs(false); // --dump-like plain-text buffer
-        {
-            let mut view = buf.view();
-            view.fill_char(view.rect(), '#', base);
-            vsplit.render_divider(&mut view, &vlayout, &style);
-        }
-        let cell = buf.cell(19, 8);
-        assert_eq!(cell.ch, '↕');
-        assert_eq!(cell.style.fg, style.normal.fg);
-        assert_eq!(cell.style.bg, base_bg); // existing fill background preserved
-        assert_eq!(cell.style.mods, style.normal.mods);
+        let buf = render_grip_vector(20, 30, &vsplit, &vlayout, &style, base);
+        assert_eq!(buf.cell(19, 8).ch, ' ');
         assert_eq!(buf.cell(18, 8).ch, '#');
-        assert_eq!(buf.cell(19, 7).ch, '#');
+        assert_eq!(buf.cell(18, 8).style, base);
+        assert!(buf.cells().iter().all(|c| c.ch != '↕' && c.ch != '↔'));
+        let (fills, strokes) = grip_icon_ops(&buf, v_grip);
+        assert_eq!(fills, vec![GRIP_ICON_BG, GRIP_ICON_NORMAL_INNER]);
+        assert_eq!(strokes, vec![(GRIP_ICON_NORMAL_BORDER, 1.25)]);
+        assert!(
+            fills
+                .iter()
+                .all(|&c| c != style.normal.fg && c != style.hovered.fg && c != style.dragging.fg)
+        );
         assert_eq!(buf.horizontal_rule(0, 8), Some(Line::thin(style.normal.fg)));
 
-        // Hovering anywhere in the grip cell uses the hovered style.
+        // Hovering anywhere in the grip cell highlights the icon and rule.
         assert_eq!(
             vsplit.handle_mouse(v_area, mouse_frac(19, 8, 200, 200, MouseKind::Move, 0)),
             None
         );
         assert!(vsplit.is_hovered());
-        let mut hover_buf = Buffer::new(20, 30);
-        hover_buf.set_vector_glyphs(false);
-        {
-            let mut view = hover_buf.view();
-            view.fill_char(view.rect(), '#', base);
-            vsplit.render_divider(&mut view, &vlayout, &style);
-        }
-        let cell = hover_buf.cell(19, 8);
-        assert_eq!(cell.ch, '↕');
-        assert_eq!(cell.style.fg, style.hovered.fg);
-        assert_eq!(cell.style.bg, base_bg);
-        assert_eq!(cell.style.mods, style.hovered.mods);
-        assert_ne!(cell.style, buf.cell(19, 8).style);
+        let hover_buf = render_grip_vector(20, 30, &vsplit, &vlayout, &style, base);
+        assert_eq!(hover_buf.cell(19, 8).ch, ' ');
+        let (hover_fills, hover_strokes) = grip_icon_ops(&hover_buf, v_grip);
+        assert_eq!(hover_fills, vec![GRIP_ICON_BG, GRIP_ICON_HOVER_INNER]);
+        assert_eq!(hover_strokes, vec![(GRIP_ICON_HOVER_BORDER, 1.5)]);
+        assert_ne!(hover_fills, fills);
+        assert_ne!(hover_strokes, strokes);
+        assert_eq!(
+            hover_buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.hovered.fg))
+        );
 
-        // Dragging uses the dragging style.
+        // Dragging uses the amber highlight and thicker border.
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
@@ -1429,19 +1608,13 @@ mod tests {
             None
         );
         assert!(vsplit.is_dragging());
-        let mut drag_buf = Buffer::new(20, 30);
-        drag_buf.set_vector_glyphs(false);
-        {
-            let mut view = drag_buf.view();
-            view.fill_char(view.rect(), '#', base);
-            vsplit.render_divider(&mut view, &vlayout, &style);
-        }
-        let cell = drag_buf.cell(19, 8);
-        assert_eq!(cell.ch, '↕');
-        assert_eq!(cell.style.fg, style.dragging.fg);
-        assert_eq!(cell.style.bg, base_bg);
-        assert_eq!(cell.style.mods, style.dragging.mods);
-        assert_ne!(cell.style, buf.cell(19, 8).style);
+        let drag_buf = render_grip_vector(20, 30, &vsplit, &vlayout, &style, base);
+        assert_eq!(drag_buf.cell(19, 8).ch, ' ');
+        let (drag_fills, drag_strokes) = grip_icon_ops(&drag_buf, v_grip);
+        assert_eq!(drag_fills, vec![GRIP_ICON_BG, GRIP_ICON_DRAG_INNER]);
+        assert_eq!(drag_strokes, vec![(GRIP_ICON_DRAG_BORDER, 1.75)]);
+        assert_ne!(drag_fills, fills);
+        assert_ne!(drag_fills, hover_fills);
         assert_eq!(
             drag_buf.horizontal_rule(0, 8),
             Some(Line::thin(style.dragging.fg))
@@ -1455,31 +1628,242 @@ mod tests {
         );
         assert!(!vsplit.is_dragging());
 
-        // Horizontal split: grip sits at the left side of the vertical
-        // boundary's top, i.e. the first/left pane's top-right cell.
+        // Horizontal split uses the exact same framed-square icon (no arrows)
+        // at the first pane's top-right cell.
         let h_area = Rect::new(2, 3, 30, 8);
         let hsplit = SplitState::horizontal(10)
             .overlay_divider(true)
             .resize_grip(true);
         let hlayout = hsplit.layout(h_area);
-        assert_eq!(hlayout.first, Rect::new(2, 3, 10, 8));
-        assert_eq!(hlayout.second, Rect::new(12, 3, 20, 8));
-        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(11, 3, 1, 1)));
-        let mut hbuf = Buffer::new(32, 10);
-        hbuf.set_vector_glyphs(false);
-        {
-            let mut view = hbuf.view();
-            view.fill_char(view.rect(), '.', base);
-            hsplit.render_divider(&mut view, &hlayout, &style);
-        }
-        let hcell = hbuf.cell(11, 3);
-        assert_eq!(hcell.ch, '↔');
-        assert_eq!(hcell.style.fg, style.normal.fg);
-        assert_eq!(hcell.style.bg, base_bg);
-        assert_eq!(hcell.style.mods, style.normal.mods);
-        assert_eq!(hbuf.cell(12, 3).ch, '.');
-        assert_eq!(hbuf.cell(11, 4).ch, '.');
+        let h_grip = Rect::new(11, 3, 1, 1);
+        assert_eq!(hsplit.grip_rect(&hlayout), Some(h_grip));
+        let hbuf = render_grip_vector(32, 10, &hsplit, &hlayout, &style, base);
+        assert_eq!(hbuf.cell(11, 3).ch, ' ');
+        assert_eq!(hbuf.cell(12, 3).ch, '#');
+        let (hfills, hstrokes) = grip_icon_ops(&hbuf, h_grip);
+        assert_eq!(hfills, fills);
+        assert_eq!(hstrokes, strokes);
         assert_eq!(hbuf.vertical_rule(12, 3), Some(Line::thin(style.normal.fg)));
+    }
+
+    #[test]
+    fn overlay_resize_grip_plain_text_fallback_uses_framed_square() {
+        use crate::style::Mods;
+        assert_eq!(crate::buffer::char_width(GRIP_ICON_FALLBACK), 1);
+        let style = SplitStyle {
+            normal: Style::new().fg(Color::rgb(10, 20, 30)),
+            hovered: Style::new().fg(Color::rgb(40, 50, 60)),
+            dragging: Style::new().fg(Color::rgb(70, 80, 90)),
+        };
+        // Light hostile background behind the icon must be replaced by the
+        // opaque built-in background.
+        let base = Style::new()
+            .fg(Color::rgb(5, 5, 5))
+            .bg(Color::rgb(245, 245, 245));
+
+        let v_area = Rect::new(0, 0, 20, 30);
+        let mut vsplit = SplitState::vertical(8)
+            .overlay_divider(true)
+            .resize_grip(true);
+        let vlayout = vsplit.layout(v_area);
+
+        let buf = render_grip_fallback(20, 30, &vsplit, &vlayout, &style, base);
+        assert!(buf.vectors().is_empty());
+        let cell = buf.cell(19, 8);
+        assert_eq!(cell.ch, '▣');
+        assert_eq!(cell.style.fg, GRIP_ICON_NORMAL_BORDER);
+        assert_eq!(cell.style.bg, GRIP_ICON_BG);
+        assert!(!cell.style.mods.contains(Mods::BOLD));
+        assert_eq!(buf.cell(18, 8).ch, '#');
+        assert_eq!(buf.cell(18, 8).style, base);
+        assert!(buf.cells().iter().all(|c| c.ch != '↕' && c.ch != '↔'));
+        assert_eq!(buf.horizontal_rule(0, 8), Some(Line::thin(style.normal.fg)));
+
+        // Horizontal split fallback uses the same framed-square glyph.
+        let h_area = Rect::new(2, 3, 30, 8);
+        let hsplit = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .resize_grip(true);
+        let hlayout = hsplit.layout(h_area);
+        let hbuf = render_grip_fallback(32, 10, &hsplit, &hlayout, &style, base);
+        let hcell = hbuf.cell(11, 3);
+        assert_eq!(hcell.ch, '▣');
+        assert_eq!(hcell.style.fg, GRIP_ICON_NORMAL_BORDER);
+        assert_eq!(hcell.style.bg, GRIP_ICON_BG);
+
+        // Hovered and dragging states have distinct explicit colors/modifiers.
+        assert_eq!(
+            vsplit.handle_mouse(v_area, mouse_frac(19, 8, 200, 200, MouseKind::Move, 0)),
+            None
+        );
+        let hover_buf = render_grip_fallback(20, 30, &vsplit, &vlayout, &style, base);
+        let hover = hover_buf.cell(19, 8);
+        assert_eq!(hover.ch, '▣');
+        assert_eq!(hover.style.fg, GRIP_ICON_HOVER_BORDER);
+        assert_eq!(hover.style.bg, GRIP_ICON_BG);
+        assert!(hover.style.mods.contains(Mods::BOLD));
+        assert_ne!(hover.style, cell.style);
+
+        assert_eq!(
+            vsplit.handle_mouse(
+                v_area,
+                mouse_frac(19, 8, 255, 255, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        let drag_buf = render_grip_fallback(20, 30, &vsplit, &vlayout, &style, base);
+        let drag = drag_buf.cell(19, 8);
+        assert_eq!(drag.ch, '▣');
+        assert_eq!(drag.style.fg, GRIP_ICON_DRAG_BORDER);
+        assert_eq!(drag.style.bg, GRIP_ICON_BG);
+        assert!(drag.style.mods.contains(Mods::BOLD));
+        assert_ne!(drag.style, cell.style);
+        assert_ne!(drag.style, hover.style);
+        assert_eq!(
+            drag_buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.dragging.fg))
+        );
+    }
+
+    #[test]
+    fn pointer_shape_axes_and_grip_pointer_shape_cover_modifiers() {
+        use crate::app::{PointerShape, ResizeAxes, pointer_shape};
+
+        for (ctrl, shift) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(
+                pointer_shape(ResizeAxes::Horizontal, ctrl, shift),
+                PointerShape::ResizeHorizontal
+            );
+            assert_eq!(
+                pointer_shape(ResizeAxes::Vertical, ctrl, shift),
+                PointerShape::ResizeVertical
+            );
+            assert_eq!(
+                PointerShape::for_resize_axes(ResizeAxes::Horizontal, ctrl, shift),
+                PointerShape::ResizeHorizontal
+            );
+        }
+        assert_eq!(
+            pointer_shape(ResizeAxes::Both, false, false),
+            PointerShape::ResizeAll
+        );
+        assert_eq!(
+            pointer_shape(ResizeAxes::Both, true, false),
+            PointerShape::ResizeVertical
+        );
+        assert_eq!(
+            pointer_shape(ResizeAxes::Both, false, true),
+            PointerShape::ResizeHorizontal
+        );
+        // Both modifiers cancel the single-axis constraint and fall back to
+        // four-way resizing.
+        assert_eq!(
+            pointer_shape(ResizeAxes::Both, true, true),
+            PointerShape::ResizeAll
+        );
+
+        let h_area = Rect::new(0, 0, 30, 10);
+        let mut hsplit = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .resize_grip(true);
+        assert_eq!(hsplit.grip_pointer_shape(false, false), PointerShape::Arrow);
+        assert_eq!(hsplit.grip_pointer_shape(true, true), PointerShape::Arrow);
+
+        assert_eq!(
+            hsplit.handle_mouse(h_area, mouse_frac(9, 0, 128, 128, MouseKind::Move, 0)),
+            None
+        );
+        assert!(hsplit.is_hovered());
+        for (ctrl, shift) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(
+                hsplit.grip_pointer_shape(ctrl, shift),
+                PointerShape::ResizeHorizontal
+            );
+        }
+        assert_eq!(
+            hsplit.handle_mouse(
+                h_area,
+                mouse_frac(9, 0, 0, 0, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert!(hsplit.is_dragging());
+        // Active drag keeps the resize shape even when the pointer leaves the
+        // grip cell.
+        assert_eq!(
+            hsplit.handle_mouse(h_area, mouse_frac(0, 0, 0, 0, MouseKind::Move, 0)),
+            None
+        );
+        assert!(hsplit.is_dragging());
+        assert_eq!(
+            hsplit.grip_pointer_shape(false, false),
+            PointerShape::ResizeHorizontal
+        );
+        assert_eq!(
+            hsplit.grip_pointer_shape(true, true),
+            PointerShape::ResizeHorizontal
+        );
+        assert_eq!(
+            hsplit.handle_mouse(
+                h_area,
+                mouse_frac(0, 0, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            None
+        );
+        assert_eq!(hsplit.grip_pointer_shape(false, false), PointerShape::Arrow);
+
+        let v_area = Rect::new(0, 0, 20, 30);
+        let mut vsplit = SplitState::vertical(8)
+            .overlay_divider(true)
+            .resize_grip(true);
+        assert_eq!(vsplit.grip_pointer_shape(false, false), PointerShape::Arrow);
+        assert_eq!(
+            vsplit.handle_mouse(v_area, mouse_frac(19, 8, 128, 128, MouseKind::Move, 0)),
+            None
+        );
+        assert!(vsplit.is_hovered());
+        for (ctrl, shift) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(
+                vsplit.grip_pointer_shape(ctrl, shift),
+                PointerShape::ResizeVertical
+            );
+        }
+        assert_eq!(
+            vsplit.handle_mouse(
+                v_area,
+                mouse_frac(19, 8, 0, 0, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert_eq!(
+            vsplit.grip_pointer_shape(false, false),
+            PointerShape::ResizeVertical
+        );
+        assert_eq!(
+            vsplit.grip_pointer_shape(true, true),
+            PointerShape::ResizeVertical
+        );
+        assert_eq!(
+            vsplit.handle_mouse(
+                v_area,
+                mouse_frac(0, 0, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            None
+        );
+        assert_eq!(vsplit.grip_pointer_shape(false, false), PointerShape::Arrow);
+
+        // While the right-click grip menu is open, avoid returning a stale
+        // resize shape.
+        hsplit.set_grip_menu(vec![MenuItem::action("Close")]);
+        assert_eq!(
+            hsplit.handle_mouse(
+                h_area,
+                mouse_frac(9, 0, 0, 0, MouseKind::Down(MouseButton::Right), 1)
+            ),
+            None
+        );
+        assert!(hsplit.is_grip_menu_open());
+        assert_eq!(hsplit.grip_pointer_shape(false, false), PointerShape::Arrow);
     }
 
     #[test]

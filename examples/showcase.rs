@@ -5,12 +5,13 @@
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
 //!   with thin vector separators and a fixed 1×1-cell top-right corner grip
-//!   (`↔`/`↕`, whole-cell hit, hover/drag/double-click reset). The rule line
-//!   itself is display-only; only the grip is interactive. The grip always
-//!   wins in `handle_mouse_low_priority`, while outside the grip clickable
-//!   content keeps priority and active drags stay captured. Right-clicking a
-//!   grip opens an optional `MenuState`-backed context menu with host-handled
-//!   actions (Reset / Minimize / Maximize / Close).
+//!   (framed vector square icon, `▣` plain-text fallback, whole-cell hit,
+//!   hover/drag/double-click reset, cursor via `grip_pointer_shape`). The rule
+//!   line itself is display-only; only the grip is interactive. The grip
+//!   always wins in `handle_mouse_low_priority`, while outside the grip
+//!   clickable content keeps priority and active drags stay captured.
+//!   Right-clicking a grip opens an optional `MenuState`-backed context menu
+//!   with host-handled actions (Reset / Minimize / Maximize / Close).
 //! * `DropdownButton` with a custom-drawn trigger, full trigger rect click
 //!   handling, press-drag-release selection, long clamped popup and keyboard
 //!   navigation;
@@ -453,9 +454,9 @@ impl ShowcaseApp {
                 self.on_split_event("上下", ev);
             }
             ctx.set_cursor(if self.split_x.is_dragging() {
-                PointerShape::ResizeHorizontal
+                self.split_x.grip_pointer_shape(m.ctrl, m.shift)
             } else {
-                PointerShape::ResizeVertical
+                self.split_y.grip_pointer_shape(m.ctrl, m.shift)
             });
             return;
         }
@@ -522,9 +523,9 @@ impl ShowcaseApp {
         // table resize. The divider line away from the grip never hovers.
         let mut shape = PointerShape::Arrow;
         if self.split_x.is_hovered() {
-            shape = PointerShape::ResizeHorizontal;
+            shape = self.split_x.grip_pointer_shape(m.ctrl, m.shift);
         } else if self.split_y.is_hovered() {
-            shape = PointerShape::ResizeVertical;
+            shape = self.split_y.grip_pointer_shape(m.ctrl, m.shift);
         } else if tabs_claimed || reset_claimed {
             shape = PointerShape::Hand;
         } else if table_claimed {
@@ -758,7 +759,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 右上角把手", st(CYAN));
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 方块图标", st(CYAN));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
@@ -770,9 +771,17 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(TEXT),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  固定右上角：横栏在左面板右上，", st(MUTED));
+    view.print_clipped(lx, ly, lw, "  固定右上角；矢量方框+内实心方块。", st(MUTED));
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  竖栏在下面板右上；整格命中。", st(MUTED));
+    view.print_clipped(lx, ly, lw, "  固定高对比色；--dump 回退 ▣。", st(MUTED));
+    ly += 1;
+    view.print_clipped(
+        lx,
+        ly,
+        lw,
+        "  光标: grip_pointer_shape()/ResizeAll。",
+        st(MUTED),
+    );
     ly += 1;
     view.print_clipped(
         lx,
@@ -1154,6 +1163,7 @@ fn run_dump(w: u16, h: u16) {
     let h = h.max(MIN_H);
     let mut app = ShowcaseApp::new();
     let mut buf = Buffer::new(w, h);
+    buf.set_vector_glyphs(false);
     {
         let mut view = buf.view();
         app.draw(&mut view);

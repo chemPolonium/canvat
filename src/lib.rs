@@ -51,8 +51,11 @@
 //!   zero-cell `.overlay_divider(true)` thin vector separators; the overlay
 //!   rule is display-only and `.resize_grip(true)` adds an opt-in 1×1-cell
 //!   top-right corner grip (first pane for horizontal splits, second pane for
-//!   vertical splits; `↔` / `↕`) as its exclusive mouse handle, with an
-//!   optional `MenuState`-backed right-click context menu (`.grip_menu(...)`);
+//!   vertical splits; fixed framed-square vector icon with `▣` plain-text
+//!   fallback) as its exclusive mouse handle, with
+//!   [`SplitState::grip_pointer_shape`] / [`pointer_shape`] / [`ResizeAxes`]
+//!   cursor helpers and an optional `MenuState`-backed right-click context
+//!   menu (`.grip_menu(...)`);
 //!   [`TooltipState`] hover-delayed, wrapped tooltips placed on the overlay
 //!   layer stack.
 //! * **Form fields & dialogs** — [`TextFieldState`] /
@@ -260,7 +263,7 @@ pub mod window;
 
 pub use app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
-    RepaintHandle, attach_parent_console,
+    RepaintHandle, ResizeAxes, attach_parent_console, pointer_shape,
 };
 pub use bar::{BarOrientation, BarSegment, BarStyle, progress_ratio};
 pub use big_text::{BigTextFit, BigTextLayer, BigTextOptions};
