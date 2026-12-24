@@ -7,8 +7,8 @@
 //! approximating them with cell glyphs such as `│`/`─`/`█`. The native Direct2D
 //! window backend renders them at pixel resolution (with fractional-cell thumb
 //! positions and sizes so the thumb glides smoothly rather than snapping to
-//! whole cells); the terminal and `--dump` backends ignore vector layers, so
-//! applications that want character scrollbars there can call the `*_chars`
+//! whole cells); `--dump` ignores vector layers, so applications that want
+//! character scrollbars there can call the `*_chars`
 //! fallback helpers on [`ScrollState`](crate::ScrollState),
 //! [`ListState`](crate::ListState), [`ScrollAreaState`](crate::ScrollAreaState)
 //! and [`TableState`](crate::TableState).

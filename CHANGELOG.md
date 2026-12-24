@@ -60,6 +60,12 @@ are allowed and expected between releases.
   current docs while keeping the overlay split/low-priority routing examples.
 
 ### Removed
+- **ANSI terminal backend removed**: dropped the `term` feature, `crossterm`
+  dependency, `src/term.rs`, `run_terminal` / `run_terminal_with`,
+  `RuntimeConfig`, `--terminal` example modes and the terminal backend
+  documentation. `--dump` remains for plain-text frame output (disable vector
+  control glyphs with `Buffer::set_vector_glyphs(false)` for Unicode
+  `☐`/`☑` and `○`/`◉` fallback).
 - Removed obsolete P0/P1 acceptance demos (`examples/roxy_like.rs`,
   `examples/p1.rs` and their assets); `examples/showcase.rs` replaces them as
   the focused demonstration of the newer primitives.

@@ -28,7 +28,7 @@
 //!   rendering uses traditional rectangular pixel-vector scrollbars
 //!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
 //!   viewport/content on the native window backend; `*_chars` fallback
-//!   helpers draw character scrollbars for terminal/`--dump` output.
+//!   helpers draw character scrollbars for `--dump` output.
 //! * **Bar control** — [`BarStyle`] / [`BarOrientation`] / [`BarSegment`] draw
 //!   square pixel-vector bars (track + fractional-cell fill/thumb segments)
 //!   through [`View::vector`]: horizontal or vertical progress meters
@@ -36,8 +36,8 @@
 //!   scrollbar-style thumbs (`draw_thumb`) and multi-segment bars
 //!   (`draw_segments`), with optional cross-axis `inset` and main-axis
 //!   `end_padding`. [`ScrollbarStyle`] delegates to this primitive. Bars are
-//!   vector-only; terminal/`--dump` output ignores them (use the character
-//!   helpers such as `ScrollState::draw_scrollbar_chars` or
+//!   vector-only; `--dump` output ignores them (use the character helpers
+//!   such as `ScrollState::draw_scrollbar_chars` or
 //!   [`ProgressState::render`] there).
 //! * **Controls** — [`ControlStyle`] (normal / hover / active / focused /
 //!   disabled) plus [`ButtonState`], [`CheckboxState`], [`SwitchState`],
@@ -146,8 +146,8 @@
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and
 //!   have a color + [`LineWeight`]. The native window backend draws them as
-//!   thin pixel lines between characters; the terminal backend cannot draw
-//!   between character cells and ignores the rule layer.
+//!   thin pixel lines between characters; `--dump` outputs only the character
+//!   layer.
 //! * **Real vector graphics regions** — [`View::vector`] /
 //!   [`View::vector_with_viewbox`] create a [`VectorCanvas`] anchored to an
 //!   exact integer rectangle of character cells. Inside it you draw real
@@ -162,8 +162,7 @@
 //!   rectangle (for example 2×2 or 3×3 cells per glyph) rendered at pixel
 //!   resolution by DirectWrite with [`BigTextOptions`] (alignment,
 //!   [`BigTextFit::Fit`] / [`BigTextFit::Stretch`], optional background);
-//!   the cell grid is untouched and the terminal backend falls back to
-//!   ordinary text.
+//!   the cell grid is untouched, and `--dump` ignores big-text layers.
 //! * **Pixel text layers** — [`View::vector_text`] adds [`TextLayer`]s at
 //!   fractional cell coordinates with an explicit pixel font size
 //!   ([`TextLayerOptions`]: size, bold, alignment, optional background) for
@@ -171,8 +170,7 @@
 //!   without touching the character grid.
 //! * **Braille dot canvas** — [`BrailleCanvas`]: 2×4 dots per cell, lines,
 //!   polylines, rectangles, circles, polygons (outline + fill). A cell-level
-//!   helper (also displayable in the terminal); prefer [`View::vector`] for
-//!   true pixel vector output.
+//!   helper; prefer [`View::vector`] for true pixel vector output.
 //! * **Images** — [`Image`] rendered into a region with [`View::image`] using
 //!   half-block, colored ASCII or braille thresholds; alpha blending + fit
 //!   modes (`Contain` / `Cover` / `Stretch`). With the optional `image`
@@ -186,21 +184,19 @@
 //!   feature) [`render_buffer_png`] / [`save_buffer_png`] export PNG files
 //!   without opening a window.
 //! * **Layout** — [`layout_h`] / [`layout_v`] with [`Constraint`]s.
-//! * **Runtime** — the [`App`] trait, backend-independent [`Event`]s, a
-//!   terminal backend ([`run_terminal`], feature `term`) and a native Win32
-//!   **Direct2D + DirectWrite** window backend ([`run_window`], feature
-//!   `window`). Both backends present incrementally: the window backend
-//!   coalesces `App::draw` into `WM_PAINT` and repaints only dirty rectangles
-//!   on a retained Direct2D target (skipping unchanged frames); the terminal
-//!   backend emits only cells that changed since the last frame.
+//! * **Runtime** — the [`App`] trait, backend-independent [`Event`]s, and a
+//!   native Win32 **Direct2D + DirectWrite** window backend ([`run_window`],
+//!   feature `window`). The window backend coalesces `App::draw` into
+//!   `WM_PAINT` and repaints only dirty rectangles on a retained Direct2D
+//!   target (skipping unchanged frames).
 //! * **Errors** — fallible APIs (backend startup, image loading/validation)
 //!   return [`Result<T>`] with the unified [`Error`] type (`Io` or `Message`).
 //!
 //! The native window backend is configured with [`WindowConfig`], including
 //! font family/height and DPI behavior. GUI-subsystem binaries that also
-//! support terminal/CLI modes can call [`attach_parent_console`] at startup;
-//! [`run_window`] also closes a console window owned solely by the process so
-//! it does not pop up over the GUI.
+//! support CLI output such as `--help`/`--dump` can call
+//! [`attach_parent_console`] at startup; [`run_window`] also closes a console
+//! window owned solely by the process so it does not pop up over the GUI.
 //!
 //! ## Quick start
 //!
@@ -255,14 +251,12 @@ pub mod widgets;
 
 #[cfg(all(feature = "window", windows))]
 pub mod file_dialog;
-#[cfg(feature = "term")]
-pub mod term;
 #[cfg(all(feature = "window", windows))]
 pub mod window;
 
 pub use app::{
     App, Context, Event, Key, KeyEvent, MouseButton, MouseEvent, MouseKind, PointerShape,
-    RepaintHandle, RuntimeConfig, attach_parent_console,
+    RepaintHandle, attach_parent_console,
 };
 pub use bar::{BarOrientation, BarSegment, BarStyle, progress_ratio};
 pub use big_text::{BigTextFit, BigTextLayer, BigTextOptions};
@@ -319,8 +313,6 @@ pub use widgets::{
 
 #[cfg(all(feature = "window", windows))]
 pub use file_dialog::{FileDialogFilter, OpenFileDialog, SaveFileDialog, SelectFolderDialog};
-#[cfg(feature = "term")]
-pub use term::{run_terminal, run_terminal_with};
 #[cfg(all(feature = "window", windows))]
 pub use window::{
     BORDERLESS_CONTROL_CELLS, BORDERLESS_CONTROLS_WIDTH, BORDERLESS_TITLEBAR_ROWS,

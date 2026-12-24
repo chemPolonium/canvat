@@ -230,8 +230,8 @@ impl ScrollState {
     /// `rect` (normally one cell wide, with `rect.h` rows). The lane cells are
     /// cleared to `track.bg`; the track fills the lane rectangle and the thumb
     /// is a rectangle whose height is proportional to `viewport / len`. The
-    /// native window backend renders them anti-aliased; terminal/`--dump`
-    /// backends ignore vector layers — call
+    /// native window backend renders them anti-aliased; `--dump` ignores
+    /// vector layers — call
     /// [`ScrollState::draw_scrollbar_chars`] for character scrollbars there.
     pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         if rect.is_empty() || rect.w == 0 {
@@ -244,7 +244,7 @@ impl ScrollState {
 
     /// Character fallback for [`ScrollState::draw_scrollbar`]: the track uses
     /// `│` in `track` style and the thumb uses `█` in `thumb` style. Useful
-    /// for terminal and `--dump` output where vector layers are not rendered.
+    /// for `--dump` output where vector layers are not rendered.
     pub fn draw_scrollbar_chars(
         &self,
         view: &mut View<'_>,
@@ -643,7 +643,7 @@ impl ScrollAreaState {
     /// `rect` (normally one column wide). The lane cells are cleared to
     /// `track.bg`; the track fills the lane and the thumb length is
     /// proportional to `viewport / content`. The native window backend draws
-    /// it through [`View::vector`]; terminal/`--dump` backends can use
+    /// it through [`View::vector`]; `--dump` can use
     /// [`ScrollAreaState::draw_v_scrollbar_chars`] instead.
     pub fn draw_v_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         if rect.is_empty() || rect.w == 0 {
@@ -664,7 +664,7 @@ impl ScrollAreaState {
     /// `rect` (normally one row high). The lane cells are cleared to
     /// `track.bg`; the track fills the lane and the thumb width is
     /// proportional to `viewport / content`. The native window backend draws
-    /// it through [`View::vector`]; terminal/`--dump` backends can use
+    /// it through [`View::vector`]; `--dump` can use
     /// [`ScrollAreaState::draw_h_scrollbar_chars`] instead.
     pub fn draw_h_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         if rect.is_empty() || rect.h == 0 {
@@ -741,8 +741,8 @@ impl ScrollAreaState {
         }
     }
 
-    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`) for terminal
-    /// or `--dump` fallback.
+    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`) for `--dump`
+    /// fallback.
     pub fn render_scrollbars_chars(
         &self,
         view: &mut View<'_>,
@@ -1193,7 +1193,7 @@ impl ListState {
     }
 
     /// Draw the list's vertical scrollbar using character glyphs (`│`/`█`)
-    /// for terminal or `--dump` fallback.
+    /// for `--dump` fallback.
     pub fn draw_scrollbar_chars(
         &self,
         view: &mut View<'_>,
@@ -1432,7 +1432,7 @@ pub(crate) enum ChoiceGlyph {
 /// Draw a unified checkbox/radio glyph in the 2×1-cell slot at `(x, row)`.
 ///
 /// Native/vector-capable views get real rounded-square/check or ring/dot
-/// shapes through `View::vector_with_viewbox`; terminal/`--dump` views
+/// shapes through `View::vector_with_viewbox`; `--dump` views
 /// (`View::vector_glyphs() == false`) get full-cell Unicode fallback
 /// characters (`☐`/`☑`, `○`/`◉`).
 pub(crate) fn draw_choice_glyph(
@@ -1604,7 +1604,7 @@ impl CheckboxState {
     ///
     /// Native/vector views draw a rounded square (with a checkmark when
     /// checked) in the shared 2-cell slot via [`View::vector_with_viewbox`];
-    /// terminal/`--dump` views (`Buffer::set_vector_glyphs(false)`) draw the
+    /// `--dump` views (`Buffer::set_vector_glyphs(false)`) draw the
     /// Unicode fallback `☐` / `☑`. The label starts at [`CHOICE_LABEL_X`].
     pub fn render(&self, view: &mut View<'_>, rect: Rect, label: &str, style: &ControlStyle) {
         if rect.is_empty() {
@@ -1770,7 +1770,7 @@ impl SwitchState {
 ///
 /// Each option occupies one row of `rect` (`labels[i]` on row `i`). The
 /// selected option draws a ring with a center dot and unselected options an
-/// empty ring (vector on native/off-screen, Unicode `◉` / `○` on terminal).
+/// empty ring (vector on native/off-screen, Unicode `◉` / `○` in `--dump`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RadioGroupState {
     len: usize,
@@ -1927,7 +1927,7 @@ impl RadioGroupState {
     ///
     /// Native/vector views draw a ring with a filled center dot for the
     /// selected option and an empty ring for the others through the shared
-    /// 2-cell slot; terminal/`--dump` views draw Unicode `◉` / `○` fallback
+    /// 2-cell slot; `--dump` views draw Unicode `◉` / `○` fallback
     /// characters. Labels start at [`CHOICE_LABEL_X`].
     pub fn render(&self, view: &mut View<'_>, rect: Rect, labels: &[&str], style: &ControlStyle) {
         if rect.is_empty() || self.len == 0 {
@@ -2197,11 +2197,11 @@ impl SliderState {
 ///
 /// This is the character-cell progress control: [`ProgressState::render`]
 /// draws filled/track cells with glyphs and an optional centered percentage
-/// label, so it works in terminals and `--dump` output. For a pixel-smooth
+/// label, so it works in `--dump` output. For a pixel-smooth
 /// vector bar with fractional-cell fill and no glyph fallback, use
 /// [`BarStyle::draw_progress`] / [`BarStyle::draw_progress_value`], or call
 /// [`ProgressState::render_vector`] to render this state's ratio with a
-/// [`BarStyle`]. The vector bar is ignored by terminal/`--dump` backends.
+/// [`BarStyle`]. The vector bar is ignored by `--dump`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProgressState {
     max: f64,
@@ -2284,7 +2284,7 @@ impl ProgressState {
     ///
     /// The ratio is derived from [`ProgressState::ratio`] (clamped to
     /// `0.0..=1.0`) and passed to [`BarStyle::draw_progress`]. Bars are
-    /// vector-only and ignored by terminal/`--dump` backends; use
+    /// vector-only and ignored by `--dump`; use
     /// [`ProgressState::render`] for a character fallback there.
     pub fn render_vector(
         &self,
@@ -2930,7 +2930,7 @@ mod tests {
         // Checked adds the checkmark polyline after the box stroke.
         assert_eq!(vec_buf.vectors()[1].op_count(), 2);
 
-        // Terminal/--dump fallback: full-cell Unicode glyphs.
+        // Plain-text/--dump fallback: full-cell Unicode glyphs.
         let mut buf = Buffer::new(16, 1);
         buf.set_vector_glyphs(false);
         {
@@ -3022,7 +3022,7 @@ mod tests {
         assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 0).ch, 'A');
         assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 1).ch, 'B');
 
-        // Terminal/--dump fallback: Unicode rings with a dot for selected.
+        // Plain-text/--dump fallback: Unicode rings with a dot for selected.
         let mut buf = Buffer::new(12, 3);
         buf.set_vector_glyphs(false);
         {

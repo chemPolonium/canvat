@@ -224,9 +224,7 @@ pub struct Buffer {
     /// Framework window-controls rectangle in application-grid coordinates,
     /// set by the native window backend before `App::draw`.
     window_controls_rect: Option<Rect>,
-    /// Draw control glyphs (check boxes, radio rings/dots) as vector shapes
-    /// when supported; disabled by the terminal backend so the Unicode
-    /// character fallback is emitted into cells instead.
+    /// Draw control glyphs as vector shapes; only `Buffer::set_vector_glyphs(false)` disables this for `--dump`/plain-text fallback.
     vector_glyphs: bool,
 }
 
@@ -254,10 +252,9 @@ impl Buffer {
     /// cells (`false`).
     ///
     /// The native window and off-screen Direct2D backends render vectors, so
-    /// the default keeps checkbox/radio shapes crisp at any DPI. The terminal
-    /// backend automatically calls `set_vector_glyphs(false)` because it can
-    /// only emit character cells. Manual plain-text `--dump` buffers should
-    /// disable it as well if they want visible checkbox/radio symbols.
+    /// the default keeps checkbox/radio shapes crisp at any DPI. Plain-text
+    /// `--dump` buffers should call `set_vector_glyphs(false)` so the Unicode
+    /// fallback glyphs are emitted into cells.
     pub fn set_vector_glyphs(&mut self, enabled: bool) {
         self.vector_glyphs = enabled;
     }
@@ -376,7 +373,7 @@ impl Buffer {
     /// [`View::set_ime_position`].
     ///
     /// The window backend anchors the IME composition and candidate windows
-    /// here; the terminal backend ignores it.
+    /// here.
     pub fn ime_position(&self) -> Option<(u16, u16)> {
         self.ime_position
     }
@@ -396,6 +393,7 @@ impl Buffer {
         self.window_controls_rect
     }
 
+    #[cfg(all(feature = "window", windows))]
     pub(crate) fn set_window_controls_rect(&mut self, rect: Option<Rect>) {
         self.window_controls_rect = rect;
     }
@@ -414,30 +412,6 @@ impl Buffer {
     /// [`crate::text_layer`]).
     pub fn text_layers(&self) -> &[TextLayer] {
         &self.text_layers
-    }
-
-    /// Cells with big-text layers flattened into ordinary cell text at each
-    /// layer's top-left corner (used by the terminal backend as a fallback;
-    /// the window backend renders the layers natively instead).
-    pub(crate) fn cells_with_big_text_fallback(&self) -> Vec<Cell> {
-        if self.big_text.is_empty() {
-            return self.cells.clone();
-        }
-        let mut out = self.clone();
-        {
-            let mut view = out.view();
-            for layer in &self.big_text {
-                let mut sub = view.region(layer.clip);
-                if let Some(bg) = layer.options.background {
-                    let r = sub.rect();
-                    sub.fill_char(r, ' ', bg);
-                }
-                let lx = layer.rect.x.saturating_sub(layer.clip.x);
-                let ly = layer.rect.y.saturating_sub(layer.clip.y);
-                sub.print(lx, ly, &layer.text, layer.style);
-            }
-        }
-        out.cells().to_vec()
     }
 
     /// Raw horizontal boundary rules: `height + 1` boundary rows × `width`
@@ -687,10 +661,9 @@ impl<'a> View<'a> {
         self.area
     }
 
-    /// Whether this buffer's output backend renders vector layers and controls
-    /// should therefore draw checkbox/radio glyphs as vector shapes. When
-    /// `false` (terminal/`--dump`), controls emit Unicode fallback characters
-    /// into cells instead.
+    /// Whether this buffer has vector output enabled and controls should draw
+    /// checkbox/radio glyphs as vector shapes. When `false` (`--dump`),
+    /// controls emit Unicode fallback characters into cells instead.
     pub const fn vector_glyphs(&self) -> bool {
         self.buf.vector_glyphs
     }
@@ -701,8 +674,7 @@ impl<'a> View<'a> {
     /// The native window backend moves the IME composition and candidate
     /// windows to this cell, so Chinese/Japanese/Korean candidate windows
     /// follow the caret. Coordinates are clamped to this view and stored in
-    /// absolute buffer coordinates for the current frame. The terminal backend
-    /// ignores it.
+    /// absolute buffer coordinates for the current frame.
     pub fn set_ime_position(&mut self, x: u16, y: u16) {
         if self.area.w == 0 || self.area.h == 0 {
             return;

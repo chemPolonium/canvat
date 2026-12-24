@@ -6,8 +6,7 @@ use std::fmt;
 /// or constructing an image, ...).
 #[derive(Debug)]
 pub enum Error {
-    /// An underlying I/O error (for example from the terminal backend or
-    /// reading an image file).
+    /// An underlying I/O error (for example reading an image file).
     Io(std::io::Error),
     /// A backend, decode or validation error with a human-readable
     /// description.

@@ -26,10 +26,9 @@
 //! ```
 //!
 //! Layers are rendered by the native window and off-screen Direct2D backends
-//! after ordinary glyphs and big text and before boundary rules. The terminal
-//! backend and `--dump` ignore pixel text layers. [`View::darken`] and
-//! [`View::cover`] apply to them (darkening colors or clipping covered cell
-//! pieces).
+//! after ordinary glyphs and big text and before boundary rules. `--dump`
+//! ignores pixel text layers. [`View::darken`] and [`View::cover`] apply to
+//! them (darkening colors or clipping covered cell pieces).
 
 use crate::buffer::View;
 use crate::color::{DEFAULT_BG, DEFAULT_FG, scale_color};
@@ -109,7 +108,7 @@ pub struct TextLayer {
     pub(crate) clip: Rect,
     /// Single-line text to render.
     pub(crate) text: String,
-    /// Text style (foreground color, modifiers, terminal fallback).
+    /// Text style (foreground color and modifiers).
     pub(crate) style: Style,
     /// Font size, weight, alignment and background options.
     pub(crate) options: TextLayerOptions,

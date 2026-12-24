@@ -2,7 +2,7 @@
 
 > **Alpha**：公开 API 尚不稳定，可能随时发生破坏性变更，不保留历史兼容层。详见仓库根目录 [`AGENTS.md`](AGENTS.md)。 English: [`README.en.md`](README.en.md).
 
-`canvat` 是一个**以字符网格为唯一坐标系**的轻量 GUI 框架，设计上受 TUI 启发：所有位置和尺寸都是字符格（cell），没有像素坐标，也没有复杂的控件树。核心库零第三方依赖；原生窗口后端使用 Direct2D + DirectWrite，终端后端使用 ANSI 转义序列。
+`canvat` 是一个**以字符网格为唯一坐标系**的轻量 GUI 框架，设计上受 TUI 启发：所有位置和尺寸都是字符格（cell），没有像素坐标，也没有复杂的控件树。核心库零第三方依赖；原生窗口后端使用 Direct2D + DirectWrite。
 
 框架目标是用少量原语组合出高密度终端风格界面（例如金融终端）：字符区域、背景、文字、中英混排、边界网格线、真正的矢量图和图片都落在同一张 `W × H` 字符网格上。
 
@@ -23,12 +23,12 @@
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
-- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线及 CJK 字符），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；终端后端回退为普通字符。
+- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线及 CJK 字符），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；`--dump` 纯文本输出忽略大字图层。
 - **像素定位文字层**：`View::vector_text(x, y, text, style, &TextLayerOptions)` 在浮点字符格坐标处添加 `TextLayer`，支持字号（设备像素，默认 10px）、粗体、`Align` 对齐、前景色与可选底色；由 DirectWrite 直接按像素渲染，不占用或修改字符格，适合密集图表刻度/游标读数。
 - **离屏渲染与 PNG 导出**：`render_buffer(&Buffer, &RenderOptions)` 在无窗口情况下复用 Direct2D + DirectWrite 绘制路径，把完整 `Buffer`（字符格、矢量层、BigText、像素文字层、规则线与已写入格子的图片）渲染为 RGBA `Image`；`render_buffer_rgba` 返回原始 RGBA 字节；启用 `image` feature 时 `render_buffer_png` / `save_buffer_png` 以及 `Image::encode_png` / `Image::save_png` 可编码并写出 PNG。
 - **图片与盲文点阵**：`Image` 支持半块字符、ASCII、盲文三种字符网格渲染模式；`BrailleCanvas` 提供 2×4 点/格的字符层绘图。
 - **布局**：`Rect`、`Align`、`VAlign`、`Constraint`、`layout_h` / `layout_v`。
-- **应用模型与两个后端**：`App` / `Context` / `Event`；原生 Win32 窗口后端（Direct2D + DirectWrite，整格吸附、DPI 感知、增量重绘）与 ANSI 终端后端（crossterm，增量输出）。
+- **应用模型与原生窗口后端**：`App` / `Context` / `Event`；原生 Win32 窗口后端（Direct2D + DirectWrite，整格吸附、DPI 感知、增量重绘）。
 - **统一错误类型**：可失败 API 返回 `canvat::Result<T>` / `canvat::Error`。
 
 ## 快速开始
@@ -67,7 +67,6 @@ impl App for MyApp {
 fn main() -> canvat::Result<()> {
     let cfg = WindowConfig::new("My App", 80, 24);
     canvat::run_window_with(MyApp, cfg)
-    // 或者终端后端：canvat::run_terminal(MyApp)
 }
 ```
 
@@ -83,7 +82,6 @@ fn main() -> canvat::Result<()> {
 
 ```powershell
 cargo run --example bloomberg
-cargo run --example bloomberg -- --terminal
 cargo run --example bloomberg -- --dump
 cargo run --example bloomberg -- --size=100x30
 ```
@@ -98,7 +96,6 @@ cargo run --example bloomberg -- --size=100x30
 
 ```powershell
 cargo run --example bilingual
-cargo run --example bilingual -- --terminal
 cargo run --example bilingual -- --dump --size=112x32
 cargo run --example bilingual -- --window --size=112x32
 ```
@@ -113,7 +110,6 @@ cargo run --example bilingual -- --window --size=112x32
 
 ```powershell
 cargo run --example input
-cargo run --example input -- --terminal
 cargo run --example input -- --dump --size=96x22
 cargo run --example input -- --window --size=96x22
 ```
@@ -135,7 +131,6 @@ cargo run --example input -- --window --size=96x22
 
 ```powershell
 cargo run --example widgets
-cargo run --example widgets -- --terminal
 cargo run --example widgets -- --dump --size=100x30
 cargo run --example widgets -- --window --size=100x30
 ```
@@ -148,7 +143,6 @@ cargo run --example widgets -- --window --size=100x30
 
 ```powershell
 cargo run --example showcase
-cargo run --example showcase -- --terminal
 cargo run --example showcase -- --dump --size=120x34
 cargo run --example showcase -- --window --size=120x34
 ```
@@ -163,7 +157,6 @@ cargo run --example showcase -- --window --size=120x34
 
 ```powershell
 cargo run --example editor
-cargo run --example editor -- --terminal
 cargo run --example editor -- --dump --size=110x32
 cargo run --example editor -- --window --size=110x32
 ```
@@ -183,12 +176,11 @@ cargo run --features image --example export_png -- export.png
 所有示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
-- `--terminal` / `-t`：ANSI 终端后端；
 - `--dump`：将一帧渲染为纯文本后退出（只包含字符层）；
 - `--size=W×H`：指定窗口/转储的网格尺寸；
 - `--help` / `-h`：帮助。
 
-启用 `window` feature 时，示例在 Windows 上链接为 GUI 子系统程序：双击或从资源管理器启动原生窗口不会弹出控制台窗口；从终端运行 `--help`、`--dump` 或 `--terminal` 时，`canvat::attach_parent_console()` 会附着到父终端并保留原有输出重定向。自定义控制台子系统程序调用 `run_window` 时，后端也会在控制台窗口仅属于本进程时自动分离并关闭它。
+启用 `window` feature 时，示例在 Windows 上链接为 GUI 子系统程序：双击或从资源管理器启动原生窗口不会弹出控制台窗口；从命令行运行 `--help` 或 `--dump` 时，`canvat::attach_parent_console()` 会附着到父控制台并保留原有输出重定向。自定义控制台子系统程序调用 `run_window` 时，后端也会在控制台窗口仅属于本进程时自动分离并关闭它。
 
 ## 核心概念
 
@@ -237,7 +229,7 @@ view.grid(
 );
 ```
 
-规则层与字符层分离，绘制在字符格之间，因此不会覆盖或占用任何字符；同一段边界后画的规则覆盖先画的规则。终端后端不支持像素级边界线，会忽略规则层。
+规则层与字符层分离，绘制在字符格之间，因此不会覆盖或占用任何字符；同一段边界后画的规则覆盖先画的规则。`--dump` 纯文本输出只包含字符层，不显示规则线。
 
 ### 真正的矢量区域
 
@@ -259,7 +251,7 @@ chart.fill_circle(last_x, last_y, 0.35, Fill::new(Color::hex(0x3DD68C)));
 - `Stroke::width` 以设备像素为单位（支持小数），不随 viewbox 缩放；
 - 绘制顺序：单元格背景 → 矢量图层 → 字符字形（含盲文/半块字符）→ 边界规则线。因此可以在矢量图上直接 `print` 文字标签。
 
-在原生窗口后端，每个矢量图元会转换为 Direct2D `ID2D1PathGeometry`（保留二次/三次贝塞尔），使用 `FillGeometry` / `DrawGeometry` 抗锯齿渲染。终端后端无法显示像素级矢量图，会忽略矢量图层。
+在原生窗口后端，每个矢量图元会转换为 Direct2D `ID2D1PathGeometry`（保留二次/三次贝塞尔），使用 `FillGeometry` / `DrawGeometry` 抗锯齿渲染。`--dump` 纯文本输出忽略矢量图层。
 
 ### 大字图层
 
@@ -287,7 +279,7 @@ view.big_text_scaled(20, 1, "OK", 2, Style::new().fg(Color::hex(0x4EDD96)));
 - 原生窗口后端用 DirectWrite 按矩形像素尺寸缩放渲染，支持粗体/斜体/下划线、CJK 字符和可选背景；绘制顺序为 单元格背景 → 矢量图层 → 普通字符 → 大字图层 → 边界规则线，因此规则线仍可压在大字上；
 - 坐标仍以字符格为单位；`Fit` 保持字体宽高比并在剩余空间内按 `Align` / `VAlign` 对齐，`Stretch` 分别横向/纵向填满矩形；
 - `View::darken` / `View::cover` 会压暗或裁剪/移除被遮罩的大字图层片段；
-- 终端后端回退为普通字符（绘制在图层左上角），`--dump` 忽略大字图层。示例见 `examples/big_text.rs`。
+- `--dump` 纯文本输出忽略大字图层。示例见 `examples/big_text.rs`。
 
 ### 像素定位文字层
 
@@ -312,7 +304,7 @@ view.vector_text(
 ```
 
 - `TextLayer` 记录绝对浮点锚点、裁剪格矩形、文本、样式与选项，可通过 `Buffer::text_layers()` 遍历；
-- 原生窗口与离屏渲染在普通字符和大字之后、边界规则之前用 DirectWrite 绘制（粗体也可由样式 `BOLD` 开启），终端后端与 `--dump` 忽略该层；
+- 原生窗口与离屏渲染在普通字符和大字之后、边界规则之前用 DirectWrite 绘制（粗体也可由样式 `BOLD` 开启），`--dump` 忽略该层；
 - `View::darken` / `View::cover` 会按格子裁剪/压暗文字层片段。
 
 ### 离屏渲染与 PNG 导出
@@ -360,7 +352,7 @@ view.image(
 
 启用可选 `image` feature 后可用 `Image::open(path)` / `Image::decode(bytes)` 读取 PNG / JPEG / GIF，并可用 `Image::encode_png` / `Image::save_png` 输出 PNG；`Image::to_rgba` 始终返回非预乘 RGBA 字节。
 
-`BrailleCanvas` 是另一种“在单元格内用盲文点阵近似矢量”的工具（2×4 点/格，终端后端也可显示）：
+`BrailleCanvas` 是另一种“在单元格内用盲文点阵近似矢量”的工具（2×4 点/格，输出仍为普通字符层，可随 `--dump` 导出）：
 
 ```rust
 let mut canvas = BrailleCanvas::new(20, 6);
@@ -506,7 +498,7 @@ if list.scrollbar_thumb().is_some() {
 
 - **表头与表格竖线**：`TableStyle` 新增 `vertical_lines: bool`（默认 `true`，总开关/表头竖线）、`vertical_body_lines: bool`（默认 `false`，是否也在数据区绘制竖线）与 `vertical_line: Line`（默认 `Line::thin(Color::Reset)`，`Theme::dark()/light()` 使用 `palette.border_soft`）；默认只在表头绘制竖线（表头列边界与左右边缘），数据区默认不画任何列内/外竖线。竖线通过边界规则层（`View::vline`，不占用字符格、不改变列宽/文本位置）绘制，遵循固定列与连续横向滚动裁剪，不覆盖纵向滚动条车道。`render_header` 绘制表头竖线，`render_rows` 只在 `vertical_lines && vertical_body_lines` 时绘制数据区竖线；也可直接调用 `TableState::render_vertical_lines(view, &layout, &style)`。将 `vertical_lines` 设为 `false` 可关闭全部竖线。
 
-滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；终端后端为整数格坐标（分数为 0）。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`（终端后端映射 crossterm 横向滚动为 ±120）。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，`examples/showcase.rs` 的表格拖拽捕获已接入）。终端与 `--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
+滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；`MouseEvent` 默认 x_frac/y_frac 为 0。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，`examples/showcase.rs` 的表格拖拽捕获已接入）。`--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
 
 ### 通用树形控件（`TreeState`）
 
@@ -646,8 +638,8 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 ```
 
 - **按钮** `ButtonState`：`handle_mouse(rect, event)`（左键按下抬起算点击）、`handle_key(Key::Enter | Key::Char(' '))`、`set_enabled`、`set_focused`、`render(view, rect, label, &ControlStyle)`。
-- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换。复选框在统一的 2×1 格槽位（`CHOICE_GLYPH_WIDTH`）及 1 格间距（标签从 `CHOICE_LABEL_X` 开始）中绘制：原生窗口/离屏 PNG 用 `View::vector_with_viewbox` 绘制矢量圆角方框与对勾；终端/`--dump` 在 `Buffer::set_vector_glyphs(false)` 时（终端后端自动设置）回退为 `☐`/`☑` Unicode 字符。开关继续绘制 `[ ON ]`/`[ OFF]` + 标签。
-- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，使用与复选框相同的 2×1 槽位：原生/离屏绘制圆环和选中时的中心圆点，终端/`--dump` 绘制 Unicode `○`/`◉`；`MultiSelectState` 弹窗清单也复用同一勾选图形。
+- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换。复选框在统一的 2×1 格槽位（`CHOICE_GLYPH_WIDTH`）及 1 格间距（标签从 `CHOICE_LABEL_X` 开始）中绘制：原生窗口/离屏 PNG 用 `View::vector_with_viewbox` 绘制矢量圆角方框与对勾；`--dump` 等纯文本输出在 `Buffer::set_vector_glyphs(false)` 时回退为 `☐`/`☑` Unicode 字符。开关继续绘制 `[ ON ]`/`[ OFF]` + 标签。
+- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，使用与复选框相同的 2×1 槽位：原生/离屏绘制圆环和选中时的中心圆点，`--dump` 绘制 Unicode `○`/`◉`；`MultiSelectState` 弹窗清单也复用同一勾选图形。
 - **滑块** `SliderState`：支持单击/拖拽定位、方向键/PageUp/PageDown/Home/End、`set_value` / `set_ratio` / `increment`、`value()` / `ratio()`，绘制 `━` 填充、`●` 滑块与 `─` 轨道。
 - **进度条** `ProgressState` + `ProgressOptions`：`set_value` / `set_ratio`、`ratio()` / `percent()`、`render(view, rect, &ProgressOptions)`（字符格填充/轨道/居中百分比，可配置字符与样式）；像素平滑矢量进度条使用 `BarStyle::draw_progress` / `draw_progress_value`，或 `ProgressState::render_vector(view, rect, orientation, &BarStyle)`，详见上文“像素矢量条 `BarStyle`”。
 - **标签页** `TabsState`：`new` / `set_tabs`、`selected` / `select` / `move_by`、`handle_key`、`hit`、`handle_mouse`、`render(view, rect, &ControlStyle)`。
@@ -661,7 +653,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **表格** `TableState`：`TableColumn::new(title, width).align(...).right().min_width(...).max_width(...).sortable(...).resizable(...)`；表头列宽拖拽区为分隔线左右各 0.5 格，通过 `hit_mouse(&layout, event)` / `pointer_shape_at_mouse(&layout, event)` 使用 `MouseEvent::fx` 亚格精度，`apply_pointer_shape_mouse(ctx, &layout, event)` 直接设置光标请求（整数版 `pointer_shape_at(&layout, x, y)` / `apply_pointer_shape` 仍可用，以分隔线右侧首格近似），拖拽进行中保持 `PointerShape::ResizeHorizontal`，其余 `PointerShape::Arrow`，`cancel_drag()` / `Esc` 取消拖拽；`TableStyle::vertical_lines`（默认 `true`，总开关/表头竖线）与 `vertical_body_lines: bool`（默认 `false`，开启后在数据区也绘制竖线）、`vertical_line: Line` 通过边界规则层在表头（默认仅表头）与可见数据行绘制列/表格边缘竖线（`render_header` 画表头、`render_rows` 仅在显式开启 body 竖线时画数据区，或 `render_vertical_lines` 手动调用；不占字符格、不改列宽，Theme 用 `border_soft`）；`layout(area)` 返回 `header / body / vbar / hbar`，`visible_rows()` 做纵向虚拟化、`visible_columns(&layout)` / `cell_rect` / `header_cell_rect` / `row_rect` / `row_span_rect`（跨可见列整行矩形，用于展开/详情子行整行文本，排除滚动条车道、含固定列与横向滚动裁剪）/ `column_rect` 给几何，`handle_mouse(area, event)` 返回 `TableEvent::{SelectCell, ActivateCell, ContextMenu, SortChanged, SortCleared, ColumnResized, HeaderClick, Scrolled}`，`handle_key` 支持 `Up/Down/PageUp/PageDown/Home/End/Left/Right/Enter/Esc`；`render_rows` 负责按可见行绘制整表格宽度的交替底色（`TableStyle::row_style` / `row_alt_style`，选中行 `selected_row_style` 覆盖条纹），`render_header` / `render_scrollbars` 负责表头（当前排序列标题追加 ` ↑` / ` ↓` 指示符）与滚动条，`set_fixed_columns(n)` 固定首列。排序默认三态循环：不排序 → 升序（`SortChanged`）→ 降序（`SortChanged`）→ 取消排序（`SortCleared`，应用据此恢复原始顺序），`set_clear_sort_on_third_click(false)` / `.clear_sort_on_third_click(false)` 可改为仅升序/降序两态，`set_sort(None)` 仍可显式清除排序；实际比较规则与数据行重排由应用负责。横向滚动按连续字符格偏移（`h_scroll()` / `h_scroll_max()` / `scroll_h_by(cells)` / `scroll_h_to(cells)`）工作，`column_rect` / `header_cell_rect` / `cell_rect` 会在视口两侧裁剪被部分遮挡的列，`ensure_col_visible` 按连续偏移把选中列滚入视口，横向滚动条 thumb 长度与拖动/滚轮都使用同一偏移比例。`MouseEvent::clicks` 为 `2` 表示双击（窗口 `WM_*DBLCLK` / 终端时间合成）。
 - **树形控件** `TreeState` / `TreeNode` / `TreeStyle` / `TreeLayout` / `TreeRowLayout` / `TreeHit` / `TreeEvent`：`TreeNode::new(key)` / `TreeNode::child(key, parent)` 链接父节点并可 `.has_children(true)`；`set_nodes` / `expand` / `collapse` / `toggle_expanded` / `expand_all` / `collapse_all` / `is_expanded` / `expand_all` / `collapse_all` 维护森林与懒加载展开；`visible_rows()` 返回带 `prefix`（`├─ ` / `└─ ` / `│  `）的扁平可见行，`visible_row_layouts(&layout)` 提供每行 `row_rect` / `hit_rect` / `prefix_rect` / `prefix_width` / `marker_rect` / `content_rect`；`selected_key` / `select_key` / `select_index` / `handle_key` / `handle_mouse` 支持完整导航、滚轮 3 行、整行窗格宽度命中、展开标记点击与 `TreeEvent`；`render_rows` / `render_prefixes` / `render_drop_outline` / `render_scrollbar`（及 `render_scrollbar_chars`）负责树形底图；`begin_drag` / `update_drag` / `set_drag_valid` / `end_drag` / `cancel_drag` 配合 `TreeDrag` / `TreeDrop`、自动边缘滚动与 `TreeStyle` 的拖放有效/无效样式（`View::outline` 粗线）实现通用拖放悬停。
 - **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；`SelectFolderDialog::new().title(...).initial_dir(...).must_exist(true).show(ctx.raw_window_handle())` 选择真实文件系统文件夹（`IFileOpenDialog` + `FOS_PICKFOLDERS` / `FOS_FORCEFILESYSTEM` / `FOS_PATHMUSTEXIST`），返回 `Ok(Option<PathBuf>)`，取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。`file_dialog` 模块与上述对话框类型仅在 `window` feature + Windows 下编译导出（与既有 `OpenFileDialog` / `SaveFileDialog` 约定一致）。
-- **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘（终端后端用 20 ms 轮询上限模拟唤醒），应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
+- **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘，应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
 
 - **分栏与分隔条** `SplitState` / `SplitOrientation` / `SplitAnchor` / `SplitLayout` / `SplitEvent` / `SplitStyle`：`SplitState::horizontal(w)` / `horizontal_end(w)` / `vertical(h)` / `vertical_end(h)` 配置 `.min_size` / `.max_size` / `.min_other`；`.overlay_divider(true)`（`is_overlay_divider()` 查询）启用零厚度覆盖分隔条：`layout(area)` 让 `first` / `second` 直接无缝铺满 `area`（不占 1 格行/列，`divider` 为零厚度边界矩形），`render_divider(view, &layout, &SplitStyle)` 用 `View::hline` / `View::vline` 在边界绘制 1px 细矢量线并使用 `normal` / `hovered` / `dragging` 前景色（不写 `─`/`│` 字符、不占字符行），`handle_mouse` 通过 `MouseEvent::fx`/`fy` 在边界附近命中；水平 split（竖分隔条）默认左右各 1/2 格，垂直 split（横分隔条）默认上下各 1/4 格，可用 `.overlay_divider_hit_tolerance(f32)` 调整（`overlay_hit_tolerance()` 查询，非有限或负值按 0 处理），`hit_divider_mouse(area, event)` 可做非改状态精确命中查询；分隔条调整优先级较低，宿主应让 Tabs/按钮等可点击内容先处理事件，使用 `handle_mouse_low_priority(area, event, content_claimed)` 转发未认领事件（claimed 只应标记实际可点击命中，如 `TabsState::hit(...).is_some()` 或按钮矩形，不要整行容器全标 claimed，这样控件之间的空隙仍可拖动分隔条；已拖动时仍持续处理，认领时清除悬停并忽略 Down，不抢焦点/光标），拖动/悬停/双击重置均照常工作；默认仍保留原有 1 格分隔条行为。`layout(area)` / `split(area)` 返回 `first / divider / second`；`handle_mouse(area, event)` 支持拖动分隔条（拖出区域直到释放仍继续）、双击重置并返回 `SplitEvent`；`handle_key` 方向键/Page/Home/End 调整；`set_collapsed` / `toggle_collapsed` 折叠展开；`size()` / `set_size()` 用于持久化偏好尺寸；`render_divider(view, &layout, &SplitStyle)` 绘制一致的 resize handle。端锚定（`*_end`）用于右侧 Inspector 与底部报告面板，窗口缩小时保留偏好尺寸并在空间恢复后还原。
 - **Tooltip 状态** `TooltipState` / `TooltipStyle`：`hover(target_id, anchor, text, ticks)` 记录悬停目标（同一目标内移动不重置延迟，切换目标重新计时），`clear()` 在点击/滚动/`Esc`/失焦时立即隐藏，`sync(ticks, bounds, &mut LayerStack)` 在延迟到达后打开/更新/关闭 `OverlayKind::Tooltip` 层（自动翻转/夹取，外部点击或 resize/blur 关闭时同步清除 hover 防止重开），`OverlayPolicy::tooltip()` 默认 `pass_through = true`，因此外部按下/滚轮/拖拽关闭 tooltip 后同一事件会透传给下层/base，而点击 tooltip 本身只关闭 tooltip；`lines()` / `rect()` / `layer()` 提供布局信息，`render(view, &TooltipStyle)` 绘制背景、外框（`TooltipStyle::border` 边界规则线）与换行文本（文本固定为常规字重，`BOLD` 修饰符会被移除）；`delay_ticks` / `max_width` / `max_lines` / `gap` / `placement` 可配置。
@@ -693,15 +685,6 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽（单元格坐标 + 像素换算的 `x_frac`/`y_frac` 亚格优先级，用于平滑滚动条拖动）、滚轮（`WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL`，高精度小 delta 累积与可配置灵敏度，产生 `MouseKind::{ScrollUp, ScrollDown, ScrollLeft, ScrollRight}` 与 `wheel_x`/`wheel_y`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。**IME 内联组合**：在 `WM_IME_SETCONTEXT` 中隐藏默认组合窗口，处理 `WM_IME_STARTCOMPOSITION` / `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，读取 `GCS_COMPSTR` 投递 `Event::Composition(Some(text))` / `None`，读取 `GCS_RESULTSTR` 转为普通字符事件提交；应用用 `TextInputState::set_composition` + `render` 即可按界面字体内联绘制拼音/原始输入，原生候选列表通过 `ImmSetCompositionWindow` + `ImmSetCandidateWindow` 锚定到 `View::set_ime_position` 上报的光标格（`TextInputState::render` 自动上报组合文本末尾；滚动/折行后仍跟随）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / ResizeHorizontal / ResizeVertical / Hidden；后两者映射 `IDC_SIZEWE` / `IDC_SIZENS`，适用于分栏分隔条与表头列宽拖拽），`Context::reset_cursor()` 恢复默认箭头；`Context::set_background_color(Color)` 动态更新窗口清屏/留白背景色（全屏/最大化/非整格客户区网格外余白与 `Color::Reset` 单元格使用该色；改色触发全量重绘，`Color::Reset` 恢复框架默认背景）；`TableState::pointer_shape_at(&layout, x, y)` 在表头列宽拖拽命中区或进行中的列宽拖拽返回 `PointerShape::ResizeHorizontal`，其余返回 `PointerShape::Arrow`，`TableState::apply_pointer_shape(ctx, &layout, x, y)` 可直接写入光标请求，`TableState::cancel_drag()` / `Esc` 取消拖拽；窗口失焦时原生后端自动重置为箭头光标。`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
 - 设置环境变量 `CANVAT_PROFILE=1` 可每 40 帧向 stderr 输出平均耗时统计（plan / draw / update、full / regions / skip 次数）。
 
-### 终端后端（`term` feature）
-
-基于 `crossterm`，使用备用屏幕与 24-bit 真彩色 ANSI 转义序列：
-
-- 每帧与上一帧单元格比较，只输出变化的单元格（合并相邻改动、跳过宽字符第二半格），整帧无变化时不写终端；
-- 支持 resize、鼠标捕获（由 `RuntimeConfig::mouse` 控制）、bracketed paste（`Event::Paste(String)`）与同步输出序列；
-- `Context::set_clipboard` 通过 OSC 52 尽力写入系统剪贴板；`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，由应用决定复制或退出；
-- 终端无法在字符格之间画像素线，也不支持像素级矢量图层，因此忽略规则层与矢量层；字符内容、颜色与布局仍正常显示。
-
 ### 错误类型
 
 可失败 API（后端启动、图片加载/校验等）统一返回 `canvat::Result<T>`：
@@ -721,16 +704,12 @@ pub enum Error {
 
 | feature | 内容 | 默认 |
 | --- | --- | --- |
-| `term` | ANSI 终端后端（`crossterm`） | 开启 |
 | `window` | Win32 原生窗口后端（`windows-sys` + `windows`：Direct2D / DirectWrite） | 开启 |
 | `image` | PNG / JPEG / GIF 文件解码（`image` crate，关闭默认特性） | 关闭 |
 
 ```toml
-# 只使用核心（自定义后端或在测试中生成 Buffer）
+# 只使用核心（在测试中生成 Buffer 或自定义后端）
 canvat = { path = "...", default-features = false }
-
-# 仅终端
-canvat = { path = "...", default-features = false, features = ["term"] }
 
 # 仅原生窗口
 canvat = { path = "...", default-features = false, features = ["window"] }
@@ -768,8 +747,7 @@ src/
   big_text.rs  大字图层 API（BigTextLayer / BigTextOptions / BigTextFit）
   braille.rs   BrailleCanvas 盲文点阵画布
   image.rs     Image 与字符网格图片渲染
-  app.rs       App trait、Context、Event、RuntimeConfig
-  term.rs      终端后端
+  app.rs       App trait、Context、Event
   file_dialog.rs 原生打开/保存文件与选择文件夹对话框（comdlg32 / IFileOpenDialog）
   window.rs    Direct2D + DirectWrite 原生窗口后端
 examples/
@@ -791,7 +769,7 @@ assets/
 
 ## 已知限制与注意事项
 
-- 规则线与矢量图层只在原生窗口后端渲染；终端后端和 `--dump` 只输出字符层（大字图层在终端后端回退为普通字符，在 `--dump` 中忽略）。`BarStyle` 矢量条同样仅由原生窗口/离屏 Direct2D 后端渲染，终端/`--dump` 不显示；内置滚动条默认使用传统矩形矢量样式，终端/`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助，进度条可用 `ProgressState::render` 字符渲染。
+- 规则线与矢量图层只在原生窗口后端/离屏 Direct2D 后端渲染；`--dump` 只输出字符层（忽略大字图层与像素文字层）。`BarStyle` 矢量条同样仅由原生窗口/离屏 Direct2D 后端渲染，`--dump` 不显示；内置滚动条默认使用传统矩形矢量样式，`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助，进度条可用 `ProgressState::render` 字符渲染。
 - 默认 viewbox 以字符格为单位；由于字符格通常不是正方形，默认坐标空间中的“圆”会被纵向拉伸。需要屏幕比例正确的圆形/曲线时，用 `vector_with_viewbox` 传入与像素宽高比匹配的 viewbox，或使用 `fill_ellipse`。
 - 矢量描边宽度 `Stroke::width` 为设备像素单位，不随 viewbox 缩放。
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。
@@ -799,8 +777,8 @@ assets/
 - `Buffer::resize` 保留重叠区域的字符与规则；矢量图层与大字图层保持绝对单元格坐标，由后端在渲染时裁剪。
 - 窗口后端仅在 Windows 上可用；默认字体链为 `Sarasa Fixed SC` → `SimHei`（二者均同时覆盖拉丁与 CJK，不再设置独立 CJK fallback；缺失符号走 DirectWrite 系统 fallback 如 Segoe UI Symbol）。
 - 不提供保留式控件树/DOM；框架提供轻量控件状态与渲染辅助（按钮、复选框、开关、单选组、滑块、进度条、标签页、输入框、文本/数值字段、列表/二维滚动、可拖拽分栏、tooltip、确认框、浮层栈、下拉/多选、菜单/命令面板、虚拟化表格），布局与焦点顺序由应用组合。
-- 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持；终端后端忽略这些功能。
-- 终端后端鼠标事件只有字符格精度（`MouseEvent::x_frac` / `y_frac` 为 0），像素级平滑滚动条拖动仅在原生窗口后端可用。精确式触控板滚轮目前通过累积小 delta 为整步滚动并支持灵敏度配置，尚未提供亚字符平滑滚动/惯性或 `WM_POINTERWHEEL`/手势路径。
+- 原生文件对话框、系统图标加载、文件拖放仅原生 Windows 窗口后端支持。
+- 原生窗口鼠标事件带亚格精度（`MouseEvent::x_frac` / `y_frac`），像素级平滑滚动条拖动在原生窗口后端可用。精确式触控板滚轮目前通过累积小 delta 为整步滚动并支持灵敏度配置，尚未提供亚字符平滑滚动/惯性或 `WM_POINTERWHEEL`/手势路径。
 - `Backdrop::Dim(alpha)` / `View::darken` 按比例压暗 RGB 颜色（不是逐像素 alpha 混合），覆盖单元格样式、边界规则线、矢量图层与大字图层在遮罩区域内的部分（部分覆盖的图层会拆分为裁剪片段）；需要完全不透明遮盖时使用 `Backdrop::Opaque(style)` / `Backdrop::OpaqueLocal(style)` / `View::cover`，它会清除遮罩内底层 cells、规则线、矢量与大字片段并用指定样式填充，随后绘制的模态内容不受影响；`OpaqueLocal` 只覆盖弹窗自身矩形，窗口外界面保持原色。
 - 代码编辑器 `CodeEditorState` 当前支持单选区/单光标（尚未实现多光标、软换行、正则搜索、迷你地图或 LSP）；多行编辑、语言高亮、折叠、补全、签名、诊断和断点由应用通过 `CodeLanguage` 适配。
 - `App::draw` 在窗口后端可能被延迟/合并到 `WM_PAINT`，且未变化的帧可能被跳过，不应假设 `update` 后立即调用 `draw`。

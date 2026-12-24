@@ -13,7 +13,6 @@
 //!
 //! Run modes:
 //!   cargo run --example bilingual                     native Direct2D window
-//!   cargo run --example bilingual -- --terminal       ANSI terminal backend
 //!   cargo run --example bilingual -- --dump           plain-text frame dump
 //!   cargo run --example bilingual -- --size=100x30    startup size (window/dump)
 //!
@@ -117,7 +116,7 @@ const ENTRIES: [Entry; 6] = [
         zh: "增量呈现",
         en: "Incremental present",
         zh_detail: "窗口只重绘变化的脏矩形并跳过无变化帧；终端只输出发生变化的单元格，宽字符后半格自动跳过。",
-        en_detail: "The window repaints dirty rectangles only and skips unchanged frames; the terminal emits only changed cells and skips wide-glyph continuations.",
+        en_detail: "The window repaints dirty rectangles only and skips unchanged frames.",
     },
 ];
 
@@ -720,18 +719,14 @@ fn draw_footer(app: &BilingualApp, view: &mut View<'_>, w: u16, _h: u16, footer_
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Auto,
-    Terminal,
     Window,
     Dump,
 }
 
 fn help() {
     println!("canvat 中英文混排演示 / Bilingual typesetting demo");
-    println!(
-        "usage: cargo run --example bilingual -- [--window | --terminal | --dump] [--size=WxH]"
-    );
+    println!("usage: cargo run --example bilingual -- [--window | --dump] [--size=WxH]");
     println!("  --window      run in a native Win32 Direct2D window (default when available)");
-    println!("  --terminal    run in the terminal (TUI)");
     println!("  --dump        render one frame as plain text and exit");
     println!("  --size=WxH    startup grid size for --window / --dump (default 112x32)");
     println!("  -h, --help    show this help");
@@ -752,7 +747,6 @@ fn main() {
     for arg in &args {
         match arg.as_str() {
             "--window" | "-w" => mode = Mode::Window,
-            "--terminal" | "-t" => mode = Mode::Terminal,
             "--dump" => mode = Mode::Dump,
             "--help" | "-h" => {
                 help();
@@ -783,29 +777,12 @@ fn main() {
         }
         #[cfg(not(all(feature = "window", windows)))]
         {
-            mode = Mode::Terminal;
+            mode = Mode::Dump;
         }
     }
 
     match mode {
         Mode::Dump => run_dump(size.0, size.1),
-        Mode::Terminal => {
-            #[cfg(feature = "term")]
-            {
-                let app = BilingualApp::new();
-                let cfg = canvat::RuntimeConfig::default()
-                    .tick_rate(std::time::Duration::from_millis(120));
-                if let Err(e) = canvat::run_terminal_with(app, cfg) {
-                    eprintln!("terminal error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(feature = "term"))]
-            {
-                eprintln!("built without the `term` feature; try --window");
-                std::process::exit(1);
-            }
-        }
         Mode::Window => {
             #[cfg(all(feature = "window", windows))]
             {
@@ -823,7 +800,7 @@ fn main() {
             }
             #[cfg(not(all(feature = "window", windows)))]
             {
-                eprintln!("built without the `window` feature; try --terminal");
+                eprintln!("built without the `window` feature; try --dump");
                 std::process::exit(1);
             }
         }

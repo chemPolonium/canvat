@@ -2,19 +2,17 @@
 name = "canvat"
 version = "0.10.13"
 edition = "2024"
-description = "Alpha-stage tiny grid-first character GUI framework with Direct2D, vector regions and terminal backends"
+description = "Alpha-stage tiny grid-first character GUI framework with Direct2D and vector regions"
 license = "MIT"
 repository = "https://github.com/chemPolonium/canvat"
 homepage = "https://github.com/chemPolonium/canvat"
 readme = "README.md"
-keywords = ["gui", "tui", "direct2d", "terminal", "grid"]
+keywords = ["gui", "direct2d", "grid"]
 categories = ["gui"]
 exclude = ["ROXY_*"]
 
 [features]
-default = ["term", "window"]
-# ANSI terminal backend (crossterm)
-term = ["dep:crossterm"]
+default = ["window"]
 # Native Win32 window backend (Direct2D + DirectWrite)
 window = ["dep:windows-sys", "dep:windows"]
 # Image file decoding (PNG / JPEG / GIF) via the `image` crate.
@@ -22,7 +20,6 @@ window = ["dep:windows-sys", "dep:windows"]
 image = ["dep:image"]
 
 [dependencies]
-crossterm = { version = "0.29", optional = true }
 image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "gif"] }
 windows-sys = { version = "0.61", optional = true, features = [
     "Win32_Foundation",

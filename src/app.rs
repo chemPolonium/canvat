@@ -1,5 +1,5 @@
-//! Application model: backend-independent events, the `App` trait and the
-//! runtime configuration shared by the terminal and window backends.
+//! Application model: backend-independent events, the `App` trait and shared
+//! runtime types.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,17 +17,17 @@ unsafe extern "system" {
     fn GetStdHandle(std_handle: u32) -> *mut core::ffi::c_void;
 }
 
-/// Attach this process to the parent terminal's console on Windows (no-op on
-/// other platforms).
+/// Attach this process to the parent console on Windows (no-op on other
+/// platforms).
 ///
 /// Call this at the start of `main` in GUI-subsystem applications
 /// (`#![cfg_attr(windows, windows_subsystem = "windows")]`) that also support
-/// command-line or terminal modes. When launched from a terminal with no
-/// usable standard handles, the process attaches to the parent console so
-/// `--help`, `--dump` and terminal output reach that terminal; when launched
-/// by double-clicking (no parent console), it fails harmlessly and **no
-/// console window is created**. Existing redirected/inherited handles are
-/// left untouched so output redirection keeps working.
+/// command-line modes. When launched from a console with no usable standard
+/// handles, the process attaches to the parent console so `--help`, `--dump`
+/// and command-line output reach that console; when launched by
+/// double-clicking (no parent console), it fails harmlessly and **no console
+/// window is created**. Existing redirected/inherited handles are left
+/// untouched so output redirection keeps working.
 pub fn attach_parent_console() {
     #[cfg(windows)]
     unsafe {
@@ -155,9 +155,9 @@ pub enum MouseKind {
 /// `x` / `y` are integer cell coordinates; the native window backend also
 /// fills `x_frac` / `y_frac` from the pixel position within the cell
 /// (`1/256` cell units). Use [`MouseEvent::fx`] / [`MouseEvent::fy`] for smooth
-/// dragging (scrollbars, splitters) while existing cell-level hit testing can
-/// keep using `x` / `y`. The terminal backend reports integer cell coordinates
-/// with both fractions set to `0`.
+/// dragging (scrollbars, splitters) while cell-level hit testing can keep
+/// using `x` / `y`. Synthetic events report integer cell coordinates with
+/// both fractions set to `0`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct MouseEvent {
     /// Cell column.
@@ -224,7 +224,7 @@ pub enum Event {
     Key(KeyEvent),
     /// Mouse action.
     Mouse(MouseEvent),
-    /// Pasted text (terminal bracketed paste or window clipboard paste).
+    /// Pasted text (window clipboard paste).
     Paste(String),
     /// IME composition (preedit) text changed (`Some` while composing,
     /// `None` when composition ends). Delivered by the native window backend,
@@ -251,7 +251,7 @@ pub enum Event {
     Wake,
     /// The character grid was resized to `(cols, rows)`.
     Resize(u16, u16),
-    /// A periodic tick (see [`RuntimeConfig::tick_rate`]).
+    /// A periodic tick (see [`crate::WindowConfig::tick_rate`]).
     Tick,
 }
 
@@ -394,8 +394,7 @@ impl Context {
 
     /// Request the backend to copy `text` to the system clipboard.
     ///
-    /// The window backend writes `CF_UNICODETEXT`; the terminal backend emits
-    /// an OSC 52 sequence on a best-effort basis.
+    /// The window backend writes `CF_UNICODETEXT`.
     pub fn set_clipboard(&mut self, text: impl Into<String>) {
         self.clipboard = Some(text.into());
     }
@@ -405,8 +404,7 @@ impl Context {
         self.clipboard.take()
     }
 
-    /// Request the mouse pointer shape over the window (window backend;
-    /// terminal ignores it).
+    /// Request the mouse pointer shape over the window.
     pub fn set_cursor(&mut self, shape: PointerShape) {
         self.cursor = Some(shape);
     }
@@ -430,7 +428,7 @@ impl Context {
     /// this color when drawn by the native window backend. Changing it
     /// triggers a full window repaint so no stale color remains at the
     /// exposed edges; `Color::Reset` restores the framework default
-    /// background. Terminal backend ignores it.
+    /// background.
     pub fn set_background_color(&mut self, color: crate::Color) {
         self.background = Some(color);
     }
@@ -440,8 +438,7 @@ impl Context {
         self.background.take()
     }
 
-    /// Request toggling borderless fullscreen mode (window backend; terminal
-    /// ignores it).
+    /// Request toggling borderless fullscreen mode.
     pub fn set_fullscreen(&mut self, enabled: bool) {
         self.fullscreen = Some(enabled);
     }
@@ -451,8 +448,7 @@ impl Context {
         self.fullscreen.take()
     }
 
-    /// Request a native window title change (window backend; terminal may
-    /// ignore it).
+    /// Request a native window title change.
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.title = Some(title.into());
     }
@@ -481,7 +477,7 @@ impl Context {
     }
 
     /// Raw native window handle (`HWND` as `usize`) when running in the
-    /// Windows window backend (`None` in the terminal or on other platforms).
+    /// Windows window backend (`None` on other platforms).
     ///
     /// Useful for parenting native modal dialogs or other Win32 APIs.
     pub fn raw_window_handle(&self) -> Option<usize> {
@@ -611,23 +607,9 @@ pub trait App {
     ///
     /// `view` is a freshly cleared blank buffer sized to the current grid.
     /// Called whenever the backend wants to present a new frame (for the
-    /// terminal backend after any dirty update; for the window backend when a
-    /// paint is processed, coalescing updates and skipping unchanged frames
-    /// where possible).
+    /// window backend when a paint is processed, coalescing updates and
+    /// skipping unchanged frames where possible).
     fn draw(&mut self, view: &mut View<'_>);
-}
-
-/// Runtime options for the terminal backend
-/// ([`crate::run_terminal_with`] / [`crate::run_terminal`]).
-///
-/// The native window backend uses `WindowConfig` instead.
-#[derive(Clone, Debug)]
-pub struct RuntimeConfig {
-    /// Time between [`Event::Tick`] events. Default: 100 ms. A zero duration
-    /// is treated as the default 100 ms.
-    pub tick_rate: Duration,
-    /// Enable mouse reporting (terminal backend). Default: `true`.
-    pub mouse: bool,
 }
 
 /// Normalize a configured tick interval; zero means the 100 ms default.
@@ -637,28 +619,5 @@ pub(crate) fn tick_interval(rate: Duration) -> Duration {
         Duration::from_millis(100)
     } else {
         rate
-    }
-}
-
-impl Default for RuntimeConfig {
-    fn default() -> Self {
-        Self {
-            tick_rate: Duration::from_millis(100),
-            mouse: true,
-        }
-    }
-}
-
-impl RuntimeConfig {
-    /// Set the tick interval.
-    pub fn tick_rate(mut self, tick_rate: Duration) -> Self {
-        self.tick_rate = tick_rate;
-        self
-    }
-
-    /// Enable or disable mouse events.
-    pub fn mouse(mut self, mouse: bool) -> Self {
-        self.mouse = mouse;
-        self
     }
 }

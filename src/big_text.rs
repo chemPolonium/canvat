@@ -27,11 +27,10 @@
 //! ```
 //!
 //! Big-text layers are drawn by the native window backend between ordinary
-//! cell glyphs and boundary rules, so rules still draw on top of them. The
-//! terminal backend and `--dump` fall back to ordinary cell text at the
-//! layer's top-left corner. [`View::darken`] and [`View::cover`] apply to
-//! big-text layers as well (darkening colors or clipping/removing covered
-//! pieces).
+//! cell glyphs and boundary rules, so rules still draw on top of them.
+//! `--dump` ignores big-text layers. [`View::darken`] and [`View::cover`]
+//! apply to big-text layers as well (darkening colors or
+//! clipping/removing covered pieces).
 
 use crate::buffer::{View, text_width};
 use crate::color::{DEFAULT_BG, DEFAULT_FG, scale_color};
@@ -125,8 +124,7 @@ pub struct BigTextLayer {
     pub(crate) clip: Rect,
     /// Single-line text to render.
     pub(crate) text: String,
-    /// Text style (foreground color, bold/italic/underline modifiers and
-    /// background used by the terminal fallback).
+    /// Text style (foreground color and bold/italic/underline modifiers).
     pub(crate) style: Style,
     /// Fitting, alignment and background options.
     pub(crate) options: BigTextOptions,
@@ -312,7 +310,7 @@ impl View<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::buffer::{Buffer, Cell};
+    use crate::buffer::Buffer;
     use crate::color::Color;
 
     #[test]
@@ -398,27 +396,5 @@ mod tests {
         let layers = buf.big_texts();
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[0].clip(), Rect::new(5, 1, 4, 4));
-    }
-
-    #[test]
-    fn terminal_fallback_cells_include_big_text() {
-        let mut buf = Buffer::new(10, 3);
-        {
-            let mut v = buf.view();
-            v.big_text(
-                Rect::new(1, 1, 5, 1),
-                "OK",
-                Style::new().fg(Color::rgb(1, 2, 3)),
-                &BigTextOptions::new(),
-            );
-        }
-        let cells = buf.cells_with_big_text_fallback();
-        assert_eq!(
-            cells[11],
-            Cell::styled('O', Style::new().fg(Color::rgb(1, 2, 3)))
-        );
-        assert_eq!(cells[12].ch, 'K');
-        // The buffer's own cell layer stays untouched.
-        assert_eq!(buf.cell(1, 1).ch, ' ');
     }
 }

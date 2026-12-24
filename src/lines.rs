@@ -16,9 +16,8 @@
 //! and one of three pixel weights ([`LineWeight`]).
 //!
 //! Rules are stored in the [`Buffer`](crate::Buffer) rule layer and rendered
-//! as thin pixel lines between cells by the native window backend. The ANSI
-//! terminal backend cannot draw between character cells and therefore does
-//! not display the rule layer.
+//! as thin pixel lines between cells by the native window backend. `--dump`
+//! outputs only the character layer and does not display the rule layer.
 
 use crate::buffer::View;
 use crate::color::Color;

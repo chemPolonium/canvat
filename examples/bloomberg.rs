@@ -5,7 +5,6 @@
 //!
 //! Run modes:
 //!   cargo run --example bloomberg                     native GUI window
-//!   cargo run --example bloomberg -- --terminal       ANSI terminal backend
 //!   cargo run --example bloomberg -- --dump           plain-text frame dump
 //!   cargo run --example bloomberg -- --size=140x40    startup size (window/dump)
 //!
@@ -1646,18 +1645,14 @@ fn draw_footer(app: &DemoApp, view: &mut View<'_>, w: u16, h: u16) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Auto,
-    Terminal,
     Window,
     Dump,
 }
 
 fn help() {
     println!("CANVAT PRO — Bloomberg-style demo application for the canvat framework");
-    println!(
-        "usage: cargo run --example bloomberg -- [--window | --terminal | --dump] [--size=WxH]"
-    );
+    println!("usage: cargo run --example bloomberg -- [--window | --dump] [--size=WxH]");
     println!("  --window      run in a native Win32 window (default when available)");
-    println!("  --terminal    run in the terminal (TUI)");
     println!("  --dump        render one frame as plain text and exit");
     println!("  --size=WxH    startup grid size for --window / --dump (default 120x36)");
     println!("  -h, --help    show this help");
@@ -1678,7 +1673,6 @@ fn main() {
     for arg in &args {
         match arg.as_str() {
             "--window" | "-w" => mode = Mode::Window,
-            "--terminal" | "-t" => mode = Mode::Terminal,
             "--dump" => mode = Mode::Dump,
             "--help" | "-h" => {
                 help();
@@ -1709,29 +1703,12 @@ fn main() {
         }
         #[cfg(not(all(feature = "window", windows)))]
         {
-            mode = Mode::Terminal;
+            mode = Mode::Dump;
         }
     }
 
     match mode {
         Mode::Dump => run_dump(size.0, size.1),
-        Mode::Terminal => {
-            #[cfg(feature = "term")]
-            {
-                let app = DemoApp::new();
-                let cfg = canvat::RuntimeConfig::default()
-                    .tick_rate(std::time::Duration::from_millis(120));
-                if let Err(e) = canvat::run_terminal_with(app, cfg) {
-                    eprintln!("terminal error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(feature = "term"))]
-            {
-                eprintln!("built without the `term` feature; try --window");
-                std::process::exit(1);
-            }
-        }
         Mode::Window => {
             #[cfg(all(feature = "window", windows))]
             {
@@ -1749,7 +1726,7 @@ fn main() {
             }
             #[cfg(not(all(feature = "window", windows)))]
             {
-                eprintln!("built without the `window` feature; try --terminal");
+                eprintln!("built without the `window` feature; try --dump");
                 std::process::exit(1);
             }
         }

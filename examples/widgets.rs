@@ -7,11 +7,10 @@
 //! bars, tabs and a text input, all on the same character-cell grid with
 //! mouse hover/click, keyboard focus cycling and pointer shapes. Checkboxes
 //! and radios share a 2-cell vector glyph slot on native/off-screen backends
-//! and fall back to Unicode characters in terminals and `--dump` output.
+//! and fall back to Unicode characters in `--dump` output.
 //!
 //! Run modes:
 //!   cargo run --example widgets                    native Direct2D window
-//!   cargo run --example widgets -- --terminal     ANSI terminal backend
 //!   cargo run --example widgets -- --dump         plain-text frame dump
 //!   cargo run --example widgets -- --size=100x30  startup size (window/dump)
 //!
@@ -787,16 +786,14 @@ fn draw_ui(app: &mut WidgetsApp, view: &mut View<'_>) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Auto,
-    Terminal,
     Window,
     Dump,
 }
 
 fn help() {
     println!("canvat 控件画廊演示 / Widget gallery demo");
-    println!("usage: cargo run --example widgets -- [--window | --terminal | --dump] [--size=WxH]");
+    println!("usage: cargo run --example widgets -- [--window | --dump] [--size=WxH]");
     println!("  --window      run in a native Win32 Direct2D window (default when available)");
-    println!("  --terminal    run in the terminal (TUI)");
     println!("  --dump        render one frame as plain text and exit");
     println!("  --size=WxH    startup grid size for --window / --dump (default 100x30)");
     println!("  -h, --help    show this help");
@@ -819,7 +816,6 @@ fn main() {
     for arg in &args {
         match arg.as_str() {
             "--window" | "-w" => mode = Mode::Window,
-            "--terminal" | "-t" => mode = Mode::Terminal,
             "--dump" => mode = Mode::Dump,
             "--help" | "-h" => {
                 help();
@@ -850,29 +846,12 @@ fn main() {
         }
         #[cfg(not(all(feature = "window", windows)))]
         {
-            mode = Mode::Terminal;
+            mode = Mode::Dump;
         }
     }
 
     match mode {
         Mode::Dump => run_dump(size.0, size.1),
-        Mode::Terminal => {
-            #[cfg(feature = "term")]
-            {
-                let app = WidgetsApp::new();
-                let cfg = canvat::RuntimeConfig::default()
-                    .tick_rate(std::time::Duration::from_millis(120));
-                if let Err(e) = canvat::run_terminal_with(app, cfg) {
-                    eprintln!("terminal error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(feature = "term"))]
-            {
-                eprintln!("built without the `term` feature; try --window");
-                std::process::exit(1);
-            }
-        }
         Mode::Window => {
             #[cfg(all(feature = "window", windows))]
             {
@@ -888,7 +867,7 @@ fn main() {
             }
             #[cfg(not(all(feature = "window", windows)))]
             {
-                eprintln!("built without the `window` feature; try --terminal");
+                eprintln!("built without the `window` feature; try --dump");
                 std::process::exit(1);
             }
         }

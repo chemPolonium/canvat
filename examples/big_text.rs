@@ -7,7 +7,6 @@
 //!   cargo run --example big_text
 //!   cargo run --example big_text -- --size=90x26
 //!   cargo run --example big_text -- --dump
-//!   cargo run --example big_text -- --terminal
 //!
 //! Keys: `Esc` / `Q` quit.
 
@@ -134,7 +133,7 @@ impl App for BigTextDemo {
             view.print(
                 2,
                 h.saturating_sub(2),
-                "Esc/Q quit · native DirectWrite scaling; terminal falls back to ordinary cells",
+                "Esc/Q quit · native DirectWrite scaling · --dump shows character cells",
                 Style::new().fg(MUTED),
             );
         }
@@ -177,11 +176,10 @@ fn main() {
         } else {
             match arg.as_str() {
                 "--window" => mode = "window",
-                "--terminal" => mode = "terminal",
                 "--dump" => mode = "dump",
                 "--help" | "-h" => {
                     println!(
-                        "usage: cargo run --example big_text -- [--window | --terminal | --dump] [--size=WxH]"
+                        "usage: cargo run --example big_text -- [--window | --dump] [--size=WxH]"
                     );
                     return;
                 }
@@ -191,17 +189,6 @@ fn main() {
     }
     match mode {
         "dump" => run_dump(size.0, size.1),
-        "terminal" => {
-            let app = BigTextDemo::new();
-            let cfg = canvat::RuntimeConfig {
-                tick_rate: std::time::Duration::from_millis(100),
-                mouse: false,
-            };
-            if let Err(e) = canvat::run_terminal_with(app, cfg) {
-                eprintln!("terminal error: {e}");
-                std::process::exit(1);
-            }
-        }
         _ => {
             #[cfg(all(feature = "window", windows))]
             {
@@ -215,7 +202,7 @@ fn main() {
             }
             #[cfg(not(all(feature = "window", windows)))]
             {
-                eprintln!("built without the `window` feature; try --terminal");
+                eprintln!("built without the `window` feature; try --dump");
                 std::process::exit(1);
             }
         }

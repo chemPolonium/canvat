@@ -6,7 +6,6 @@
 //!   cargo run --example editor
 //!   cargo run --example editor -- --size=110x32
 //!   cargo run --example editor -- --dump
-//!   cargo run --example editor -- --terminal
 //!
 //! Keys: type to edit, `Ctrl+S` save event, `Ctrl+F` find, `Ctrl+H` replace,
 //! `F3`/`Shift+F3` next/prev match, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+/`
@@ -376,11 +375,10 @@ fn main() {
         } else {
             match arg.as_str() {
                 "--window" => mode = "window",
-                "--terminal" => mode = "terminal",
                 "--dump" => mode = "dump",
                 "--help" | "-h" => {
                     println!(
-                        "usage: cargo run --example editor -- [--window | --terminal | --dump] [--size=WxH]"
+                        "usage: cargo run --example editor -- [--window | --dump] [--size=WxH]"
                     );
                     return;
                 }
@@ -390,17 +388,6 @@ fn main() {
     }
     match mode {
         "dump" => run_dump(size.0, size.1),
-        "terminal" => {
-            let app = EditorDemo::new();
-            let cfg = canvat::RuntimeConfig {
-                tick_rate: std::time::Duration::from_millis(100),
-                mouse: true,
-            };
-            if let Err(e) = canvat::run_terminal_with(app, cfg) {
-                eprintln!("terminal error: {e}");
-                std::process::exit(1);
-            }
-        }
         _ => {
             #[cfg(all(feature = "window", windows))]
             {
@@ -414,7 +401,7 @@ fn main() {
             }
             #[cfg(not(all(feature = "window", windows)))]
             {
-                eprintln!("built without the `window` feature; try --terminal");
+                eprintln!("built without the `window` feature; try --dump");
                 std::process::exit(1);
             }
         }

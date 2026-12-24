@@ -1571,7 +1571,7 @@ impl TableState {
     /// The lanes are cleared to `scrollbar_track_style.bg` and traditional
     /// rectangular track/thumb bars (thumb length proportional to
     /// viewport/content) are drawn through [`View::vector`] (native window
-    /// backend); terminal/`--dump` applications can call
+    /// backend); `--dump` applications can call
     /// [`TableState::render_scrollbars_chars`] for glyph scrollbars instead.
     pub fn render_scrollbars(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
         if !layout.vbar.is_empty() && self.scroll.can_scroll() {
@@ -1610,8 +1610,8 @@ impl TableState {
     }
 
     /// Character fallback for [`TableState::render_scrollbars`]: vertical
-    /// track/thumb use `│`/`█` and horizontal use `─`/`█`. Useful for terminal
-    /// and `--dump` output where vector layers are not rendered.
+    /// track/thumb use `│`/`█` and horizontal use `─`/`█`. Useful for
+    /// `--dump` output where vector layers are not rendered.
     pub fn render_scrollbars_chars(
         &self,
         view: &mut View<'_>,

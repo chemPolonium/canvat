@@ -10,12 +10,10 @@
 //!   following the caret,
 //! * live bilingual filtering of a command list (中文 / English / description),
 //! * keyboard navigation, mouse selection, scrolling and scrollbar,
-//! * clipboard paste through `Event::Paste` (window `Ctrl+V` / `WM_PASTE` and
-//!   terminal bracketed paste).
+//! * clipboard paste through `Event::Paste` (window `Ctrl+V` / `WM_PASTE`).
 //!
 //! Run modes:
 //!   cargo run --example input                     native Direct2D window
-//!   cargo run --example input -- --terminal       ANSI terminal backend
 //!   cargo run --example input -- --dump           plain-text frame dump
 //!   cargo run --example input -- --size=96x22     startup size (window/dump)
 //!
@@ -98,9 +96,9 @@ const COMMANDS: [Command; 12] = [
     },
     Command {
         key: "05",
-        zh: "终端",
-        en: "Terminal",
-        desc: "切换终端后端 Switch terminal backend",
+        zh: "转储",
+        en: "Dump",
+        desc: "渲染纯文本帧 Dump frame as plain text",
     },
     Command {
         key: "06",
@@ -112,7 +110,7 @@ const COMMANDS: [Command; 12] = [
         key: "07",
         zh: "字体",
         en: "Font",
-        desc: "配置主字体与 CJK 回退 Configure fonts",
+        desc: "配置主字体 Configure font family",
     },
     Command {
         key: "08",
@@ -583,16 +581,14 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Auto,
-    Terminal,
     Window,
     Dump,
 }
 
 fn help() {
     println!("canvat 交互式输入演示 / Interactive input demo");
-    println!("usage: cargo run --example input -- [--window | --terminal | --dump] [--size=WxH]");
+    println!("usage: cargo run --example input -- [--window | --dump] [--size=WxH]");
     println!("  --window      run in a native Win32 Direct2D window (default when available)");
-    println!("  --terminal    run in the terminal (TUI)");
     println!("  --dump        render one frame as plain text and exit");
     println!("  --size=WxH    startup grid size for --window / --dump (default 96x22)");
     println!("  -h, --help    show this help");
@@ -615,7 +611,6 @@ fn main() {
     for arg in &args {
         match arg.as_str() {
             "--window" | "-w" => mode = Mode::Window,
-            "--terminal" | "-t" => mode = Mode::Terminal,
             "--dump" => mode = Mode::Dump,
             "--help" | "-h" => {
                 help();
@@ -646,29 +641,12 @@ fn main() {
         }
         #[cfg(not(all(feature = "window", windows)))]
         {
-            mode = Mode::Terminal;
+            mode = Mode::Dump;
         }
     }
 
     match mode {
         Mode::Dump => run_dump(size.0, size.1),
-        Mode::Terminal => {
-            #[cfg(feature = "term")]
-            {
-                let app = InputDemoApp::new();
-                let cfg = canvat::RuntimeConfig::default()
-                    .tick_rate(std::time::Duration::from_millis(120));
-                if let Err(e) = canvat::run_terminal_with(app, cfg) {
-                    eprintln!("terminal error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(feature = "term"))]
-            {
-                eprintln!("built without the `term` feature; try --window");
-                std::process::exit(1);
-            }
-        }
         Mode::Window => {
             #[cfg(all(feature = "window", windows))]
             {
@@ -687,7 +665,7 @@ fn main() {
             }
             #[cfg(not(all(feature = "window", windows)))]
             {
-                eprintln!("built without the `window` feature; try --terminal");
+                eprintln!("built without the `window` feature; try --dump");
                 std::process::exit(1);
             }
         }

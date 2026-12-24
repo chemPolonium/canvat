@@ -1,11 +1,11 @@
-//! Colors. `Reset` means "the terminal / window default"; inside drawing
+//! Colors. `Reset` means "the window default"; inside drawing
 //! operations that overlay existing cells, `Reset` inherits the cell's
 //! existing foreground / background color.
 
 /// A character cell color.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum Color {
-    /// Default / inherit (terminal default, or keep the existing cell color).
+    /// Default / inherit (window default, or keep the existing cell color).
     #[default]
     Reset,
     /// ANSI 256-color palette entry.
