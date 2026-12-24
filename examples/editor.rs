@@ -5,7 +5,6 @@
 //! Run:
 //!   cargo run --example editor
 //!   cargo run --example editor -- --size=110x32
-//!   cargo run --example editor -- --dump
 //!
 //! Keys: type to edit, `Ctrl+S` save event, `Ctrl+F` find, `Ctrl+H` replace,
 //! `F3`/`Shift+F3` next/prev match, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+/`
@@ -15,10 +14,10 @@
 use std::sync::OnceLock;
 
 use canvat::{
-    App, Buffer, Cell, CodeEditorOptions, CodeEditorState, CodeEditorStyle, CodeLanguage, Color,
-    CommentTokens, CompletionContext, CompletionItem, CompletionResult, Context, EditorEvent,
-    Event, Key, OutlineItem, OutlineKind, Rect, SignatureContext, SignatureHelp, SimpleLanguage,
-    Snippet, Style, SyntaxSpan, View,
+    App, CodeEditorOptions, CodeEditorState, CodeEditorStyle, CodeLanguage, Color, CommentTokens,
+    CompletionContext, CompletionItem, CompletionResult, Context, EditorEvent, Event, Key,
+    OutlineItem, OutlineKind, Rect, SignatureContext, SignatureHelp, SimpleLanguage, Snippet,
+    Style, SyntaxSpan, View,
 };
 
 const BG: Color = Color::hex(0x0B1018);
@@ -343,27 +342,7 @@ impl App for EditorDemo {
     }
 }
 
-fn run_dump(w: u16, h: u16) {
-    let mut app = EditorDemo::new();
-    let mut buf = Buffer::new(w.max(60), h.max(12));
-    {
-        let mut view = buf.view();
-        app.draw(&mut view);
-    }
-    for y in 0..buf.height() {
-        let mut line = String::new();
-        for x in 0..buf.width() {
-            let cell: Cell = buf.cell(x, y);
-            if cell.ch != '\0' {
-                line.push(cell.ch);
-            }
-        }
-        println!("{}", line.trim_end());
-    }
-}
-
 fn main() {
-    let mut mode = "auto";
     let mut size = (110u16, 32u16);
     for arg in std::env::args().skip(1) {
         if let Some(rest) = arg.strip_prefix("--size=") {
@@ -374,36 +353,27 @@ fn main() {
             }
         } else {
             match arg.as_str() {
-                "--window" => mode = "window",
-                "--dump" => mode = "dump",
+                "--window" => {}
                 "--help" | "-h" => {
-                    println!(
-                        "usage: cargo run --example editor -- [--window | --dump] [--size=WxH]"
-                    );
+                    println!("usage: cargo run --example editor -- [--window] [--size=WxH]");
                     return;
                 }
                 _ => {}
             }
         }
     }
-    match mode {
-        "dump" => run_dump(size.0, size.1),
-        _ => {
-            #[cfg(all(feature = "window", windows))]
-            {
-                let app = EditorDemo::new();
-                let cfg = canvat::WindowConfig::new("canvat editor demo", size.0, size.1)
-                    .min_size(60, 16);
-                if let Err(e) = canvat::run_window_with(app, cfg) {
-                    eprintln!("window error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(all(feature = "window", windows)))]
-            {
-                eprintln!("built without the `window` feature; try --dump");
-                std::process::exit(1);
-            }
+    #[cfg(all(feature = "window", windows))]
+    {
+        let app = EditorDemo::new();
+        let cfg = canvat::WindowConfig::new("canvat editor demo", size.0, size.1).min_size(60, 16);
+        if let Err(e) = canvat::run_window_with(app, cfg) {
+            eprintln!("window error: {e}");
+            std::process::exit(1);
         }
+    }
+    #[cfg(not(all(feature = "window", windows)))]
+    {
+        eprintln!("built without the `window` feature");
+        std::process::exit(1);
     }
 }

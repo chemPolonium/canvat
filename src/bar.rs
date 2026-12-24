@@ -24,14 +24,12 @@
 //! flat rectangular track with flat rectangular fills, matching
 //! [`ScrollbarStyle`](crate::ScrollbarStyle).
 //!
-//! # Plain-text fallback
+//! # Character-cell fallback
 //!
-//! Bars are **vector-only**: `--dump` output ignores vector layers, so a bar
-//! draws nothing there. Applications that also target plain-text output
-//! should draw a character fallback (for example
+//! Bars are **vector-only**. Applications that also want character-cell bars
+//! can use the character-cell helpers (for example
 //! `ScrollState::draw_scrollbar_chars` or the older
-//! [`ProgressState`](crate::ProgressState) cell renderer) when no vector
-//! output is available. The default [`BarStyle`] colors match
+//! [`ProgressState`](crate::ProgressState) cell renderer). The default [`BarStyle`] colors match
 //! [`ScrollbarStyle::default`](crate::ScrollbarStyle::default); use
 //! [`BarStyle::from_styles`] to derive fills from foreground [`Style`] values.
 //!

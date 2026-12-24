@@ -5,9 +5,8 @@
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
 //!   with thin vector separators and a fixed 1×1-cell top-right corner grip
-//!   (single `█` character with fixed high-contrast fg/bg on native and
-//!   plain-text/`--dump` output, whole-cell hit, hover/drag/double-click reset,
-//!   cursor via `grip_pointer_shape`). The rule line itself is display-only;
+//!   (single `█` character with fixed high-contrast fg/bg, whole-cell hit,
+//!   hover/drag/double-click reset, cursor via `grip_pointer_shape`). The rule line itself is display-only;
 //!   only the grip is interactive. The grip always wins in
 //!   `handle_mouse_low_priority`, while outside the grip clickable content
 //!   keeps priority and active drags stay captured. Right-clicking a grip
@@ -22,8 +21,7 @@
 //!
 //! Run modes:
 //!   cargo run --example showcase                    native Direct2D window
-//!   cargo run --example showcase -- --dump         plain-text frame dump
-//!   cargo run --example showcase -- --size=120x34  startup size (window/dump)
+//!   cargo run --example showcase -- --size=120x34  startup size
 //!
 //! Controls: mouse click/drag/hover; click the "报告操作" trigger for the
 //! dropdown (or use Up/Down/Enter/Esc while open), drag overlay divider corner
@@ -31,10 +29,10 @@
 //! right-click a divider grip for its context menu; Esc quits.
 
 use canvat::{
-    Align, App, Buffer, ButtonState, Cell, Color, Context, ControlStyle, DropdownButton,
-    DropdownOutcome, Event, Key, Line, MenuItem, MouseButton, MouseEvent, MouseKind, PointerShape,
-    PopupPlacement, PopupStyle, Rect, SplitEvent, SplitLayout, SplitState, SplitStyle, Style,
-    TableColumn, TableEvent, TableLayout, TableState, TableStyle, TabsState, View, text_width,
+    Align, App, ButtonState, Color, Context, ControlStyle, DropdownButton, DropdownOutcome, Event,
+    Key, Line, MenuItem, MouseButton, MouseEvent, MouseKind, PointerShape, PopupPlacement,
+    PopupStyle, Rect, SplitEvent, SplitLayout, SplitState, SplitStyle, Style, TableColumn,
+    TableEvent, TableLayout, TableState, TableStyle, TabsState, View, text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -772,13 +770,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(TEXT),
     );
     ly += 1;
-    view.print_clipped(
-        lx,
-        ly,
-        lw,
-        "  固定右上角；单个 █（原生/--dump 同）。",
-        st(MUTED),
-    );
+    view.print_clipped(lx, ly, lw, "  固定右上角；单个 █ 字符，高对比。", st(MUTED));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  固定底色/前景：悬停青、拖动琥珀。", st(MUTED));
     ly += 1;
@@ -1071,19 +1063,11 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
 // Entry point
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Auto,
-    Window,
-    Dump,
-}
-
 fn help() {
     println!("canvat 特性展示 / Feature showcase");
-    println!("usage: cargo run --example showcase -- [--window | --dump] [--size=WxH]");
+    println!("usage: cargo run --example showcase -- [--window] [--size=WxH]");
     println!("  --window      run in a native Win32 Direct2D window (default when available)");
-    println!("  --dump        render one frame as plain text and exit");
-    println!("  --size=WxH    startup grid size for --window / --dump (default 120x34)");
+    println!("  --size=WxH    startup grid size (default 120x34)");
     println!("  -h, --help    show this help");
     println!(
         "controls: mouse drag dividers/table headers, click tabs/button/dropdown, double-click divider reset, R reset, Esc quit"
@@ -1098,13 +1082,11 @@ fn parse_size(s: &str) -> Option<(u16, u16)> {
 fn main() {
     canvat::attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut mode = Mode::Auto;
     let mut size = (120u16, 34u16);
 
     for arg in &args {
         match arg.as_str() {
-            "--window" | "-w" => mode = Mode::Window,
-            "--dump" => mode = Mode::Dump,
+            "--window" | "-w" => {}
             "--help" | "-h" => {
                 help();
                 return;
@@ -1127,66 +1109,19 @@ fn main() {
         }
     }
 
-    if mode == Mode::Auto {
-        #[cfg(all(feature = "window", windows))]
-        {
-            mode = Mode::Window;
-        }
-        #[cfg(not(all(feature = "window", windows)))]
-        {
-            mode = Mode::Dump;
-        }
-    }
-
-    match mode {
-        Mode::Dump => run_dump(size.0, size.1),
-        Mode::Window => {
-            #[cfg(all(feature = "window", windows))]
-            {
-                let app = ShowcaseApp::new();
-                let cfg = canvat::WindowConfig::new(
-                    "canvat — 特性展示 / Feature Showcase",
-                    size.0,
-                    size.1,
-                )
-                .min_size(MIN_W, MIN_H);
-                if let Err(e) = canvat::run_window_with(app, cfg) {
-                    eprintln!("window error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(all(feature = "window", windows)))]
-            {
-                eprintln!("built without the `window` feature; try --dump");
-                std::process::exit(1);
-            }
-        }
-        Mode::Auto => unreachable!(),
-    }
-}
-
-fn run_dump(w: u16, h: u16) {
-    let w = w.max(MIN_W);
-    let h = h.max(MIN_H);
-    let mut app = ShowcaseApp::new();
-    let mut buf = Buffer::new(w, h);
-    buf.set_vector_glyphs(false);
+    #[cfg(all(feature = "window", windows))]
     {
-        let mut view = buf.view();
-        app.draw(&mut view);
-    }
-    let mut out = String::new();
-    for y in 0..h {
-        let mut line = String::new();
-        for x in 0..w {
-            let cell: Cell = buf.cell(x, y);
-            if cell.ch == '\0' {
-                continue;
-            }
-            line.push(cell.ch);
+        let app = ShowcaseApp::new();
+        let cfg = canvat::WindowConfig::new("canvat — 特性展示 / Feature Showcase", size.0, size.1)
+            .min_size(MIN_W, MIN_H);
+        if let Err(e) = canvat::run_window_with(app, cfg) {
+            eprintln!("window error: {e}");
+            std::process::exit(1);
         }
-        out.push_str(line.trim_end());
-        out.push('\n');
     }
-    print!("{out}");
+    #[cfg(not(all(feature = "window", windows)))]
+    {
+        eprintln!("built without the `window` feature");
+        std::process::exit(1);
+    }
 }

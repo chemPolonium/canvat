@@ -14,17 +14,15 @@
 //!
 //! Run modes:
 //!   cargo run --example input                     native Direct2D window
-//!   cargo run --example input -- --dump           plain-text frame dump
-//!   cargo run --example input -- --size=96x22     startup size (window/dump)
+//!   cargo run --example input -- --size=96x22     startup size
 //!
 //! Controls: type to filter, Up/Down or PageUp/PageDown select, Enter run,
 //! Left/Right/Home/End/Backspace/Delete/Ctrl+A/Ctrl+U edit, Ctrl+V paste,
 //! Esc clears the input or quits when empty, mouse click selects an item.
 
 use canvat::{
-    Align, App, Buffer, Cell, Color, Context, CursorShape, Event, Key, Line, ListState,
-    MouseButton, MouseKind, PointerShape, Rect, Style, TextInputOptions, TextInputState, View,
-    text_width,
+    Align, App, Color, Context, CursorShape, Event, Key, Line, ListState, MouseButton, MouseKind,
+    PointerShape, Rect, Style, TextInputOptions, TextInputState, View, text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -69,7 +67,7 @@ struct Command {
     desc: &'static str,
 }
 
-const COMMANDS: [Command; 12] = [
+const COMMANDS: [Command; 11] = [
     Command {
         key: "01",
         zh: "新建",
@@ -96,48 +94,42 @@ const COMMANDS: [Command; 12] = [
     },
     Command {
         key: "05",
-        zh: "转储",
-        en: "Dump",
-        desc: "渲染纯文本帧 Dump frame as plain text",
-    },
-    Command {
-        key: "06",
         zh: "窗口",
         en: "Window",
         desc: "切换 Direct2D 窗口 Switch native window",
     },
     Command {
-        key: "07",
+        key: "06",
         zh: "字体",
         en: "Font",
         desc: "配置主字体 Configure font family",
     },
     Command {
-        key: "08",
+        key: "07",
         zh: "矢量",
         en: "Vector",
         desc: "插入矢量图层 Insert a vector layer",
     },
     Command {
-        key: "09",
+        key: "08",
         zh: "规则",
         en: "Rules",
         desc: "绘制单元格边界线 Draw boundary rules",
     },
     Command {
-        key: "10",
+        key: "09",
         zh: "图片",
         en: "Image",
         desc: "嵌入字符网格图片 Embed a grid image",
     },
     Command {
-        key: "11",
+        key: "10",
         zh: "主题",
         en: "Theme",
         desc: "切换配色主题 Switch color theme",
     },
     Command {
-        key: "12",
+        key: "11",
         zh: "帮助",
         en: "Help",
         desc: "查看快捷键与示例 View shortcuts",
@@ -578,19 +570,11 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
 // Entry point
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Auto,
-    Window,
-    Dump,
-}
-
 fn help() {
     println!("canvat 交互式输入演示 / Interactive input demo");
-    println!("usage: cargo run --example input -- [--window | --dump] [--size=WxH]");
+    println!("usage: cargo run --example input -- [--window] [--size=WxH]");
     println!("  --window      run in a native Win32 Direct2D window (default when available)");
-    println!("  --dump        render one frame as plain text and exit");
-    println!("  --size=WxH    startup grid size for --window / --dump (default 96x22)");
+    println!("  --size=WxH    startup grid size (default 96x22)");
     println!("  -h, --help    show this help");
     println!(
         "controls: type to filter, Up/Down select, Enter run, Ctrl+C/X copy/cut, Ctrl+U clear, Ctrl+V paste, F11 fullscreen, Esc clear/quit"
@@ -605,13 +589,11 @@ fn parse_size(s: &str) -> Option<(u16, u16)> {
 fn main() {
     canvat::attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut mode = Mode::Auto;
     let mut size = (96u16, 22u16);
 
     for arg in &args {
         match arg.as_str() {
-            "--window" | "-w" => mode = Mode::Window,
-            "--dump" => mode = Mode::Dump,
+            "--window" | "-w" => {}
             "--help" | "-h" => {
                 help();
                 return;
@@ -634,67 +616,24 @@ fn main() {
         }
     }
 
-    if mode == Mode::Auto {
-        #[cfg(all(feature = "window", windows))]
-        {
-            mode = Mode::Window;
-        }
-        #[cfg(not(all(feature = "window", windows)))]
-        {
-            mode = Mode::Dump;
-        }
-    }
-
-    match mode {
-        Mode::Dump => run_dump(size.0, size.1),
-        Mode::Window => {
-            #[cfg(all(feature = "window", windows))]
-            {
-                let app = InputDemoApp::new();
-                let cfg = canvat::WindowConfig::new(
-                    "canvat — 交互式输入 / Interactive Input Demo",
-                    size.0,
-                    size.1,
-                )
-                .min_size(MIN_W, MIN_H)
-                .tick_rate(std::time::Duration::from_millis(100));
-                if let Err(e) = canvat::run_window_with(app, cfg) {
-                    eprintln!("window error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(all(feature = "window", windows)))]
-            {
-                eprintln!("built without the `window` feature; try --dump");
-                std::process::exit(1);
-            }
-        }
-        Mode::Auto => unreachable!(),
-    }
-}
-
-fn run_dump(w: u16, h: u16) {
-    let w = w.max(20);
-    let h = h.max(8);
-    let mut app = InputDemoApp::new();
-    app.ticks = 2;
-    let mut buf = Buffer::new(w, h);
+    #[cfg(all(feature = "window", windows))]
     {
-        let mut view = buf.view();
-        app.draw(&mut view);
-    }
-    let mut out = String::new();
-    for y in 0..h {
-        let mut line = String::new();
-        for x in 0..w {
-            let cell: Cell = buf.cell(x, y);
-            if cell.ch == '\0' {
-                continue;
-            }
-            line.push(cell.ch);
+        let app = InputDemoApp::new();
+        let cfg = canvat::WindowConfig::new(
+            "canvat — 交互式输入 / Interactive Input Demo",
+            size.0,
+            size.1,
+        )
+        .min_size(MIN_W, MIN_H)
+        .tick_rate(std::time::Duration::from_millis(100));
+        if let Err(e) = canvat::run_window_with(app, cfg) {
+            eprintln!("window error: {e}");
+            std::process::exit(1);
         }
-        out.push_str(line.trim_end());
-        out.push('\n');
     }
-    print!("{out}");
+    #[cfg(not(all(feature = "window", windows)))]
+    {
+        eprintln!("built without the `window` feature");
+        std::process::exit(1);
+    }
 }

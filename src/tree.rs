@@ -1428,8 +1428,8 @@ impl TreeState {
     }
 
     /// Draw the vertical pixel-vector scrollbar into `layout.vbar` when
-    /// content overflows. `--dump` callers can use
-    /// [`TreeState::render_scrollbar_chars`].
+    /// content overflows. [`TreeState::render_scrollbar_chars`] provides a
+    /// character-cell variant.
     pub fn render_scrollbar(&self, view: &mut View<'_>, layout: &TreeLayout, style: &TreeStyle) {
         if !layout.vbar.is_empty() && self.scroll.can_scroll() {
             self.scroll.draw_scrollbar(

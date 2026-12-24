@@ -23,8 +23,8 @@ unsafe extern "system" {
 /// Call this at the start of `main` in GUI-subsystem applications
 /// (`#![cfg_attr(windows, windows_subsystem = "windows")]`) that also support
 /// command-line modes. When launched from a console with no usable standard
-/// handles, the process attaches to the parent console so `--help`, `--dump`
-/// and command-line output reach that console; when launched by
+/// handles, the process attaches to the parent console so `--help` and
+/// command-line output reach that console; when launched by
 /// double-clicking (no parent console), it fails harmlessly and **no console
 /// window is created**. Existing redirected/inherited handles are left
 /// untouched so output redirection keeps working.

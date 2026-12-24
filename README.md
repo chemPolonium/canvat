@@ -11,7 +11,7 @@
 - **字符网格与区域**：`Buffer` 是整屏字符网格，`View` 是带裁剪的绘制区域；`View::region(rect)` 可继续划分子区域，坐标自动相对且不会越界绘制。
 - **文字与中英混排**：`print` / `print_spans` / `print_clipped` / `print_aligned`，支持 CJK 宽字符（占两格）、宽字符覆盖清理和按显示宽度计算（`char_width` / `text_width`）。
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
-- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle`（委托通用 `BarStyle` 像素矢量条原语）+ `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助供终端/`--dump` 使用；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化；`.overlay_divider(true)` 零厚度覆盖分隔条，让面板无缝铺满并用细矢量线沿边界绘制，`.resize_grip(true)` 在固定右上角提供 1×1 格单字符 `█` 把手（固定高对比前景/底色），可配 `.grip_menu(...)` 右键菜单与 `grip_pointer_shape` 光标 helper）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
+- **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle`（委托通用 `BarStyle` 像素矢量条原语）+ `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化；`.overlay_divider(true)` 零厚度覆盖分隔条，让面板无缝铺满并用细矢量线沿边界绘制，`.resize_grip(true)` 在固定右上角提供 1×1 格单字符 `█` 把手（固定高对比前景/底色），可配 `.grip_menu(...)` 右键菜单与 `grip_pointer_shape` 光标 helper）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动与光标闪烁；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **代码编辑器**：`CodeEditorState` 提供字符网格优先的多行代码编辑：行号/断点/折叠 gutter、当前行、调试行/诊断行、语法高亮 span、搜索/替换、补全弹窗、函数签名提示、撤销/重做、自动缩进/括号配对、`Ctrl+/` 注释、移动/复制行、鼠标点击/拖拽/双击选词、滚轮滚动与 `reveal(line, col)`；语言能力通过 `CodeLanguage` trait 注入（`SimpleLanguage` 内置 C 类词法高亮与花括号折叠），`CodeEditorStyle::{dark, light}` 提供深浅配色，示例见 `examples/editor.rs`。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}`（`Opaque` 覆盖整个 bounds，`OpaqueLocal` / `.local()` 只覆盖图层自身 `layer.rect`，通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认全屏不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分组标题 `MenuItem::section`/`heading`、分隔线、禁用和 danger 项；原生风格按下-拖动-释放选择：`handle_mouse` 的 `Down(Left)` 只进入按下态并高亮不激活，`Move`/`Drag(Left)` 在启用行高亮、拖出菜单清除高亮，`Up(Left)` 在启用行激活一次并关闭、在菜单外释放返回 `MenuOutcome::Close` 取消关闭，由外部触发按钮按下后打开菜单、未向菜单投递 `Down` 时转发 `Drag`/`Up` 同样可用，`is_pressed()` 查询按下态；选中/高亮行绘制连续整行背景，分组标题和分隔线不可选且跳过键盘/typeahead/鼠标激活）与 **`DropdownButton` / `DropdownOutcome`**（完整封装触发区 + 弹窗交互的可复用下拉菜单按钮：宿主只需提供完整触发命中矩形与布局 bounds，canvat 通过 `layout(trigger, bounds, max_width, max_rows, placement, gap)` / `layout_with_anchor` 保存并计算弹窗几何；`Down(Left)` 在触发区打开，`Up(Left)` 仍在完整触发矩形内或落在与触发区重叠的弹窗上则保持打开且不激活光标下菜单项（长菜单贴边夹取回归测试；仅显式 `Drag(Left)` 在离开触发区进入弹窗后驱动高亮/选择，`Move` 不会因弹窗在指针下展开而高亮/激活），支持从触发区按下后拖离触发区再拖到任意可见弹窗项（含先拖走再拖回与触发区重叠处）释放选择、拖离后不在弹窗内释放（含触发区未被弹窗覆盖处）取消、仅在触发区内抖动不触发选择、外部点击/再次点击触发区切换关闭、右键忽略、键盘 `Down/Enter/Space` 打开与 `Up/Down/Home/End/PgUp/PgDn/Enter/Esc` 导航、滚轮滚动，触发按钮可由宿主自定义绘制并用 `is_open()` / `is_trigger_pressed()` / `menu()` / `render()` 获取状态，返回 `DropdownOutcome::{Ignored, Open, Changed, Activate(index), Close}`）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
@@ -23,7 +23,7 @@
 - **样式与背景**：前景色、背景色和 `Bold / Dim / Italic / Underline / Reversed` 修饰符；`fill_bg` / `fill_style` / `fill_char` / `fill_with` 以及水平、垂直背景渐变。
 - **边界规则线**：`Line`（颜色 + 1/2/3 px 粗细），通过 `hline` / `vline` / `outline` / `grid` 画在字符格之间，**不占用任何字符格**。
 - **真正的矢量区域**：`View::vector(rect)` 创建矢量画布，支持直线、折线、虚线、多边形、矩形、圆角矩形、圆、椭圆及自定义贝塞尔 `Path`，在原生窗口后端以 Direct2D `ID2D1PathGeometry` 抗锯齿渲染。
-- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线及 CJK 字符），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层；`--dump` 纯文本输出忽略大字图层。
+- **大字图层**：`View::big_text(rect, text, style, &BigTextOptions)` / `View::big_text_scaled(x, y, text, scale, style)` 创建覆盖指定字符格矩形（例如 2×2、3×3 格/字）的独立 `BigTextLayer`；原生窗口后端用 DirectWrite 按像素缩放渲染（`BigTextFit::Fit` 等比适配并支持 `Align` / `VAlign`，`BigTextFit::Stretch` 双轴拉伸，可选背景色，支持粗体/斜体/下划线及 CJK 字符），不修改底层字符格，规则线仍绘制在大字之上；`View::darken` / `View::cover` 会同步压暗或裁剪大字图层。
 - **像素定位文字层**：`View::vector_text(x, y, text, style, &TextLayerOptions)` 在浮点字符格坐标处添加 `TextLayer`，支持字号（设备像素，默认 10px）、粗体、`Align` 对齐、前景色与可选底色；由 DirectWrite 直接按像素渲染，不占用或修改字符格，适合密集图表刻度/游标读数。
 - **离屏渲染与 PNG 导出**：`render_buffer(&Buffer, &RenderOptions)` 在无窗口情况下复用 Direct2D + DirectWrite 绘制路径，把完整 `Buffer`（字符格、矢量层、BigText、像素文字层、规则线与已写入格子的图片）渲染为 RGBA `Image`；`render_buffer_rgba` 返回原始 RGBA 字节；启用 `image` feature 时 `render_buffer_png` / `save_buffer_png` 以及 `Image::encode_png` / `Image::save_png` 可编码并写出 PNG。
 - **图片与盲文点阵**：`Image` 支持半块字符、ASCII、盲文三种字符网格渲染模式；`BrailleCanvas` 提供 2×4 点/格的字符层绘图。
@@ -82,7 +82,6 @@ fn main() -> canvat::Result<()> {
 
 ```powershell
 cargo run --example bloomberg
-cargo run --example bloomberg -- --dump
 cargo run --example bloomberg -- --size=100x30
 ```
 
@@ -96,7 +95,6 @@ cargo run --example bloomberg -- --size=100x30
 
 ```powershell
 cargo run --example bilingual
-cargo run --example bilingual -- --dump --size=112x32
 cargo run --example bilingual -- --window --size=112x32
 ```
 
@@ -110,7 +108,6 @@ cargo run --example bilingual -- --window --size=112x32
 
 ```powershell
 cargo run --example input
-cargo run --example input -- --dump --size=96x22
 cargo run --example input -- --window --size=96x22
 ```
 
@@ -127,11 +124,10 @@ cargo run --example input -- --window --size=96x22
 
 ![Widget gallery demo](assets/widgets.png)
 
-展示框架内置控件：可点击按钮（含禁用态）、复选框、开关、单选组、滑块、进度条、标签页与文本输入；复选框和单选组统一使用 2×1 格槽位（原生/离屏为矢量圆角方框/对勾与圆环/圆点，终端/`--dump` 自动回退 Unicode `☐`/`☑` 与 `○`/`◉`），支持鼠标悬停/点击/拖拽、`Tab`/`Shift+Tab` 焦点切换、`Enter`/`Space` 激活、方向键/`Home`/`End`/`PageUp`/`PageDown` 调整以及 I-beam / 手型指针切换。
+展示框架内置控件：可点击按钮（含禁用态）、复选框、开关、单选组、滑块、进度条、标签页与文本输入；复选框和单选组统一使用 2×1 格槽位（所有视图/离屏统一绘制矢量直角方框/对勾与圆环/圆点，无字符回退），支持鼠标悬停/点击/拖拽、`Tab`/`Shift+Tab` 焦点切换、`Enter`/`Space` 激活、方向键/`Home`/`End`/`PageUp`/`PageDown` 调整以及 I-beam / 手型指针切换。
 
 ```powershell
 cargo run --example widgets
-cargo run --example widgets -- --dump --size=100x30
 cargo run --example widgets -- --window --size=100x30
 ```
 
@@ -139,11 +135,10 @@ cargo run --example widgets -- --window --size=100x30
 
 ### 特性展示 — Feature Showcase（`examples/showcase.rs`）
 
-综合展示近期新增原语：零厚度覆盖分隔条与固定右上角单字符把手（`SplitState::overlay_divider(true).resize_grip(true)`，面板无缝铺满并以 1px 矢量线绘制；仅固定右上角 1×1 格把手响应左键悬停/拖动/双击重置，分隔线不拦截鼠标；把手在原生与 `--dump`/纯文本中都渲染同一个普通字符 `█`，不创建矢量层，使用显式固定高对比底色 `#0F172A` 与前景（normal `#CBD5E1`、hovered 青色 `#56CCF2`、dragging 琥珀色 `#FFD166`，active 加粗），不依赖页眉底色与 `SplitStyle`；`grip_pointer_shape` 返回横/竖调整光标，并提供四向 `ResizeAll` 与 `ResizeAxes`/`pointer_shape` helper；`grip_menu` 提供可选右键 `MenuState` 菜单）；低优先级路由（`handle_mouse_low_priority` 在把手内或菜单打开时忽略 `content_claimed`，让显式把手与菜单优先；把手外仍先让 Tabs / 重置按钮 / 下拉触发区命中，拖动期间持续捕获至松开）；`DropdownButton` 自定义绘制触发区、长菜单贴边夹取重叠、按下拖动/拖走拖回选择与键盘导航；以及虚拟化 `TableState`（三态排序、字符/矢量滚动条、表头分隔线左右各 0.5 格列宽拖拽与 `pointer_shape_at_mouse` 光标）。
+综合展示近期新增原语：零厚度覆盖分隔条与固定右上角单字符把手（`SplitState::overlay_divider(true).resize_grip(true)`，面板无缝铺满并以 1px 矢量线绘制；仅固定右上角 1×1 格把手响应左键悬停/拖动/双击重置，分隔线不拦截鼠标；把手在原生窗口与离屏渲染中都是同一个普通字符 `█`，不创建矢量层，使用显式固定高对比底色 `#0F172A` 与前景（normal `#CBD5E1`、hovered 青色 `#56CCF2`、dragging 琥珀色 `#FFD166`，active 加粗），不依赖页眉底色与 `SplitStyle`；`grip_pointer_shape` 返回横/竖调整光标，并提供四向 `ResizeAll` 与 `ResizeAxes`/`pointer_shape` helper；`grip_menu` 提供可选右键 `MenuState` 菜单）；低优先级路由（`handle_mouse_low_priority` 在把手内或菜单打开时忽略 `content_claimed`，让显式把手与菜单优先；把手外仍先让 Tabs / 重置按钮 / 下拉触发区命中，拖动期间持续捕获至松开）；`DropdownButton` 自定义绘制触发区、长菜单贴边夹取重叠、按下拖动/拖走拖回选择与键盘导航；以及虚拟化 `TableState`（三态排序、字符/矢量滚动条、表头分隔线左右各 0.5 格列宽拖拽与 `pointer_shape_at_mouse` 光标）。
 
 ```powershell
 cargo run --example showcase
-cargo run --example showcase -- --dump --size=120x34
 cargo run --example showcase -- --window --size=120x34
 ```
 
@@ -157,7 +152,6 @@ cargo run --example showcase -- --window --size=120x34
 
 ```powershell
 cargo run --example editor
-cargo run --example editor -- --dump --size=110x32
 cargo run --example editor -- --window --size=110x32
 ```
 
@@ -176,11 +170,10 @@ cargo run --features image --example export_png -- export.png
 所有示例都支持：
 
 - `--window` / `-w`：原生窗口后端（默认，可用时）；
-- `--dump`：将一帧渲染为纯文本后退出（只包含字符层）；
-- `--size=W×H`：指定窗口/转储的网格尺寸；
+- `--size=W×H`：指定窗口网格尺寸；
 - `--help` / `-h`：帮助。
 
-启用 `window` feature 时，示例在 Windows 上链接为 GUI 子系统程序：双击或从资源管理器启动原生窗口不会弹出控制台窗口；从命令行运行 `--help` 或 `--dump` 时，`canvat::attach_parent_console()` 会附着到父控制台并保留原有输出重定向。自定义控制台子系统程序调用 `run_window` 时，后端也会在控制台窗口仅属于本进程时自动分离并关闭它。
+启用 `window` feature 时，示例在 Windows 上链接为 GUI 子系统程序：双击或从资源管理器启动原生窗口不会弹出控制台窗口；从命令行运行 `--help` 时，`canvat::attach_parent_console()` 会附着到父控制台并保留原有输出重定向。自定义控制台子系统程序调用 `run_window` 时，后端也会在控制台窗口仅属于本进程时自动分离并关闭它。
 
 ## 核心概念
 
@@ -229,7 +222,7 @@ view.grid(
 );
 ```
 
-规则层与字符层分离，绘制在字符格之间，因此不会覆盖或占用任何字符；同一段边界后画的规则覆盖先画的规则。`--dump` 纯文本输出只包含字符层，不显示规则线。
+规则层与字符层分离，绘制在字符格之间，因此不会覆盖或占用任何字符；同一段边界后画的规则覆盖先画的规则。
 
 ### 真正的矢量区域
 
@@ -251,7 +244,7 @@ chart.fill_circle(last_x, last_y, 0.35, Fill::new(Color::hex(0x3DD68C)));
 - `Stroke::width` 以设备像素为单位（支持小数），不随 viewbox 缩放；
 - 绘制顺序：单元格背景 → 矢量图层 → 字符字形（含盲文/半块字符）→ 边界规则线。因此可以在矢量图上直接 `print` 文字标签。
 
-在原生窗口后端，每个矢量图元会转换为 Direct2D `ID2D1PathGeometry`（保留二次/三次贝塞尔），使用 `FillGeometry` / `DrawGeometry` 抗锯齿渲染。`--dump` 纯文本输出忽略矢量图层。
+在原生窗口后端，每个矢量图元会转换为 Direct2D `ID2D1PathGeometry`（保留二次/三次贝塞尔），使用 `FillGeometry` / `DrawGeometry` 抗锯齿渲染。
 
 ### 大字图层
 
@@ -279,7 +272,7 @@ view.big_text_scaled(20, 1, "OK", 2, Style::new().fg(Color::hex(0x4EDD96)));
 - 原生窗口后端用 DirectWrite 按矩形像素尺寸缩放渲染，支持粗体/斜体/下划线、CJK 字符和可选背景；绘制顺序为 单元格背景 → 矢量图层 → 普通字符 → 大字图层 → 边界规则线，因此规则线仍可压在大字上；
 - 坐标仍以字符格为单位；`Fit` 保持字体宽高比并在剩余空间内按 `Align` / `VAlign` 对齐，`Stretch` 分别横向/纵向填满矩形；
 - `View::darken` / `View::cover` 会压暗或裁剪/移除被遮罩的大字图层片段；
-- `--dump` 纯文本输出忽略大字图层。示例见 `examples/big_text.rs`。
+- 示例见 `examples/big_text.rs`。
 
 ### 像素定位文字层
 
@@ -304,7 +297,7 @@ view.vector_text(
 ```
 
 - `TextLayer` 记录绝对浮点锚点、裁剪格矩形、文本、样式与选项，可通过 `Buffer::text_layers()` 遍历；
-- 原生窗口与离屏渲染在普通字符和大字之后、边界规则之前用 DirectWrite 绘制（粗体也可由样式 `BOLD` 开启），`--dump` 忽略该层；
+- 原生窗口与离屏渲染在普通字符和大字之后、边界规则之前用 DirectWrite 绘制（粗体也可由样式 `BOLD` 开启）；
 - `View::darken` / `View::cover` 会按格子裁剪/压暗文字层片段。
 
 ### 离屏渲染与 PNG 导出
@@ -352,7 +345,7 @@ view.image(
 
 启用可选 `image` feature 后可用 `Image::open(path)` / `Image::decode(bytes)` 读取 PNG / JPEG / GIF，并可用 `Image::encode_png` / `Image::save_png` 输出 PNG；`Image::to_rgba` 始终返回非预乘 RGBA 字节。
 
-`BrailleCanvas` 是另一种“在单元格内用盲文点阵近似矢量”的工具（2×4 点/格，输出仍为普通字符层，可随 `--dump` 导出）：
+`BrailleCanvas` 是另一种“在单元格内用盲文点阵近似矢量”的工具（2×4 点/格，输出为普通字符层）：
 
 ```rust
 let mut canvas = BrailleCanvas::new(20, 6);
@@ -498,7 +491,7 @@ if list.scrollbar_thumb().is_some() {
 
 - **表头与表格竖线**：`TableStyle` 新增 `vertical_lines: bool`（默认 `true`，总开关/表头竖线）、`vertical_body_lines: bool`（默认 `false`，是否也在数据区绘制竖线）与 `vertical_line: Line`（默认 `Line::thin(Color::Reset)`，`Theme::dark()/light()` 使用 `palette.border_soft`）；默认只在表头绘制竖线（表头列边界与左右边缘），数据区默认不画任何列内/外竖线。竖线通过边界规则层（`View::vline`，不占用字符格、不改变列宽/文本位置）绘制，遵循固定列与连续横向滚动裁剪，不覆盖纵向滚动条车道。`render_header` 绘制表头竖线，`render_rows` 只在 `vertical_lines && vertical_body_lines` 时绘制数据区竖线；也可直接调用 `TableState::render_vertical_lines(view, &layout, &style)`。将 `vertical_lines` 设为 `false` 可关闭全部竖线。
 
-滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；`MouseEvent` 默认 x_frac/y_frac 为 0。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，`examples/showcase.rs` 的表格拖拽捕获已接入）。`--dump` 忽略矢量层，可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 字符回退（`│`/`─`/`█`）。
+滚动条默认使用传统矩形矢量样式：`ScrollbarStyle { track: Fill, thumb: Fill }`（`ScrollbarStyle::new(...)`，或 `ScrollbarStyle::from_styles(track, thumb)` 从 `Style` 的前景色/`DIM` 推导）通过 `View::vector` 的 `fill_rect` 绘制——整个滚动条轨道填满车道长方形，滑块也是等宽（横向为等高）长方形，无圆角；滑块长度严格按 `viewport / content`（列表/表格为 `可视行数 / 总行数`）比例计算。轨道所在字符格以 `track.bg` 清除；`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 与 `TableState::render_scrollbars` 均走此路径，也可直接调用 `ScrollbarStyle::draw_vertical` / `draw_horizontal` 自定义。滑块起点与长度使用**亚字符（fractional cell）浮点坐标**（`ScrollState::scrollbar_thumb_frac`、`ScrollAreaState::{v_scrollbar_thumb_frac, h_scrollbar_thumb_frac}`），因此内容按字符格滚动时滑块以像素级平滑移动/缩放，而不是按整格跳动；原生窗口后端按像素渲染。`MouseEvent` 额外携带 `x_frac` / `y_frac`（1/256 格）与 `fx()` / `fy()`，窗口后端由像素位置换算填入，使 `ScrollAreaState` 与 `TableState` 的滚动条拖动按像素平滑更新、拖动滑块时保持抓取偏移，点击轨道时滑块居中到指针；`MouseEvent` 默认 x_frac/y_frac 为 0。`MouseEvent` 还携带 `wheel_x` / `wheel_y`（标准滚轮单位，120 = 一格，正值分别向右/向上）及 `wheel_notches_x()` / `wheel_notches_y()` 辅助；原生窗口后端处理 `WM_MOUSEWHEEL` 与 `WM_MOUSEHWHEEL`，将精确式触控板的高频小 delta 累积为整步滚动并保留小数余量，每格滚动步数由 `WindowConfig::wheel_lines_per_notch`（默认 `1.0`，可调大/调小灵敏度）控制，横向滚轮产生 `MouseKind::ScrollLeft` / `ScrollRight`。`ScrollAreaState::is_dragging` / `TableState::is_dragging` 用于在拖动期间即使指针离开控件区域也继续向 `handle_mouse` 转发 `Drag`/`Up` 事件（窗口后端通过鼠标捕获持续投递事件，`examples/showcase.rs` 的表格拖拽捕获已接入）。需要字符格滚动条时可改用 `draw_scrollbar_chars` / `draw_v_scrollbar_chars` / `draw_h_scrollbar_chars` / `render_scrollbars_chars` 辅助（`│`/`─`/`█`）。
 
 ### 通用树形控件（`TreeState`）
 
@@ -544,14 +537,14 @@ let _ = tree.hit_row(&layout, mouse.x, mouse.y); // 窗格内任意 x 命中该�
 
 ### 像素矢量条 `BarStyle`
 
-`BarStyle` 是通用、可复用的方角像素矢量条原语（`src/bar.rs`，通过 `View::vector` 绘制），统一覆盖进度条、滚动条滑块与多段条形图。几何全部使用**亚字符（fractional cell）浮点坐标**，原生窗口/离屏 Direct2D 后端按像素抗锯齿渲染，运动/缩放平滑不跳格；终端与 `--dump` 忽略矢量层（**仅矢量**），需要字符回退时使用 `ProgressState::render` 或 `*_chars` 辅助。
+`BarStyle` 是通用、可复用的方角像素矢量条原语（`src/bar.rs`，通过 `View::vector` 绘制），统一覆盖进度条、滚动条滑块与多段条形图。几何全部使用**亚字符（fractional cell）浮点坐标**，原生窗口/离屏 Direct2D 后端按像素抗锯齿渲染，运动/缩放平滑不跳格；矢量条为**仅矢量**渲染，需要字符格渲染时使用 `ProgressState::render` 或 `*_chars` 辅助。
 
 - **方向**：`BarOrientation::{Horizontal, Vertical}`，两种方向共享同一套样式与几何代码。
 - **样式**：`BarStyle { track: Fill, fill: Fill, inset: f32, end_padding: f32 }`；`BarStyle::new(track, fill)` 或 `BarStyle::from_styles(track_style, fill_style)`（与 `ScrollbarStyle::from_styles` 相同的 `Reset`/`DIM` 规则）。默认颜色与 `ScrollbarStyle::default` 一致：半透明蓝灰轨道 + 不透明浅蓝填充。`inset` 在交叉轴两侧收缩（在 1 格宽车道内画更细的条），`end_padding` 在主轴向两端留白；无渐变、无圆角、无卡片装饰。`ScrollbarStyle::bar_style()` / `From<ScrollbarStyle> for BarStyle` 可转换。
 - **进度模式**：`draw_progress(view, rect, orientation, ratio)`（`ratio` 夹取到 `0.0..=1.0`，非有限值为 0）；`draw_progress_value(view, rect, orientation, value, max)`（与 `ProgressState` 相同的 `0..=max` 夹取语义）；独立辅助 `progress_ratio(value, max) -> f32`。`ProgressState::render_vector(view, rect, orientation, &BarStyle)` 可用 `ProgressState` 的比值绘制矢量条。
 - **滚动条/滑块模式**：`draw_thumb(view, rect, orientation, start, len)`，`start`/`len` 为相对车道起点的亚字符单位，自动夹取到内层车道；`len <= 0.0` 只画轨道，非有限值安全处理。
 - **多段模式**：`draw_segments(view, rect, orientation, &[BarSegment::new(start, len, fill)])` 在轨道上按顺序绘制任意多段（回放标记、阶段配色、播放头等），每段独立夹取、不会超出车道/图层范围。
-- **关系**：`ScrollbarStyle::draw_vertical` / `draw_horizontal` 已委托给 `BarStyle::draw_thumb`，因此 `ScrollState` / `ListState` / `ScrollAreaState` / `TableState` 内置滚动条都复用新原语，同时保持原有 `ScrollbarStyle` 公开 API 与行为向后兼容。`ProgressState` / `ProgressOptions` 字符格进度条保持可用，适合终端/`--dump` 或需要居中百分比文字的场景；像素平滑进度条用 `BarStyle`。示例见 `examples/vector_bar.rs`。
+- **关系**：`ScrollbarStyle::draw_vertical` / `draw_horizontal` 已委托给 `BarStyle::draw_thumb`，因此 `ScrollState` / `ListState` / `ScrollAreaState` / `TableState` 内置滚动条都复用新原语，同时保持原有 `ScrollbarStyle` 公开 API 与行为向后兼容。`ProgressState` / `ProgressOptions` 字符格进度条保持可用，适合需要字符格进度条或居中百分比文字的场景；像素平滑进度条用 `BarStyle`。示例见 `examples/vector_bar.rs`。
 
 ### 富文本与 Markdown
 
@@ -638,8 +631,8 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 ```
 
 - **按钮** `ButtonState`：`handle_mouse(rect, event)`（左键按下抬起算点击）、`handle_key(Key::Enter | Key::Char(' '))`、`set_enabled`、`set_focused`、`render(view, rect, label, &ControlStyle)`。
-- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换。复选框在统一的 2×1 格槽位（`CHOICE_GLYPH_WIDTH`）及 1 格间距（标签从 `CHOICE_LABEL_X` 开始）中绘制：原生窗口/离屏 PNG 用 `View::vector_with_viewbox` 绘制矢量圆角方框与对勾；`--dump` 等纯文本输出在 `Buffer::set_vector_glyphs(false)` 时回退为 `☐`/`☑` Unicode 字符。开关继续绘制 `[ ON ]`/`[ OFF]` + 标签。
-- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，使用与复选框相同的 2×1 槽位：原生/离屏绘制圆环和选中时的中心圆点，`--dump` 绘制 Unicode `○`/`◉`；`MultiSelectState` 弹窗清单也复用同一勾选图形。
+- **复选框 / 开关** `CheckboxState` / `SwitchState`：`is_checked` / `is_on`、`set_*`、`toggle`、鼠标点击或 `Enter`/`Space` 切换。复选框在统一的 2×1 格槽位（`CHOICE_GLYPH_WIDTH`）及 1 格间距（标签从 `CHOICE_LABEL_X` 开始）中绘制：所有视图/离屏统一用 `View::vector_with_viewbox` 绘制矢量直角方框与对勾（`stroke_rect`，无圆角），没有字符回退分支；`MultiSelectState` 弹窗勾选行复用同一路径。开关继续绘制 `[ ON ]`/`[ OFF]` + 标签。
+- **单选组** `RadioGroupState`：`selected`、`select`、`move_by`、`handle_key`（方向键环绕、Home/End）、`hit`、`handle_mouse`，使用与复选框相同的 2×1 槽位：所有视图/离屏统一绘制矢量圆环和选中时的中心圆点，没有字符回退分支；`MultiSelectState` 弹窗清单也复用同一勾选图形。
 - **滑块** `SliderState`：支持单击/拖拽定位、方向键/PageUp/PageDown/Home/End、`set_value` / `set_ratio` / `increment`、`value()` / `ratio()`，绘制 `━` 填充、`●` 滑块与 `─` 轨道。
 - **进度条** `ProgressState` + `ProgressOptions`：`set_value` / `set_ratio`、`ratio()` / `percent()`、`render(view, rect, &ProgressOptions)`（字符格填充/轨道/居中百分比，可配置字符与样式）；像素平滑矢量进度条使用 `BarStyle::draw_progress` / `draw_progress_value`，或 `ProgressState::render_vector(view, rect, orientation, &BarStyle)`，详见上文“像素矢量条 `BarStyle`”。
 - **标签页** `TabsState`：`new` / `set_tabs`、`selected` / `select` / `move_by`、`handle_key`、`hit`、`handle_mouse`、`render(view, rect, &ControlStyle)`。
@@ -655,7 +648,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
 - **文件对话框与窗口生命周期**（`window` feature，Windows）：`OpenFileDialog::new().filter(...).multiple(true).show(ctx.raw_window_handle())` 返回 `Ok(Option<Vec<PathBuf>>)`，`SaveFileDialog` 支持 `default_extension` 与 `overwrite_prompt`；`SelectFolderDialog::new().title(...).initial_dir(...).must_exist(true).show(ctx.raw_window_handle())` 选择真实文件系统文件夹（`IFileOpenDialog` + `FOS_PICKFOLDERS` / `FOS_FORCEFILESYSTEM` / `FOS_PATHMUSTEXIST`），返回 `Ok(Option<PathBuf>)`，取消返回 `None`。`Context::set_title`、`Event::CloseRequested` + `Context::cancel_close()`、`WindowConfig::{icon_path, icon_resource}`、`Event::FilesDropped(Vec<PathBuf>)` 与 `Event::Blur`。`file_dialog` 模块与上述对话框类型仅在 `window` feature + Windows 下编译导出（与既有 `OpenFileDialog` / `SaveFileDialog` 约定一致）。
 - **后台唤醒**：`let wake = ctx.repaint_handle();` 可跨线程克隆；后台线程调用 `wake.request_repaint()` 后原生窗口立即收到 `Event::Wake` 并重绘，应用在 `Event::Wake` 中读取自己的结果通道即可，无需靠周期 `Tick` 轮询。
 
-- **分栏与分隔条** `SplitState` / `SplitOrientation` / `SplitAnchor` / `SplitLayout` / `SplitEvent` / `SplitStyle`：`SplitState::horizontal(w)` / `horizontal_end(w)` / `vertical(h)` / `vertical_end(h)` 配置 `.min_size` / `.max_size` / `.min_other`；`.overlay_divider(true)`（`is_overlay_divider()` 查询）启用零厚度覆盖分隔条：`layout(area)` 让 `first` / `second` 直接无缝铺满 `area`（不占 1 格行/列，`divider` 为零厚度边界矩形），`render_divider(view, &layout, &SplitStyle)` 用 `View::hline` / `View::vline` 在边界绘制 1px 细矢量线并使用 `normal` / `hovered` / `dragging` 前景色（不写 `─`/`│` 字符、不占字符行）；覆盖分隔线本身只负责显示、不拦截鼠标，没有两侧容差命中区（已移除 `overlay_divider_hit_tolerance` / `overlay_hit_tolerance`），悬停、拖动和双击重置仅由固定右上角把手触发。`.resize_grip(true)`（默认关闭，`has_resize_grip()` 查询）为覆盖分隔条启用 1×1 格右上角把手：水平 split 固定在第一面板右上角 `(layout.first.right() - 1, layout.first.y)`（竖分隔线顶端左侧一格），垂直 split 固定在第二面板右上角 `(layout.second.right() - 1, layout.second.y)`（横分隔线右端）；面板为空或 collapsed 时 `grip_rect` 返回 `None`。把手图标为固定右上角 1×1 格内的单个普通字符 `█`（U+2588 FULL BLOCK，原生窗口与纯文本/`--dump` 渲染同一个字符，不创建矢量层或多层图形；`Buffer::set_vector_glyphs` 不影响把手）：使用显式固定不透明底色 `#0F172A` 与固定高对比前景色，不依赖单元格底色或 `SplitStyle`，`normal` / `hovered` / `dragging` 以不同前景色和粗体明显区分（`normal` 银灰 `#CBD5E1`，`hovered` 青色 `#56CCF2` 加粗，`dragging` 琥珀色 `#FFD166` 加粗）；边界规则线仍使用 `SplitStyle` 的有效前景色。`grip_rect(&layout) -> Option<Rect>` 返回把手格，`hit_grip(&layout, event)` 与 `hit_divider` / `hit_divider_mouse` 在覆盖模式下命中整个把手格（含任意小数坐标；关闭把手时均不命中），`handle_mouse` 支持悬停/拖动/双击重置并持续捕获拖动直到松开；`handle_mouse_low_priority(area, event, content_claimed)` 在把手内或菜单打开时忽略 `content_claimed`（显式把手与菜单优先），把手外仍保持可点击内容优先（认领时清除悬停并忽略事件），已拖动时无论是否认领都继续捕获。光标查询：`grip_pointer_shape(ctrl, shift)` 在把手悬停或拖动中时，水平 split 返回 `PointerShape::ResizeHorizontal`、垂直 split 返回 `PointerShape::ResizeVertical`（单轴不受 Ctrl/Shift 影响），未悬停/未拖动或右键菜单打开时返回 `Arrow`；通用 helper `ResizeAxes::{Horizontal, Vertical, Both}` + `pointer_shape(axes, ctrl, shift)`（或 `PointerShape::for_resize_axes`）支持四向 `PointerShape::ResizeAll`：`Both` 无修饰返回 `ResizeAll`，按 Ctrl 返回 `ResizeVertical`（锁定横向），按 Shift 返回 `ResizeHorizontal`（锁定纵向），Ctrl+Shift 同时按下时约束抵消返回 `ResizeAll`；Windows 后端将 `ResizeHorizontal` / `ResizeVertical` / `ResizeAll` 分别映射 `IDC_SIZEWE` / `IDC_SIZENS` / `IDC_SIZEALL`。可选右键菜单默认关闭：`.grip_menu(Vec<MenuItem>)` / `set_grip_menu(items)` 配置（空列表禁用；复用 `MenuState` / `MenuItem` 的分组、提示、禁用/danger、按下拖动释放选择与键盘导航），`is_grip_menu_enabled()` / `is_grip_menu_open()` / `grip_menu_state()` / `grip_menu_state_mut()` 查询或修改状态，`open_grip_menu(area)` / `close_grip_menu()` / `layout_grip_menu(area)` 控制与刷新弹窗几何（默认最大 32×8、`PopupPlacement::Below`、gap 0，可用 `.grip_menu_max_width` / `.grip_menu_max_rows` / `.grip_menu_placement` / `.grip_menu_gap` 调整），`grip_menu_rect()` 返回打开中的弹窗矩形，`render_grip_menu(view, &PopupStyle)` 在宿主内容之上绘制。右键按下把手（`Down(Right)`）打开菜单且不开始拖动；菜单打开期间鼠标事件经 `handle_mouse` / `handle_mouse_low_priority` 路由到 `MenuState`，`Esc`/点击外部关闭，左键拖动与双击重置在菜单关闭时不受影响；选中动作返回 `SplitEvent::GripMenuAction(index)`，`handle_grip_menu_key(key) -> Option<usize>` 处理键盘并返回动作索引（菜单打开时 `handle_key` 调整快捷键被忽略）。普通 1 格分隔条保留原有字符绘制与整格命中行为。`layout(area)` / `split(area)` 返回 `first / divider / second`；`handle_mouse(area, event)` 支持拖动分隔条（拖出区域直到释放仍继续）、双击重置并返回 `SplitEvent`；`handle_key` 方向键/Page/Home/End 调整；`set_collapsed` / `toggle_collapsed` 折叠展开；`size()` / `set_size()` 用于持久化偏好尺寸；`render_divider(view, &layout, &SplitStyle)` 绘制一致的 resize handle。端锚定（`*_end`）用于右侧 Inspector 与底部报告面板，窗口缩小时保留偏好尺寸并在空间恢复后还原。
+- **分栏与分隔条** `SplitState` / `SplitOrientation` / `SplitAnchor` / `SplitLayout` / `SplitEvent` / `SplitStyle`：`SplitState::horizontal(w)` / `horizontal_end(w)` / `vertical(h)` / `vertical_end(h)` 配置 `.min_size` / `.max_size` / `.min_other`；`.overlay_divider(true)`（`is_overlay_divider()` 查询）启用零厚度覆盖分隔条：`layout(area)` 让 `first` / `second` 直接无缝铺满 `area`（不占 1 格行/列，`divider` 为零厚度边界矩形），`render_divider(view, &layout, &SplitStyle)` 用 `View::hline` / `View::vline` 在边界绘制 1px 细矢量线并使用 `normal` / `hovered` / `dragging` 前景色（不写 `─`/`│` 字符、不占字符行）；覆盖分隔线本身只负责显示、不拦截鼠标，没有两侧容差命中区（已移除 `overlay_divider_hit_tolerance` / `overlay_hit_tolerance`），悬停、拖动和双击重置仅由固定右上角把手触发。`.resize_grip(true)`（默认关闭，`has_resize_grip()` 查询）为覆盖分隔条启用 1×1 格右上角把手：水平 split 固定在第一面板右上角 `(layout.first.right() - 1, layout.first.y)`（竖分隔线顶端左侧一格），垂直 split 固定在第二面板右上角 `(layout.second.right() - 1, layout.second.y)`（横分隔线右端）；面板为空或 collapsed 时 `grip_rect` 返回 `None`。把手图标为固定右上角 1×1 格内的单个普通字符 `█`（U+2588 FULL BLOCK，原生窗口与离屏渲染同一个字符，不创建矢量层或多层图形）：使用显式固定不透明底色 `#0F172A` 与固定高对比前景色，不依赖单元格底色或 `SplitStyle`，`normal` / `hovered` / `dragging` 以不同前景色和粗体明显区分（`normal` 银灰 `#CBD5E1`，`hovered` 青色 `#56CCF2` 加粗，`dragging` 琥珀色 `#FFD166` 加粗）；边界规则线仍使用 `SplitStyle` 的有效前景色。`grip_rect(&layout) -> Option<Rect>` 返回把手格，`hit_grip(&layout, event)` 与 `hit_divider` / `hit_divider_mouse` 在覆盖模式下命中整个把手格（含任意小数坐标；关闭把手时均不命中），`handle_mouse` 支持悬停/拖动/双击重置并持续捕获拖动直到松开；`handle_mouse_low_priority(area, event, content_claimed)` 在把手内或菜单打开时忽略 `content_claimed`（显式把手与菜单优先），把手外仍保持可点击内容优先（认领时清除悬停并忽略事件），已拖动时无论是否认领都继续捕获。光标查询：`grip_pointer_shape(ctrl, shift)` 在把手悬停或拖动中时，水平 split 返回 `PointerShape::ResizeHorizontal`、垂直 split 返回 `PointerShape::ResizeVertical`（单轴不受 Ctrl/Shift 影响），未悬停/未拖动或右键菜单打开时返回 `Arrow`；通用 helper `ResizeAxes::{Horizontal, Vertical, Both}` + `pointer_shape(axes, ctrl, shift)`（或 `PointerShape::for_resize_axes`）支持四向 `PointerShape::ResizeAll`：`Both` 无修饰返回 `ResizeAll`，按 Ctrl 返回 `ResizeVertical`（锁定横向），按 Shift 返回 `ResizeHorizontal`（锁定纵向），Ctrl+Shift 同时按下时约束抵消返回 `ResizeAll`；Windows 后端将 `ResizeHorizontal` / `ResizeVertical` / `ResizeAll` 分别映射 `IDC_SIZEWE` / `IDC_SIZENS` / `IDC_SIZEALL`。可选右键菜单默认关闭：`.grip_menu(Vec<MenuItem>)` / `set_grip_menu(items)` 配置（空列表禁用；复用 `MenuState` / `MenuItem` 的分组、提示、禁用/danger、按下拖动释放选择与键盘导航），`is_grip_menu_enabled()` / `is_grip_menu_open()` / `grip_menu_state()` / `grip_menu_state_mut()` 查询或修改状态，`open_grip_menu(area)` / `close_grip_menu()` / `layout_grip_menu(area)` 控制与刷新弹窗几何（默认最大 32×8、`PopupPlacement::Below`、gap 0，可用 `.grip_menu_max_width` / `.grip_menu_max_rows` / `.grip_menu_placement` / `.grip_menu_gap` 调整），`grip_menu_rect()` 返回打开中的弹窗矩形，`render_grip_menu(view, &PopupStyle)` 在宿主内容之上绘制。右键按下把手（`Down(Right)`）打开菜单且不开始拖动；菜单打开期间鼠标事件经 `handle_mouse` / `handle_mouse_low_priority` 路由到 `MenuState`，`Esc`/点击外部关闭，左键拖动与双击重置在菜单关闭时不受影响；选中动作返回 `SplitEvent::GripMenuAction(index)`，`handle_grip_menu_key(key) -> Option<usize>` 处理键盘并返回动作索引（菜单打开时 `handle_key` 调整快捷键被忽略）。普通 1 格分隔条保留原有字符绘制与整格命中行为。`layout(area)` / `split(area)` 返回 `first / divider / second`；`handle_mouse(area, event)` 支持拖动分隔条（拖出区域直到释放仍继续）、双击重置并返回 `SplitEvent`；`handle_key` 方向键/Page/Home/End 调整；`set_collapsed` / `toggle_collapsed` 折叠展开；`size()` / `set_size()` 用于持久化偏好尺寸；`render_divider(view, &layout, &SplitStyle)` 绘制一致的 resize handle。端锚定（`*_end`）用于右侧 Inspector 与底部报告面板，窗口缩小时保留偏好尺寸并在空间恢复后还原。
 - **Tooltip 状态** `TooltipState` / `TooltipStyle`：`hover(target_id, anchor, text, ticks)` 记录悬停目标（同一目标内移动不重置延迟，切换目标重新计时），`clear()` 在点击/滚动/`Esc`/失焦时立即隐藏，`sync(ticks, bounds, &mut LayerStack)` 在延迟到达后打开/更新/关闭 `OverlayKind::Tooltip` 层（自动翻转/夹取，外部点击或 resize/blur 关闭时同步清除 hover 防止重开），`OverlayPolicy::tooltip()` 默认 `pass_through = true`，因此外部按下/滚轮/拖拽关闭 tooltip 后同一事件会透传给下层/base，而点击 tooltip 本身只关闭 tooltip；`lines()` / `rect()` / `layer()` 提供布局信息，`render(view, &TooltipStyle)` 绘制背景、外框（`TooltipStyle::border` 边界规则线）与换行文本（文本固定为常规字重，`BOLD` 修饰符会被移除）；`delay_ticks` / `max_width` / `max_lines` / `gap` / `placement` 可配置。
 - **表单与数值字段** `TextFieldState` / `NumericFieldState` / `FieldStyle` / `FieldLayout` / `NumericError`：`TextFieldState::new().label(...).placeholder(...).help(...)` 包装 `TextInputState`，`set_error` / `clear_error`、`set_focused` / `set_enabled`、`layout(area)` 返回标签/输入/提示行几何，`render(view, area, ticks, &FieldStyle)` 统一绘制标签、输入、help/error 行及 normal/focused/disabled/error 样式（非聚焦时隐藏光标）。`NumericFieldState::new()` / `with_value(v)` 支持 `.range(min, max)` / `.min_value` / `.max_value` / `.step` / `.allow_negative` / `.allow_empty` / `.filter_input` / `.live_validate`，`parse()` / `error()` / `value()` / `is_valid()` / `validate()`、`step_up` / `step_down` / `increment`、`set_value`（范围夹取与格式化）、`insert` 过滤粘贴字符、`handle_key`（字符过滤与 `Up`/`Down` 步进）；非法值实时高亮并在错误行显示 `NumericError` 文本。
 - **确认框** `ConfirmDialog` / `DialogOutcome` / `DialogLayout` / `DialogStyle`：`ConfirmDialog::new(title, message).buttons([...]).danger(index).max_width(w)`；`size(bounds)` 计算换行后的居中弹层尺寸（配合 `OverlaySpec::modal`），`layout(rect)` 返回标题/正文/按钮矩形，`render(view, rect, &DialogStyle)` 绘制背景、边框、标题、换行消息与按钮（复用 `ButtonState`）；`handle_key(KeyEvent)` 返回 `DialogOutcome::{Ignored, Changed, Selected(i), Dismissed}`（`Esc` 关闭、`Tab`/`Shift+Tab`/方向键/`Home`/`End` 循环、`Enter`/`Space` 激活），`handle_mouse(rect, event)` 处理悬停、聚焦、按下释放激活及外部按下取消。
@@ -769,7 +762,7 @@ assets/
 
 ## 已知限制与注意事项
 
-- 规则线与矢量图层只在原生窗口后端/离屏 Direct2D 后端渲染；`--dump` 只输出字符层（忽略大字图层与像素文字层）。`BarStyle` 矢量条同样仅由原生窗口/离屏 Direct2D 后端渲染，`--dump` 不显示；内置滚动条默认使用传统矩形矢量样式，`--dump` 如需可见滚动条可调用 `*_chars` 字符回退辅助，进度条可用 `ProgressState::render` 字符渲染。
+- 规则线与矢量图层只在原生窗口后端/离屏 Direct2D 后端渲染；`BarStyle` 矢量条同样仅由原生窗口/离屏 Direct2D 后端渲染；内置滚动条默认使用传统矩形矢量样式，如需字符格滚动条可调用 `*_chars` 辅助，进度条可用 `ProgressState::render` 字符渲染。
 - 默认 viewbox 以字符格为单位；由于字符格通常不是正方形，默认坐标空间中的“圆”会被纵向拉伸。需要屏幕比例正确的圆形/曲线时，用 `vector_with_viewbox` 传入与像素宽高比匹配的 viewbox，或使用 `fill_ellipse`。
 - 矢量描边宽度 `Stroke::width` 为设备像素单位，不随 viewbox 缩放。
 - `fill_char` / `fill_with` 用于单格宽字符；CJK 宽字符请使用 `print` / `print_spans` 系列（会自动占两格并清理被覆盖的半格）。

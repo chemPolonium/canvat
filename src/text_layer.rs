@@ -26,9 +26,9 @@
 //! ```
 //!
 //! Layers are rendered by the native window and off-screen Direct2D backends
-//! after ordinary glyphs and big text and before boundary rules. `--dump`
-//! ignores pixel text layers. [`View::darken`] and [`View::cover`] apply to
-//! them (darkening colors or clipping covered cell pieces).
+//! after ordinary glyphs and big text and before boundary rules.
+//! [`View::darken`] and [`View::cover`] apply to them (darkening colors or
+//! clipping covered cell pieces).
 
 use crate::buffer::View;
 use crate::color::{DEFAULT_BG, DEFAULT_FG, scale_color};

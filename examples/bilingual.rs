@@ -13,15 +13,14 @@
 //!
 //! Run modes:
 //!   cargo run --example bilingual                     native Direct2D window
-//!   cargo run --example bilingual -- --dump           plain-text frame dump
-//!   cargo run --example bilingual -- --size=100x30    startup size (window/dump)
+//!   cargo run --example bilingual -- --size=100x30    startup size
 //!
 //! Controls: Up/Down or J/K select a term, P pauses/resumes the tick meter,
 //! Q / Esc quits. Clicking a term in the right-hand list selects it too.
 
 use canvat::{
-    Align, App, Buffer, Cell, Color, Context, Event, Key, KeyEvent, Line, ListState, MouseButton,
-    MouseKind, Rect, Style, View, WrapOptions, text_width,
+    Align, App, Color, Context, Event, Key, KeyEvent, Line, ListState, MouseButton, MouseKind,
+    Rect, Style, View, WrapOptions, text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -716,19 +715,11 @@ fn draw_footer(app: &BilingualApp, view: &mut View<'_>, w: u16, _h: u16, footer_
 // Entry point
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Auto,
-    Window,
-    Dump,
-}
-
 fn help() {
     println!("canvat 中英文混排演示 / Bilingual typesetting demo");
-    println!("usage: cargo run --example bilingual -- [--window | --dump] [--size=WxH]");
+    println!("usage: cargo run --example bilingual -- [--window] [--size=WxH]");
     println!("  --window      run in a native Win32 Direct2D window (default when available)");
-    println!("  --dump        render one frame as plain text and exit");
-    println!("  --size=WxH    startup grid size for --window / --dump (default 112x32)");
+    println!("  --size=WxH    startup grid size (default 112x32)");
     println!("  -h, --help    show this help");
     println!("controls: Up/Down or J/K select, P pause, Q/Esc quit");
 }
@@ -741,13 +732,11 @@ fn parse_size(s: &str) -> Option<(u16, u16)> {
 fn main() {
     canvat::attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut mode = Mode::Auto;
     let mut size = (112u16, 32u16);
 
     for arg in &args {
         match arg.as_str() {
-            "--window" | "-w" => mode = Mode::Window,
-            "--dump" => mode = Mode::Dump,
+            "--window" | "-w" => {}
             "--help" | "-h" => {
                 help();
                 return;
@@ -770,68 +759,23 @@ fn main() {
         }
     }
 
-    if mode == Mode::Auto {
-        #[cfg(all(feature = "window", windows))]
-        {
-            mode = Mode::Window;
-        }
-        #[cfg(not(all(feature = "window", windows)))]
-        {
-            mode = Mode::Dump;
-        }
-    }
-
-    match mode {
-        Mode::Dump => run_dump(size.0, size.1),
-        Mode::Window => {
-            #[cfg(all(feature = "window", windows))]
-            {
-                let app = BilingualApp::new();
-                let cfg = canvat::WindowConfig::new(
-                    "canvat — 中英文混排 / Bilingual Typesetting",
-                    size.0,
-                    size.1,
-                )
-                .tick_rate(std::time::Duration::from_millis(100));
-                if let Err(e) = canvat::run_window_with(app, cfg) {
-                    eprintln!("window error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(all(feature = "window", windows)))]
-            {
-                eprintln!("built without the `window` feature; try --dump");
-                std::process::exit(1);
-            }
-        }
-        Mode::Auto => unreachable!(),
-    }
-}
-
-fn run_dump(w: u16, h: u16) {
-    let w = w.max(20);
-    let h = h.max(8);
-    let mut app = BilingualApp::new();
-    for _ in 0..17 {
-        app.tick();
-    }
-    let mut buf = Buffer::new(w, h);
+    #[cfg(all(feature = "window", windows))]
     {
-        let mut view = buf.view();
-        app.draw(&mut view);
-    }
-    let mut out = String::new();
-    for y in 0..h {
-        let mut line = String::new();
-        for x in 0..w {
-            let cell: Cell = buf.cell(x, y);
-            if cell.ch == '\0' {
-                continue;
-            }
-            line.push(cell.ch);
+        let app = BilingualApp::new();
+        let cfg = canvat::WindowConfig::new(
+            "canvat — 中英文混排 / Bilingual Typesetting",
+            size.0,
+            size.1,
+        )
+        .tick_rate(std::time::Duration::from_millis(100));
+        if let Err(e) = canvat::run_window_with(app, cfg) {
+            eprintln!("window error: {e}");
+            std::process::exit(1);
         }
-        out.push_str(line.trim_end());
-        out.push('\n');
     }
-    print!("{out}");
+    #[cfg(not(all(feature = "window", windows)))]
+    {
+        eprintln!("built without the `window` feature");
+        std::process::exit(1);
+    }
 }

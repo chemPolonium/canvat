@@ -26,9 +26,9 @@
 //! view.big_text_scaled(20, 1, "OK", 2, Style::new().fg(Color::hex(0x4EDD96)));
 //! ```
 //!
-//! Big-text layers are drawn by the native window backend between ordinary
-//! cell glyphs and boundary rules, so rules still draw on top of them.
-//! `--dump` ignores big-text layers. [`View::darken`] and [`View::cover`]
+//! Big-text layers are drawn by the native window and off-screen backends
+//! between ordinary cell glyphs and boundary rules, so rules still draw on top
+//! of them. [`View::darken`] and [`View::cover`]
 //! apply to big-text layers as well (darkening colors or
 //! clipping/removing covered pieces).
 

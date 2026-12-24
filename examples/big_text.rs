@@ -6,13 +6,12 @@
 //! Run:
 //!   cargo run --example big_text
 //!   cargo run --example big_text -- --size=90x26
-//!   cargo run --example big_text -- --dump
 //!
 //! Keys: `Esc` / `Q` quit.
 
 use canvat::{
-    Align, App, BigTextFit, BigTextOptions, Buffer, Cell, Color, Context, Event, Key, Line, Rect,
-    Style, VAlign, View,
+    Align, App, BigTextFit, BigTextOptions, Color, Context, Event, Key, Line, Rect, Style, VAlign,
+    View,
 };
 
 const BG: Color = Color::hex(0x0B1018);
@@ -133,38 +132,14 @@ impl App for BigTextDemo {
             view.print(
                 2,
                 h.saturating_sub(2),
-                "Esc/Q quit · native DirectWrite scaling · --dump shows character cells",
+                "Esc/Q quit · native DirectWrite scaling",
                 Style::new().fg(MUTED),
             );
         }
     }
 }
 
-fn run_dump(w: u16, h: u16) {
-    let mut app = BigTextDemo::new();
-    let mut buf = Buffer::new(w.max(40), h.max(16));
-    {
-        let mut view = buf.view();
-        app.draw(&mut view);
-    }
-    let w = buf.width();
-    let h = buf.height();
-    let cells = buf.cells();
-    for y in 0..h {
-        let mut line = String::new();
-        for x in 0..w {
-            let cell: Cell = cells[y as usize * w as usize + x as usize];
-            if cell.ch == '\0' {
-                continue;
-            }
-            line.push(cell.ch);
-        }
-        println!("{}", line.trim_end());
-    }
-}
-
 fn main() {
-    let mut mode = "auto";
     let mut size = (90u16, 26u16);
     for arg in std::env::args().skip(1) {
         if let Some(rest) = arg.strip_prefix("--size=") {
@@ -175,36 +150,28 @@ fn main() {
             }
         } else {
             match arg.as_str() {
-                "--window" => mode = "window",
-                "--dump" => mode = "dump",
+                "--window" => {}
                 "--help" | "-h" => {
-                    println!(
-                        "usage: cargo run --example big_text -- [--window | --dump] [--size=WxH]"
-                    );
+                    println!("usage: cargo run --example big_text -- [--window] [--size=WxH]");
                     return;
                 }
                 _ => {}
             }
         }
     }
-    match mode {
-        "dump" => run_dump(size.0, size.1),
-        _ => {
-            #[cfg(all(feature = "window", windows))]
-            {
-                let app = BigTextDemo::new();
-                let cfg = canvat::WindowConfig::new("canvat BigText layers", size.0, size.1)
-                    .min_size(50, 18);
-                if let Err(e) = canvat::run_window_with(app, cfg) {
-                    eprintln!("window error: {e}");
-                    std::process::exit(1);
-                }
-            }
-            #[cfg(not(all(feature = "window", windows)))]
-            {
-                eprintln!("built without the `window` feature; try --dump");
-                std::process::exit(1);
-            }
+    #[cfg(all(feature = "window", windows))]
+    {
+        let app = BigTextDemo::new();
+        let cfg =
+            canvat::WindowConfig::new("canvat BigText layers", size.0, size.1).min_size(50, 18);
+        if let Err(e) = canvat::run_window_with(app, cfg) {
+            eprintln!("window error: {e}");
+            std::process::exit(1);
         }
+    }
+    #[cfg(not(all(feature = "window", windows)))]
+    {
+        eprintln!("built without the `window` feature");
+        std::process::exit(1);
     }
 }

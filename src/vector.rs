@@ -324,8 +324,7 @@ fn darken_ops(ops: &mut [VectorOp], factor: f32) {
 ///
 /// Created by [`View::vector`] / [`View::vector_with_viewbox`]. All method
 /// coordinates are in the layer's logical viewbox (cells by default). The
-/// layer is rendered as native Direct2D path geometries by the window backend;
-/// `--dump` ignores vector layers.
+/// layer is rendered as native Direct2D path geometries by the window backend.
 pub struct VectorCanvas<'a> {
     layer: &'a mut VectorLayer,
 }

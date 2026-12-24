@@ -1062,8 +1062,8 @@ impl MultiSelectState {
         }
     }
 
-    /// Render the popup checklist with the unified checkbox glyphs (search
-    /// row plus checkmark rows).
+    /// Render the popup checklist with the unified sharp-cornered checkbox
+    /// glyphs (search row plus checkmark rows).
     pub fn render_popup(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
         if rect.is_empty() {
             return;
@@ -1122,6 +1122,7 @@ mod tests {
     use super::*;
     use crate::app::MouseButton;
     use crate::buffer::Buffer;
+    use crate::vector::{PathCmd, VectorOp};
 
     fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
         MouseEvent {
@@ -1357,6 +1358,25 @@ mod tests {
         {
             let mut v = buf.view();
             multi.render_popup(&mut v, layout.rect, &PopupStyle::default());
+        }
+        // Popup checkbox rows use the same sharp-cornered square frame as
+        // CheckboxState (straight-only stroke path, no rounded corners).
+        let checkbox_layers: Vec<_> = buf
+            .vectors()
+            .iter()
+            .filter(|layer| layer.rect().w == 2 && layer.rect().h == 1)
+            .collect();
+        assert_eq!(checkbox_layers.len(), 3);
+        for layer in checkbox_layers {
+            match &layer.ops[0] {
+                VectorOp::Stroke { path, .. } => {
+                    assert!(path.cmds.iter().all(|cmd| matches!(
+                        cmd,
+                        PathCmd::MoveTo(..) | PathCmd::LineTo(..) | PathCmd::Close
+                    )));
+                }
+                other => panic!("expected checkbox frame stroke, got {other:?}"),
+            }
         }
         // Esc closes and clears the filter.
         assert!(multi.handle_key(Key::Esc));

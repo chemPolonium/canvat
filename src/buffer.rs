@@ -224,11 +224,6 @@ pub struct Buffer {
     /// Framework window-controls rectangle in application-grid coordinates,
     /// set by the native window backend before `App::draw`.
     window_controls_rect: Option<Rect>,
-    /// Draw control glyphs (checkbox/radio shapes) as native vector shapes
-    /// (`true`, default) or emit their Unicode fallback characters into cells
-    /// (`false`); only `Buffer::set_vector_glyphs(false)` disables this for
-    /// `--dump`/plain-text output.
-    vector_glyphs: bool,
 }
 
 impl Buffer {
@@ -246,28 +241,7 @@ impl Buffer {
             ime_position: None,
             window_drag_rects: Vec::new(),
             window_controls_rect: None,
-            vector_glyphs: true,
         }
-    }
-
-    /// Choose whether controls should draw their glyphs as native vector
-    /// shapes (`true`, default) or write Unicode fallback characters into
-    /// cells (`false`).
-    ///
-    /// The native window and off-screen Direct2D backends render vectors, so
-    /// the default keeps checkbox/radio shapes crisp at any DPI. Plain-text
-    /// `--dump` buffers should call `set_vector_glyphs(false)` so the Unicode
-    /// fallback glyphs (`☐`/`☑`, `○`/`◉`) are emitted into cells. (The split
-    /// resize grip is always a plain `█` character and does not depend on this
-    /// flag.)
-    pub fn set_vector_glyphs(&mut self, enabled: bool) {
-        self.vector_glyphs = enabled;
-    }
-
-    /// Whether control glyphs are drawn as vector shapes (`true`, default) or
-    /// emitted as Unicode fallback cells (`false`).
-    pub const fn vector_glyphs(&self) -> bool {
-        self.vector_glyphs
     }
 
     /// Buffer width in cells.
@@ -664,13 +638,6 @@ impl<'a> View<'a> {
     /// The view's rectangle in absolute buffer coordinates.
     pub fn abs_rect(&self) -> Rect {
         self.area
-    }
-
-    /// Whether this buffer has vector output enabled and controls should draw
-    /// checkbox/radio glyphs as vector shapes. When `false` (`--dump`),
-    /// controls emit Unicode fallback characters into cells instead.
-    pub const fn vector_glyphs(&self) -> bool {
-        self.buf.vector_glyphs
     }
 
     /// Mark the IME anchor cell (for example the text caret) in this view's

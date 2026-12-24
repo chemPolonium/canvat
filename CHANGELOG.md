@@ -33,7 +33,7 @@ are allowed and expected between releases.
   horizontal boundary). Collapsed splits and empty panes return no grip. The
   grip is a single ordinary `█` character (U+2588 FULL BLOCK, naturally tall in
   a character cell) — identical on native windows and
-  plain-text/`--dump` output, with no vector layer or multi-layer graphic —
+  with no vector layer or multi-layer graphic —
   drawn with an explicit fixed opaque background `#0F172A` and fixed
   high-contrast foreground independent of cell backgrounds and `SplitStyle`
   (`#CBD5E1` normal, `#56CCF2` hovered, `#FFD166` dragging; active states
@@ -77,11 +77,16 @@ are allowed and expected between releases.
   `grip_menu_gap` (defaults 32×8, `PopupPlacement::Below`, gap 0).
 - **Unified choice glyphs**: `CheckboxState`, `RadioGroupState` and
   `MultiSelectState` popup rows share a 2×1-cell glyph slot
-  (`CHOICE_GLYPH_WIDTH`, label at `CHOICE_LABEL_X`). Native/off-screen buffers
-  draw vector rounded-square/check and ring/center-dot shapes through
-  `View::vector_with_viewbox`; terminal/`--dump` buffers with
-  `Buffer::set_vector_glyphs(false)` (set automatically by the terminal
-  backend) draw Unicode `☐`/`☑` and `○`/`◉` fallback characters.
+  (`CHOICE_GLYPH_WIDTH`, label at `CHOICE_LABEL_X`). All views and off-screen
+  buffers draw vector sharp-cornered square/check and ring/center-dot shapes
+  through `View::vector_with_viewbox` with no character fallback branch. The
+  checkbox frame is drawn with `stroke_rect` (straight axis-aligned edges, no
+  corner radius) across both `CheckboxState` and `MultiSelectState`; radio
+  rings remain circular.
+- **Sharp-cornered checkbox glyphs**: replaced the rounded-square vector
+  outline in the shared `ChoiceGlyph::Checkbox` path with an axis-aligned
+  `stroke_rect` frame (checkmark, 2×1-cell slot, centering and circular radio
+  glyphs unchanged; Unicode character fallback removed).
 - **Fractional table header resize zones**: `TableState` header column resize
   handles now cover ±1/2 character cell around each column divider line instead
   of only the last cell. Added `hit_mouse`, `pointer_shape_at_mouse` and
@@ -111,9 +116,12 @@ are allowed and expected between releases.
 - **ANSI terminal backend removed**: dropped the `term` feature, `crossterm`
   dependency, `src/term.rs`, `run_terminal` / `run_terminal_with`,
   `RuntimeConfig`, `--terminal` example modes and the terminal backend
-  documentation. `--dump` remains for plain-text frame output (disable vector
-  control glyphs with `Buffer::set_vector_glyphs(false)` for Unicode
-  `☐`/`☑` and `○`/`◉` fallback).
+  documentation.
+- **Plain-text dump mode and choice-glyph character fallbacks removed**:
+  removed `--dump` / `run_dump` modes and related documentation from all
+  examples, plus `Buffer::set_vector_glyphs`, `Buffer::vector_glyphs` and
+  `View::vector_glyphs`; checkboxes/radios always render vectors with no
+  Unicode `☐`/`☑`/`○`/`◉` cell fallback.
 - Removed obsolete P0/P1 acceptance demos (`examples/roxy_like.rs`,
   `examples/p1.rs` and their assets); `examples/showcase.rs` replaces them as
   the focused demonstration of the newer primitives.
@@ -426,9 +434,9 @@ are allowed and expected between releases.
   clamped independently to the inner lane). `BarStyle::from_styles` mirrors
   `ScrollbarStyle::from_styles`. Added `ProgressState::render_vector` to draw
   a progress state as a vector bar; `ProgressState::render` /
-  `ProgressOptions` remain the character-cell progress renderer for
-  terminal/`--dump` fallback. Bars are vector-only (ignored by terminal and
-  `--dump` backends). Added `examples/vector_bar.rs`.
+  `ProgressOptions` remain the character-cell progress renderer for centered
+  labels or character-grid rendering. Bars are vector-only. Added
+  `examples/vector_bar.rs`.
 
 ### Changed
 - **Scrollbar rendering delegates to `BarStyle`**: `ScrollbarStyle` now wraps
@@ -467,8 +475,7 @@ are allowed and expected between releases.
   `background`) and `View::vector_text(x, y, text, style, &options)` add
   single-line DirectWrite text anchored at fractional cell coordinates without
   touching the cell grid; `Buffer::text_layers()` exposes them, and
-  `View::darken` / `View::cover` clip/dim pieces. Terminal/`--dump` ignore
-  them.
+  `View::darken` / `View::cover` clip/dim pieces.
 
 ### Changed
 - Native window drawing internals now target `ID2D1RenderTarget`, shared by
@@ -527,8 +534,7 @@ are allowed and expected between releases.
   cached layouts, dirty-region tracking), drawn after cell glyphs and before
   boundary rules. `Buffer::big_texts()` exposes layers; `View::darken` /
   `View::cover` darken or clip big-text pieces; `Buffer::clear` / `fill` clear
-  them; the terminal backend falls back to ordinary cell text and `--dump`
-  ignores them. Added the `examples/big_text.rs` showcase.
+  them. Added the `examples/big_text.rs` showcase.
 - **Window geometry & startup state**: `WindowConfig::maximized(bool)`,
   `WindowConfig::placement(WindowPlacement)` and
   `WindowConfig::state_path(path)`; `WindowPlacement` stores screen x/y,
@@ -634,7 +640,7 @@ are allowed and expected between releases.
   whole character cells as content scrolls. Character fallbacks remain as
   `draw_scrollbar_chars`,
   `draw_v_scrollbar_chars`, `draw_h_scrollbar_chars`,
-  `render_scrollbars_chars` for terminal/`--dump`.
+  `render_scrollbars_chars` as optional character-cell helpers.
 - **Sub-cell mouse precision & smooth scrollbar drag**: `MouseEvent` gains
   `x_frac` / `y_frac` (`1/256` cell, populated from the window backend's
   pixel position) plus `fx()` / `fy()`; the terminal backend reports integer
@@ -753,7 +759,7 @@ are allowed and expected between releases.
   - `SliderState`: min/max/step/value, keyboard increments/pages/Home/End, click/drag positioning, `━`/`●`/`─` bar rendering.
   - `ProgressState` + `ProgressOptions`: value/ratio/percent, configurable filled/track characters and styles, centered percentage label.
   - `TabsState`: owned tab labels, selection/move/keyboard/mouse handling, hit testing and padded tab rendering.
-- `examples/widgets.rs` widget gallery demo (window/terminal/dump modes) and
+- `examples/widgets.rs` widget gallery demo (native window mode) and
   `assets/widgets.png` screenshot, exercising mouse hover/click/drag, focus
   cycling, keyboard activation/adjustment and pointer shapes.
 - README / README.en control API overview and gallery documentation.

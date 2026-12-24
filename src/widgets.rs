@@ -230,9 +230,9 @@ impl ScrollState {
     /// `rect` (normally one cell wide, with `rect.h` rows). The lane cells are
     /// cleared to `track.bg`; the track fills the lane rectangle and the thumb
     /// is a rectangle whose height is proportional to `viewport / len`. The
-    /// native window backend renders them anti-aliased; `--dump` ignores
-    /// vector layers — call
-    /// [`ScrollState::draw_scrollbar_chars`] for character scrollbars there.
+    /// native window backend renders them anti-aliased; call
+    /// [`ScrollState::draw_scrollbar_chars`] when character-cell scrollbars are
+    /// desired.
     pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         if rect.is_empty() || rect.w == 0 {
             return;
@@ -242,9 +242,8 @@ impl ScrollState {
         ScrollbarStyle::from_styles(track, thumb).draw_vertical(view, rect, start, size);
     }
 
-    /// Character fallback for [`ScrollState::draw_scrollbar`]: the track uses
-    /// `│` in `track` style and the thumb uses `█` in `thumb` style. Useful
-    /// for `--dump` output where vector layers are not rendered.
+    /// Character-cell variant of [`ScrollState::draw_scrollbar`]: the track
+    /// uses `│` in `track` style and the thumb uses `█` in `thumb` style.
     pub fn draw_scrollbar_chars(
         &self,
         view: &mut View<'_>,
@@ -643,8 +642,8 @@ impl ScrollAreaState {
     /// `rect` (normally one column wide). The lane cells are cleared to
     /// `track.bg`; the track fills the lane and the thumb length is
     /// proportional to `viewport / content`. The native window backend draws
-    /// it through [`View::vector`]; `--dump` can use
-    /// [`ScrollAreaState::draw_v_scrollbar_chars`] instead.
+    /// it through [`View::vector`]; use
+    /// [`ScrollAreaState::draw_v_scrollbar_chars`] for a character-cell variant.
     pub fn draw_v_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         if rect.is_empty() || rect.w == 0 {
             return;
@@ -664,8 +663,8 @@ impl ScrollAreaState {
     /// `rect` (normally one row high). The lane cells are cleared to
     /// `track.bg`; the track fills the lane and the thumb width is
     /// proportional to `viewport / content`. The native window backend draws
-    /// it through [`View::vector`]; `--dump` can use
-    /// [`ScrollAreaState::draw_h_scrollbar_chars`] instead.
+    /// it through [`View::vector`]; use
+    /// [`ScrollAreaState::draw_h_scrollbar_chars`] for a character-cell variant.
     pub fn draw_h_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
         if rect.is_empty() || rect.h == 0 {
             return;
@@ -741,8 +740,7 @@ impl ScrollAreaState {
         }
     }
 
-    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`) for `--dump`
-    /// fallback.
+    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`).
     pub fn render_scrollbars_chars(
         &self,
         view: &mut View<'_>,
@@ -1192,8 +1190,7 @@ impl ListState {
         self.scroll.draw_scrollbar(view, rect, track, thumb);
     }
 
-    /// Draw the list's vertical scrollbar using character glyphs (`│`/`█`)
-    /// for `--dump` fallback.
+    /// Draw the list's vertical scrollbar using character glyphs (`│`/`█`).
     pub fn draw_scrollbar_chars(
         &self,
         view: &mut View<'_>,
@@ -1431,10 +1428,9 @@ pub(crate) enum ChoiceGlyph {
 
 /// Draw a unified checkbox/radio glyph in the 2×1-cell slot at `(x, row)`.
 ///
-/// Native/vector-capable views get real rounded-square/check or ring/dot
-/// shapes through `View::vector_with_viewbox`; `--dump` views
-/// (`View::vector_glyphs() == false`) get full-cell Unicode fallback
-/// characters (`☐`/`☑`, `○`/`◉`).
+/// All views draw real vector shapes through `View::vector_with_viewbox`:
+/// a sharp-cornered square/check for checkboxes or a ring/dot for radios.
+/// There is no character fallback branch.
 pub(crate) fn draw_choice_glyph(
     view: &mut View<'_>,
     x: u16,
@@ -1442,35 +1438,27 @@ pub(crate) fn draw_choice_glyph(
     glyph: ChoiceGlyph,
     style: Style,
 ) {
-    if view.vector_glyphs() {
-        let slot = Rect::new(x, row, CHOICE_GLYPH_WIDTH, 1);
-        let mut canvas = view.vector_with_viewbox(slot, 1.0, 1.0);
-        let outline = Stroke::new(style.fg, 1.5);
-        match glyph {
-            ChoiceGlyph::Checkbox { checked } => {
-                canvas.stroke_rounded_rect(0.15, 0.15, 0.70, 0.70, 0.10, outline);
-                if checked {
-                    canvas.polyline(
-                        &[(0.28, 0.52), (0.44, 0.68), (0.74, 0.32)],
-                        Stroke::new(style.fg, 2.0),
-                    );
-                }
-            }
-            ChoiceGlyph::Radio { selected } => {
-                canvas.stroke_ellipse(0.5, 0.5, 0.35, 0.35, outline);
-                if selected {
-                    canvas.fill_ellipse(0.5, 0.5, 0.16, 0.16, Fill::new(style.fg));
-                }
+    let slot = Rect::new(x, row, CHOICE_GLYPH_WIDTH, 1);
+    let mut canvas = view.vector_with_viewbox(slot, 1.0, 1.0);
+    let outline = Stroke::new(style.fg, 1.5);
+    match glyph {
+        ChoiceGlyph::Checkbox { checked } => {
+            // Sharp-cornered axis-aligned frame (no corner radius) to
+            // match the framework's square/rectangular visual style.
+            canvas.stroke_rect(0.15, 0.15, 0.70, 0.70, outline);
+            if checked {
+                canvas.polyline(
+                    &[(0.28, 0.52), (0.44, 0.68), (0.74, 0.32)],
+                    Stroke::new(style.fg, 2.0),
+                );
             }
         }
-    } else {
-        let symbol = match glyph {
-            ChoiceGlyph::Checkbox { checked: true } => "☑",
-            ChoiceGlyph::Checkbox { checked: false } => "☐",
-            ChoiceGlyph::Radio { selected: true } => "◉",
-            ChoiceGlyph::Radio { selected: false } => "○",
-        };
-        view.print(x, row, symbol, style);
+        ChoiceGlyph::Radio { selected } => {
+            canvas.stroke_ellipse(0.5, 0.5, 0.35, 0.35, outline);
+            if selected {
+                canvas.fill_ellipse(0.5, 0.5, 0.16, 0.16, Fill::new(style.fg));
+            }
+        }
     }
 }
 
@@ -1602,10 +1590,10 @@ impl CheckboxState {
 
     /// Draw the checkbox glyph followed by `label` on the first row of `rect`.
     ///
-    /// Native/vector views draw a rounded square (with a checkmark when
-    /// checked) in the shared 2-cell slot via [`View::vector_with_viewbox`];
-    /// `--dump` views (`Buffer::set_vector_glyphs(false)`) draw the
-    /// Unicode fallback `☐` / `☑`. The label starts at [`CHOICE_LABEL_X`].
+    /// All views draw a sharp-cornered square with an axis-aligned rectangular
+    /// outline (plus a checkmark when checked) in the shared 2-cell slot via
+    /// [`View::vector_with_viewbox`]; there is no character fallback. The label
+    /// starts at [`CHOICE_LABEL_X`].
     pub fn render(&self, view: &mut View<'_>, rect: Rect, label: &str, style: &ControlStyle) {
         if rect.is_empty() {
             return;
@@ -1769,8 +1757,8 @@ impl SwitchState {
 /// Radio-button group state for a vertical column of options.
 ///
 /// Each option occupies one row of `rect` (`labels[i]` on row `i`). The
-/// selected option draws a ring with a center dot and unselected options an
-/// empty ring (vector on native/off-screen, Unicode `◉` / `○` in `--dump`).
+/// selected option draws a vector ring with a center dot and unselected
+/// options an empty vector ring; there is no character fallback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RadioGroupState {
     len: usize,
@@ -1925,10 +1913,10 @@ impl RadioGroupState {
 
     /// Draw every option vertically inside `rect`.
     ///
-    /// Native/vector views draw a ring with a filled center dot for the
-    /// selected option and an empty ring for the others through the shared
-    /// 2-cell slot; `--dump` views draw Unicode `◉` / `○` fallback
-    /// characters. Labels start at [`CHOICE_LABEL_X`].
+    /// All views draw a vector ring with a filled center dot for the selected
+    /// option and an empty vector ring for the others through the shared
+    /// 2-cell slot; there is no character fallback. Labels start at
+    /// [`CHOICE_LABEL_X`].
     pub fn render(&self, view: &mut View<'_>, rect: Rect, labels: &[&str], style: &ControlStyle) {
         if rect.is_empty() || self.len == 0 {
             return;
@@ -2197,11 +2185,10 @@ impl SliderState {
 ///
 /// This is the character-cell progress control: [`ProgressState::render`]
 /// draws filled/track cells with glyphs and an optional centered percentage
-/// label, so it works in `--dump` output. For a pixel-smooth
-/// vector bar with fractional-cell fill and no glyph fallback, use
+/// label. For a pixel-smooth vector bar with fractional-cell fill, use
 /// [`BarStyle::draw_progress`] / [`BarStyle::draw_progress_value`], or call
 /// [`ProgressState::render_vector`] to render this state's ratio with a
-/// [`BarStyle`]. The vector bar is ignored by `--dump`.
+/// [`BarStyle`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProgressState {
     max: f64,
@@ -2284,8 +2271,7 @@ impl ProgressState {
     ///
     /// The ratio is derived from [`ProgressState::ratio`] (clamped to
     /// `0.0..=1.0`) and passed to [`BarStyle::draw_progress`]. Bars are
-    /// vector-only and ignored by `--dump`; use
-    /// [`ProgressState::render`] for a character fallback there.
+    /// vector-only; use [`ProgressState::render`] for character-cell output.
     pub fn render_vector(
         &self,
         view: &mut View<'_>,
@@ -2632,6 +2618,7 @@ mod tests {
     use super::*;
     use crate::buffer::Buffer;
     use crate::style::Mods;
+    use crate::vector::{PathCmd, VectorOp};
 
     fn mouse(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
         MouseEvent {
@@ -2906,9 +2893,8 @@ mod tests {
         let mut c = CheckboxState::new();
         let r = Rect::new(0, 0, 16, 1);
 
-        // Native/vector path: 2×1-cell slot with an empty rounded square.
+        // Native/vector path: 2×1-cell slot with an empty sharp-cornered square.
         let mut vec_buf = Buffer::new(16, 1);
-        assert!(vec_buf.vector_glyphs());
         {
             let mut v = vec_buf.view();
             c.render(&mut v, r, "Enable", &ControlStyle::default());
@@ -2916,6 +2902,24 @@ mod tests {
         assert_eq!(vec_buf.vectors().len(), 1);
         assert_eq!(vec_buf.vectors()[0].rect(), Rect::new(0, 0, 2, 1));
         assert_eq!(vec_buf.vectors()[0].op_count(), 1);
+        // The outline must be a straight-edged rectangular frame (no rounded
+        // corner Bézier/quadratic segments).
+        match &vec_buf.vectors()[0].ops[0] {
+            VectorOp::Stroke { path, .. } => {
+                assert!(path.cmds.iter().all(|cmd| matches!(
+                    cmd,
+                    PathCmd::MoveTo(..) | PathCmd::LineTo(..) | PathCmd::Close
+                )));
+                assert_eq!(
+                    path.cmds
+                        .iter()
+                        .filter(|cmd| matches!(cmd, PathCmd::LineTo(..)))
+                        .count(),
+                    3
+                );
+            }
+            other => panic!("expected checkbox frame stroke, got {other:?}"),
+        }
         assert_eq!(vec_buf.cell(0, 0).ch, ' ');
         assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 0).ch, 'E');
 
@@ -2927,30 +2931,34 @@ mod tests {
         }
         assert_eq!(vec_buf.vectors().len(), 2);
         assert_eq!(vec_buf.vectors()[1].rect(), Rect::new(0, 0, 2, 1));
-        // Checked adds the checkmark polyline after the box stroke.
+        // Checked adds the straight-segment checkmark polyline after the box
+        // stroke.
         assert_eq!(vec_buf.vectors()[1].op_count(), 2);
-
-        // Plain-text/--dump fallback: full-cell Unicode glyphs.
-        let mut buf = Buffer::new(16, 1);
-        buf.set_vector_glyphs(false);
-        {
-            let mut v = buf.view();
-            c.render(&mut v, r, "Enable", &ControlStyle::default());
+        match &vec_buf.vectors()[1].ops[1] {
+            VectorOp::Stroke { path, .. } => {
+                assert!(
+                    path.cmds
+                        .iter()
+                        .all(|cmd| matches!(cmd, PathCmd::MoveTo(..) | PathCmd::LineTo(..)))
+                );
+            }
+            other => panic!("expected checkbox checkmark stroke, got {other:?}"),
         }
-        assert!(buf.vectors().is_empty());
-        assert_eq!(buf.cell(0, 0).ch, '☑');
-        assert_eq!(buf.cell(CHOICE_LABEL_X, 0).ch, 'E');
 
+        // Mouse click unchecks; every render always emits vector output and
+        // leaves the choice-slot cells blank in the character layer.
         assert!(!c.handle_mouse(r, mouse(1, 0, MouseKind::Down(MouseButton::Left))));
         assert!(c.handle_mouse(r, mouse(1, 0, MouseKind::Up(MouseButton::Left))));
         assert!(!c.is_checked());
         let mut buf = Buffer::new(16, 1);
-        buf.set_vector_glyphs(false);
         {
             let mut v = buf.view();
             c.render(&mut v, r, "Enable", &ControlStyle::default());
         }
-        assert_eq!(buf.cell(0, 0).ch, '☐');
+        assert_eq!(buf.vectors().len(), 1);
+        assert_eq!(buf.vectors()[0].op_count(), 1);
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+        assert_eq!(buf.cell(CHOICE_LABEL_X, 0).ch, 'E');
         c.set_enabled(false);
         assert!(!c.handle_key(Key::Enter));
         assert!(!c.handle_mouse(r, mouse(1, 0, MouseKind::Down(MouseButton::Left))));
@@ -3018,21 +3026,32 @@ mod tests {
         for (i, layer) in vec_buf.vectors().iter().enumerate() {
             assert_eq!(layer.rect(), Rect::new(0, i as u16, 2, 1));
             assert_eq!(layer.op_count(), if i == 1 { 2 } else { 1 });
+            // Radio rings remain circular (curved ellipse path, unaffected by
+            // the square checkbox frame).
+            if let VectorOp::Stroke { path, .. } = &layer.ops[0] {
+                assert!(
+                    path.cmds
+                        .iter()
+                        .any(|cmd| matches!(cmd, PathCmd::CubicTo(..)))
+                );
+            } else {
+                panic!("expected radio ring stroke");
+            }
         }
         assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 0).ch, 'A');
         assert_eq!(vec_buf.cell(CHOICE_LABEL_X, 1).ch, 'B');
 
-        // Plain-text/--dump fallback: Unicode rings with a dot for selected.
+        // No character fallback: every render always produces vector layers
+        // and leaves the choice-slot cells blank in the character layer.
         let mut buf = Buffer::new(12, 3);
-        buf.set_vector_glyphs(false);
         {
             let mut v = buf.view();
             g.render(&mut v, r, &["A", "B", "C"], &ControlStyle::default());
         }
-        assert!(buf.vectors().is_empty());
-        assert_eq!(buf.cell(0, 0).ch, '○');
-        assert_eq!(buf.cell(0, 1).ch, '◉');
-        assert_eq!(buf.cell(0, 2).ch, '○');
+        assert_eq!(buf.vectors().len(), 3);
+        for y in 0..3 {
+            assert_eq!(buf.cell(0, y).ch, ' ');
+        }
         assert_eq!(buf.cell(CHOICE_LABEL_X, 0).ch, 'A');
         assert_eq!(buf.cell(CHOICE_LABEL_X, 1).ch, 'B');
         assert_eq!(buf.cell(CHOICE_LABEL_X, 2).ch, 'C');

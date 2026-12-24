@@ -19,7 +19,7 @@
   `OpenFileDialog` / `SaveFileDialog`、`WindowConfig::state_path` 窗口几何持久化、
   精准触控板滚轮与横向滚轮、`RepaintHandle` 后台唤醒。
 - BigText 大字号层（`View::big_text` / `big_text_scaled`）已用于主面板大数字；
-  终端 / `--dump` 回退为普通字符，原生测试通过 `Buffer::big_texts()` 断言。
+  原生测试通过 `Buffer::big_texts()` 断言。
 
 ## 待改进（非阻塞，canvat 侧修复后 roxy-can 不需要改动）
 
@@ -41,8 +41,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
 
 ### 2. 按需观察项
 
-- 终端后端与 `--dump` 只渲染 BigText 的字符回退，不显示像素层；原生测试需实际运行窗口
-  或断言 `Buffer::big_texts()`，文档已注明即可。
+- 原生测试需实际运行窗口或断言 `Buffer::big_texts()`，文档已注明即可。
 - 原生窗口没有内嵌浏览器字体/主题预设，应用自带调色板；canvat 继续提供 `Theme`
   预设但不强制应用采用。
 
@@ -51,6 +50,16 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
 - 总线模型、命令执行、快照、观测窗口、工程文件由 `roxy-can` 维护；canvat 只提供
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
+
+## 2026-12-24：复选框矢量框改为直角方框
+
+- 共享 `ChoiceGlyph::Checkbox` 的矢量轮廓从 `stroke_rounded_rect` 改为
+  `stroke_rect` 直角方框（0.15/0.15/0.70/0.70 保持不变），对勾折线不变，
+  2×1 格槽位、居中、尺寸及 `CheckboxState` / `MultiSelectState` 弹窗勾选行
+  共用路径保持一致。`RadioGroupState` 圆形圆环/圆点保持矢量圆形；所有视图/离屏
+  统一走矢量渲染，不存在字符回退；已移除 `Buffer::set_vector_glyphs` /
+  `Buffer::vector_glyphs` / `View::vector_glyphs`，以及 examples 中的 `--dump`
+  模式与 `run_dump` 代码。
 
 ## 2026-12-24：SplitState overlay divider 右上角把手（基于 v0.10.13）
 
@@ -64,9 +73,8 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   （横分隔线右端）。不提供左上/右上可选配置；面板为空或 collapsed 时
   `grip_rect` 安全返回 `None`。
 - 把手外观简化为单个普通字符 `█`（U+2588 FULL BLOCK，不再使用 `↔`/`↕`、
-  矢量底板/边框/多层图形，也不使用 `▣`）：固定 1×1 格内仅写一个 `█`，原生窗口与纯文本 / `--dump`
-  渲染同一个字符，不创建任何 vector 层（`Buffer::set_vector_glyphs` 不影响
-  把手）。使用显式固定不透明底色 `#0F172A` 与固定高对比前景色，不依赖页眉底色
+  矢量底板/边框/多层图形，也不使用 `▣`）：固定 1×1 格内仅写一个 `█`，原生窗口与离屏
+  渲染同一个字符，不创建任何 vector 层。使用显式固定不透明底色 `#0F172A` 与固定高对比前景色，不依赖页眉底色
   与 `SplitStyle`：normal `#CBD5E1`、hovered 青色 `#56CCF2`（加粗）、dragging
   琥珀色 `#FFD166`（加粗）；边界规则线仍使用 `SplitStyle` 有效前景色。
 - 光标形状：新增 `PointerShape::ResizeAll`（Windows 映射 `IDC_SIZEALL`）与通用
@@ -359,7 +367,7 @@ let state_label = p.state_label;
 `roxy-can` 不再需要用字符格手工填充进度条或用字符字形近似滚动条：
 `canvat::BarStyle`（`src/bar.rs`）提供统一的方角像素矢量条原语，通过
 `View::vector` 在原生窗口 / 离屏 Direct2D 后端以亚字符（fractional cell）
-精度绘制，终端与 `--dump` 忽略矢量层（需保留字符回退）。
+精度绘制；需要字符格渲染时可使用 `ProgressState::render` 或 `*_chars` 辅助。
 
 ```rust
 use canvat::{BarOrientation, BarSegment, BarStyle, Fill, Color, Style};
@@ -386,7 +394,7 @@ let bar = BarStyle::from_styles(
   `progress_ratio(value, max)` 先换算。已有 `ProgressState` 可直接调用
   `ProgressState::render_vector(view, rect, orientation, &BarStyle)`；
   原来的 `ProgressState::render` / `ProgressOptions` 字符格渲染保留，
-  用于终端 / `--dump` 回退或需要居中百分比文字时。
+  用于需要字符格进度条或居中百分比文字时。
 - **Replay / Simulation 总时长进度条与多段标记**：`BarStyle::draw_segments`
   在轨道上按顺序绘制任意多个 `BarSegment::new(start, len, fill)`（亚字符
   起点/长度，每段独立夹取到内层车道，不会超界），适合总时长进度、阶段
@@ -409,9 +417,8 @@ timeline.draw_segments(
 );
 ```
 
-- **注意**：矢量条仅由原生窗口/离屏 Direct2D 渲染；终端与 `--dump`
-  不会显示。保留现有字符回退（`ProgressState::render`、
-  `*_chars` 滚动条辅助）即可。示例见 `examples/vector_bar.rs`。
+- **注意**：矢量条仅由原生窗口/离屏 Direct2D 渲染；需要字符格渲染时可使用
+  `ProgressState::render` 或 `*_chars` 滚动条辅助。示例见 `examples/vector_bar.rs`。
 
 ## 2026-12-21：Graphic 与表格补齐（基于 v0.7.0）
 

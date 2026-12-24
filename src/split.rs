@@ -62,8 +62,8 @@ impl GripVisual {
 
 /// Draw the single-character grip (`█`) in its 1×1 cell.
 ///
-/// The same ordinary character is used on native windows and in
-/// plain-text/`--dump` output (no vector layers). An explicit opaque fixed
+/// The same ordinary character is used on native windows and off-screen
+/// rendering (no vector layers). An explicit opaque fixed
 /// background and fixed high-contrast foreground make it visible over any
 /// underlying header fill and in both light/dark themes, independent of
 /// `SplitStyle`; normal / hovered / dragging states use distinct foreground
@@ -309,8 +309,8 @@ impl SplitState {
     ///   (`(layout.second.right() - 1, layout.second.y)`), the right end of
     ///   the divider.
     ///
-    /// It renders a single ordinary `█` character (the same character on
-    /// native windows and in plain-text/`--dump` output) styled with an
+    /// It renders a single ordinary `█` character on native windows and
+    /// off-screen rendering, styled with an
     /// explicit fixed high-contrast palette independent of `SplitStyle`/cell
     /// background: opaque dark background `#0F172A`, silver-grey `#CBD5E1`
     /// normal, cyan `#56CCF2` hovered, amber `#FFD166` dragging (active states
@@ -1022,7 +1022,7 @@ impl SplitState {
     ///
     /// When [`SplitState::resize_grip`] is also enabled, the 1×1 cell at
     /// [`SplitState::grip_rect`] gets the single ordinary character `█` (no
-    /// vector layers; identical in native and plain-text/`--dump` output) with
+    /// vector layers; identical in native and off-screen rendering) with
     /// an explicit fixed opaque background `#0F172A` and high-contrast
     /// foreground: silver-grey `#CBD5E1` normal, cyan `#56CCF2` hovered,
     /// amber `#FFD166` dragging (active states bold). These colors do not
@@ -1448,10 +1448,8 @@ mod tests {
         layout: &SplitLayout,
         style: &SplitStyle,
         fill: Style,
-        vector_glyphs: bool,
     ) -> Buffer {
         let mut buf = Buffer::new(width, height);
-        buf.set_vector_glyphs(vector_glyphs);
         {
             let mut view = buf.view();
             view.fill_char(view.rect(), '#', fill);
@@ -1499,15 +1497,15 @@ mod tests {
             assert_eq!(buf.cell(18, 8).style, base);
         };
 
-        // Native/offscreen and plain-text/--dump render the exact same single
-        // character cell style; no vector layer is created.
-        let normal_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base, true);
-        let normal_dump = render_grip(20, 30, &vsplit, &vlayout, &style, base, false);
-        for buf in [&normal_buf, &normal_dump] {
-            assert_cell(buf, GRIP_NORMAL_FG, false);
-            assert_ne!(buf.cell(19, 8).style.bg, base.bg);
-            assert_eq!(buf.horizontal_rule(0, 8), Some(Line::thin(style.normal.fg)));
-        }
+        // Native and offscreen renders use the same single character cell
+        // style; no vector layer is created.
+        let normal_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base);
+        assert_cell(&normal_buf, GRIP_NORMAL_FG, false);
+        assert_ne!(normal_buf.cell(19, 8).style.bg, base.bg);
+        assert_eq!(
+            normal_buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.normal.fg))
+        );
 
         // Hovering uses the cyan highlight and bold.
         assert_eq!(
@@ -1515,16 +1513,13 @@ mod tests {
             None
         );
         assert!(vsplit.is_hovered());
-        let hover_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base, true);
-        let hover_dump = render_grip(20, 30, &vsplit, &vlayout, &style, base, false);
-        for buf in [&hover_buf, &hover_dump] {
-            assert_cell(buf, GRIP_HOVER_FG, true);
-            assert_ne!(buf.cell(19, 8).style, normal_buf.cell(19, 8).style);
-            assert_eq!(
-                buf.horizontal_rule(0, 8),
-                Some(Line::thin(style.hovered.fg))
-            );
-        }
+        let hover_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base);
+        assert_cell(&hover_buf, GRIP_HOVER_FG, true);
+        assert_ne!(hover_buf.cell(19, 8).style, normal_buf.cell(19, 8).style);
+        assert_eq!(
+            hover_buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.hovered.fg))
+        );
 
         // Dragging uses the amber highlight and stays distinct from both.
         assert_eq!(
@@ -1535,17 +1530,14 @@ mod tests {
             None
         );
         assert!(vsplit.is_dragging());
-        let drag_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base, true);
-        let drag_dump = render_grip(20, 30, &vsplit, &vlayout, &style, base, false);
-        for buf in [&drag_buf, &drag_dump] {
-            assert_cell(buf, GRIP_DRAG_FG, true);
-            assert_ne!(buf.cell(19, 8).style, normal_buf.cell(19, 8).style);
-            assert_ne!(buf.cell(19, 8).style, hover_buf.cell(19, 8).style);
-            assert_eq!(
-                buf.horizontal_rule(0, 8),
-                Some(Line::thin(style.dragging.fg))
-            );
-        }
+        let drag_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base);
+        assert_cell(&drag_buf, GRIP_DRAG_FG, true);
+        assert_ne!(drag_buf.cell(19, 8).style, normal_buf.cell(19, 8).style);
+        assert_ne!(drag_buf.cell(19, 8).style, hover_buf.cell(19, 8).style);
+        assert_eq!(
+            drag_buf.horizontal_rule(0, 8),
+            Some(Line::thin(style.dragging.fg))
+        );
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
@@ -1562,7 +1554,7 @@ mod tests {
             .resize_grip(true);
         let hlayout = hsplit.layout(h_area);
         assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(11, 3, 1, 1)));
-        let hbuf = render_grip(32, 10, &hsplit, &hlayout, &style, base, true);
+        let hbuf = render_grip(32, 10, &hsplit, &hlayout, &style, base);
         assert!(hbuf.vectors().is_empty());
         let hcell = hbuf.cell(11, 3);
         assert_eq!(hcell.ch, '█');

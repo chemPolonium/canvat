@@ -27,8 +27,8 @@
 //!   horizontal wheel, scrollbar dragging and rendering on both axes). Built-in scrollbar
 //!   rendering uses traditional rectangular pixel-vector scrollbars
 //!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
-//!   viewport/content on the native window backend; `*_chars` fallback
-//!   helpers draw character scrollbars for `--dump` output.
+//!   viewport/content on the native window backend; `*_chars` helpers draw
+//!   optional character-cell scrollbars.
 //! * **Bar control** — [`BarStyle`] / [`BarOrientation`] / [`BarSegment`] draw
 //!   square pixel-vector bars (track + fractional-cell fill/thumb segments)
 //!   through [`View::vector`]: horizontal or vertical progress meters
@@ -36,9 +36,9 @@
 //!   scrollbar-style thumbs (`draw_thumb`) and multi-segment bars
 //!   (`draw_segments`), with optional cross-axis `inset` and main-axis
 //!   `end_padding`. [`ScrollbarStyle`] delegates to this primitive. Bars are
-//!   vector-only; `--dump` output ignores them (use the character helpers
-//!   such as `ScrollState::draw_scrollbar_chars` or
-//!   [`ProgressState::render`] there).
+//!   vector-only; use character-cell helpers such as
+//!   `ScrollState::draw_scrollbar_chars` or [`ProgressState::render`] when
+//!   character-grid rendering is desired.
 //! * **Controls** — [`ControlStyle`] (normal / hover / active / focused /
 //!   disabled) plus [`ButtonState`], [`CheckboxState`], [`SwitchState`],
 //!   [`RadioGroupState`], [`SliderState`], [`ProgressState`] /
@@ -52,7 +52,7 @@
 //!   rule is display-only and `.resize_grip(true)` adds an opt-in 1×1-cell
 //!   top-right corner grip (first pane for horizontal splits, second pane for
 //!   vertical splits; single `█` character with fixed high-contrast colors on
-//!   native and plain-text/`--dump` output) as its exclusive mouse handle,
+//!   native and off-screen rendering) as its exclusive mouse handle,
 //!   with [`SplitState::grip_pointer_shape`] / [`pointer_shape`] /
 //!   [`ResizeAxes`] cursor helpers and an optional `MenuState`-backed
 //!   right-click context menu (`.grip_menu(...)`);
@@ -153,8 +153,7 @@
 //!   [`View::outline`], [`View::grid`]. Rules live on **cell boundaries**
 //!   (between characters), never inside cells and never consuming a cell, and
 //!   have a color + [`LineWeight`]. The native window backend draws them as
-//!   thin pixel lines between characters; `--dump` outputs only the character
-//!   layer.
+//!   thin pixel lines between characters.
 //! * **Real vector graphics regions** — [`View::vector`] /
 //!   [`View::vector_with_viewbox`] create a [`VectorCanvas`] anchored to an
 //!   exact integer rectangle of character cells. Inside it you draw real
@@ -169,7 +168,7 @@
 //!   rectangle (for example 2×2 or 3×3 cells per glyph) rendered at pixel
 //!   resolution by DirectWrite with [`BigTextOptions`] (alignment,
 //!   [`BigTextFit::Fit`] / [`BigTextFit::Stretch`], optional background);
-//!   the cell grid is untouched, and `--dump` ignores big-text layers.
+//!   the cell grid is untouched.
 //! * **Pixel text layers** — [`View::vector_text`] adds [`TextLayer`]s at
 //!   fractional cell coordinates with an explicit pixel font size
 //!   ([`TextLayerOptions`]: size, bold, alignment, optional background) for
@@ -201,7 +200,7 @@
 //!
 //! The native window backend is configured with [`WindowConfig`], including
 //! font family/height and DPI behavior. GUI-subsystem binaries that also
-//! support CLI output such as `--help`/`--dump` can call
+//! support CLI output such as `--help` can call
 //! [`attach_parent_console`] at startup; [`run_window`] also closes a console
 //! window owned solely by the process so it does not pop up over the GUI.
 //!
