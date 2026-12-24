@@ -11,8 +11,8 @@
 - 虚拟化 `TableState`（Trace / Messages / Statistics / Spec 等）、三态表头排序、
   连续字符格横向滚动、列宽拖拽、行/单元格选择与内置矢量滚动条。
 - `SplitState` 可拖拽分栏（`overlay_divider` 零厚度分隔线本身仅显示、不拦截鼠标；
-  悬停/拖动/双击重置仅由第二面板左上角 1×1 格 `resize_grip` 把手触发）、
-  `LayerStack` 浮层、`MenuState` / `MenuBarState`/
+  悬停/拖动/双击重置仅由固定右上角 1×1 格 `resize_grip` 把手触发，可选右键
+  `grip_menu` 菜单返回动作索引）、`LayerStack` 浮层、`MenuState` / `MenuBarState`/
   `CommandPaletteState`、`TooltipState`、`ConfirmDialog`、`TextInputState`、`SelectState`、
   `OpenFileDialog` / `SaveFileDialog`、`WindowConfig::state_path` 窗口几何持久化、
   精准触控板滚轮与横向滚轮、`RepaintHandle` 后台唤醒。
@@ -50,24 +50,37 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
-## 2026-12-24：SplitState overlay divider 角落把手（基于 v0.10.13）
+## 2026-12-24：SplitState overlay divider 右上角把手（基于 v0.10.13）
 
 - `SplitState::overlay_divider(true)` 零厚度分隔线保持显示用途，本身不拦截鼠标，
   不再使用分隔线两侧 tolerance 命中区域；`overlay_divider_hit_tolerance(f32)` /
   `overlay_hit_tolerance()` 已移除，普通 1 格分隔条的字符绘制与命中行为不变。
 - 新增 opt-in `SplitState::resize_grip(true)`（`has_resize_grip()` 查询，默认关闭）：
-  在第二面板左上角 `(layout.second.x, layout.second.y)` 占用 1×1 格作为唯一拖拽把手。
-  水平 split（竖分隔条）显示 `↔`、垂直 split（横分隔条）显示 `↕`；按
-  `SplitStyle` 的 `normal` / `hovered` / `dragging` 样式覆盖在既有填充底色上
-  （保留底色，`--dump` 纯文本同样可见）。
+  固定占用右上角 1×1 格作为唯一拖拽把手：水平 split（竖分隔条）为第一面板右上角
+  `(layout.first.right() - 1, layout.first.y)`（竖分隔线顶端左侧一格）；垂直 split
+  （横分隔条）为第二面板右上角 `(layout.second.right() - 1, layout.second.y)`
+  （横分隔线右端）。水平 split 显示 `↔`、垂直 split 显示 `↕`；按 `SplitStyle`
+  的 `normal` / `hovered` / `dragging` 样式覆盖在既有填充底色上（保留底色，
+  `--dump` 纯文本同样可见）。不提供左上/右上可选配置；面板为空或 collapsed 时
+  `grip_rect` 安全返回 `None`。
 - 把手整格命中（含任意小数坐标）；悬停、开始拖动、双击重置均由把手触发，拖动后
   持续捕获直到松开。`grip_rect(&layout) -> Option<Rect>` 与
   `hit_grip(&layout, event)` 可查询几何/命中；`hit_divider` / `hit_divider_mouse`
   在 overlay 模式下与把手一致（把手关闭时为 `false`）。
 - `handle_mouse_low_priority(area, event, content_claimed)` 在把手内忽略
   `content_claimed`（显式把手优先于页眉等控件），把手外仍保持可点击内容优先，
-  已开始拖动时无论是否认领都继续捕获。roxy-can 只需保留第二面板页眉首格作为
-  1×1 把手位置，并把鼠标事件转发给 `SplitState` 即可。
+  已开始拖动时无论是否认领都继续捕获。
+- 可选右键菜单（默认禁用，roxy-can 暂时可不启用）：`.grip_menu(Vec<MenuItem>)` /
+  `set_grip_menu(items)` 复用 `MenuState` / `MenuItem` 语义；`Down(Right)` 命中把手
+  时打开菜单而不开始拖动，选中项通过 `SplitEvent::GripMenuAction(usize)` 或
+  `handle_grip_menu_key(key) -> Option<usize>` 交给宿主处理；菜单打开时
+  `handle_mouse` / `handle_mouse_low_priority` 经 `MenuState` 路由，`Esc`/点击外部
+  关闭，左键拖动与双击重置在菜单关闭时不受影响。`render_grip_menu(view,
+  &PopupStyle)` 绘制弹窗，`layout_grip_menu(area)` / `grip_menu_rect()` /
+  `is_grip_menu_open()` / `open_grip_menu(area)` / `close_grip_menu()` 管理几何与
+  状态，`.grip_menu_max_width` / `.grip_menu_max_rows` / `.grip_menu_placement` /
+  `.grip_menu_gap` 调整弹窗布局。roxy-can 只需保留水平分栏第一面板或垂直分栏
+  第二面板页眉右上角的 1×1 空位，并把鼠标事件转发给 `SplitState` 即可。
 
 ## 2026-12-22：TableState 跨列整行文本矩形 `row_span_rect`（基于 v0.10.10）
 

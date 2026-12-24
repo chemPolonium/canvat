@@ -5,19 +5,25 @@
 //! divider: the panes tile directly and [`SplitState::render_divider`] draws a
 //! thin vector rule on their boundary instead of consuming a character row or
 //! column. The overlay rule is display-only; [`SplitState::resize_grip`] opts
-//! into a 1×1-cell corner grip at the second pane's top-left corner as the
-//! exclusive mouse handle for hover, dragging and double-click reset. It
-//! tracks a preferred pane size (clamped to configured bounds), supports
-//! dragging the divider, double-click reset, keyboard resizing, and
-//! collapsing/expanding. The application keeps its focus/layout logic and uses
-//! [`SplitState::layout`] for geometry and [`SplitState::render_divider`] for
-//! the resize handle.
+//! into a 1×1-cell top-right corner grip as the exclusive mouse handle for
+//! hover, dragging and double-click reset, with an optional right-click
+//! context menu managed through [`MenuState`]. It tracks a preferred pane
+//! size (clamped to configured bounds), supports dragging the divider,
+//! double-click reset, keyboard resizing, and collapsing/expanding. The
+//! application keeps its focus/layout logic and uses [`SplitState::layout`]
+//! for geometry and [`SplitState::render_divider`] for the resize handle.
 
 use crate::app::{Key, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::View;
+use crate::controls::PopupStyle;
 use crate::lines::Line;
+use crate::menu::{MenuItem, MenuOutcome, MenuState};
+use crate::overlay::PopupPlacement;
 use crate::rect::Rect;
 use crate::style::Style;
+
+const DEFAULT_GRIP_MENU_MAX_WIDTH: u16 = 32;
+const DEFAULT_GRIP_MENU_MAX_ROWS: u16 = 8;
 
 /// Which axis a split divides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -67,6 +73,9 @@ pub enum SplitEvent {
     Reset,
     /// The collapsed state changed.
     Collapsed(bool),
+    /// An item in the grip's right-click context menu was activated; the
+    /// payload is the selected item index.
+    GripMenuAction(usize),
 }
 
 /// Visual styles for the split divider in idle, hovered and dragging states.
@@ -125,6 +134,12 @@ pub struct SplitState {
     hovered: bool,
     overlay_divider: bool,
     resize_grip: bool,
+    grip_menu: MenuState,
+    grip_menu_rect: Rect,
+    grip_menu_max_width: u16,
+    grip_menu_max_rows: u16,
+    grip_menu_placement: PopupPlacement,
+    grip_menu_gap: u16,
     drag: Option<SplitDrag>,
 }
 
@@ -150,6 +165,12 @@ impl SplitState {
             hovered: false,
             overlay_divider: false,
             resize_grip: false,
+            grip_menu: MenuState::default(),
+            grip_menu_rect: Rect::default(),
+            grip_menu_max_width: DEFAULT_GRIP_MENU_MAX_WIDTH,
+            grip_menu_max_rows: DEFAULT_GRIP_MENU_MAX_ROWS,
+            grip_menu_placement: PopupPlacement::Below,
+            grip_menu_gap: 0,
             drag: None,
         }
     }
@@ -209,14 +230,14 @@ impl SplitState {
     /// boundary using the effective [`SplitStyle`] foreground color. The
     /// boundary itself consumes no character cell or glyph row, so the
     /// adjacent panes keep their full content area; an enabled
-    /// [`SplitState::resize_grip`] overlays its glyph on the second pane's
-    /// top-left cell.
+    /// [`SplitState::resize_grip`] overlays its glyph on the fixed top-right
+    /// corner cell (first pane for horizontal splits, second pane for vertical
+    /// splits).
     ///
     /// The overlay rule is **display-only** and does not intercept the mouse;
     /// there are no near-boundary hit bands. Add
-    /// [`SplitState::resize_grip`] to make the 1×1-cell grip at the second
-    /// pane's top-left corner the exclusive hover/drag/double-click-reset
-    /// handle.
+    /// [`SplitState::resize_grip`] to make the 1×1-cell top-right grip the
+    /// exclusive hover/drag/double-click-reset handle.
     ///
     /// Divider adjustment stays low priority through
     /// [`SplitState::handle_mouse_low_priority`] (or guarded
@@ -231,13 +252,20 @@ impl SplitState {
     /// Enable an opt-in corner resize grip for a zero-cell overlay divider.
     ///
     /// Only takes effect with [`SplitState::overlay_divider`] enabled. The
-    /// grip occupies the 1×1 cell at the top-left corner of `layout.second`
-    /// (`(layout.second.x, layout.second.y)`): the top of a vertical boundary
-    /// for [`SplitOrientation::Horizontal`] splits, or the left end of a
-    /// horizontal boundary for [`SplitOrientation::Vertical`] splits. It
-    /// renders a visible `↔` / `↕` glyph with the effective [`SplitStyle`]
-    /// (normal / hovered / dragging) and is the only mouse hit target for the
-    /// overlay divider; the full cell (including fractional coordinates) hits.
+    /// grip occupies a 1×1 cell at the fixed top-right corner:
+    /// - [`SplitOrientation::Horizontal`] (left/right panes, vertical
+    ///   boundary): the first pane's top-right cell
+    ///   (`(layout.first.right() - 1, layout.first.y)`), one cell left of the
+    ///   top of the divider.
+    /// - [`SplitOrientation::Vertical`] (top/bottom panes, horizontal
+    ///   boundary): the second pane's top-right cell
+    ///   (`(layout.second.right() - 1, layout.second.y)`), the right end of
+    ///   the divider.
+    ///
+    /// It renders a visible `↔` / `↕` glyph with the effective
+    /// [`SplitStyle`] (normal / hovered / dragging) and is the only mouse hit
+    /// target for the overlay divider; the full cell (including fractional
+    /// coordinates) hits. Collapsed splits and empty panes return no grip.
     ///
     /// Disabled by default, leaving the overlay divider display-only with no
     /// grip glyph or mouse interaction.
@@ -249,6 +277,182 @@ impl SplitState {
     /// Whether the overlay corner resize grip is configured on.
     pub const fn has_resize_grip(&self) -> bool {
         self.resize_grip
+    }
+
+    /// Configure an optional right-click context menu for the overlay resize
+    /// grip.
+    ///
+    /// The menu reuses [`MenuState`] / [`MenuItem`] semantics (sections,
+    /// separators, disabled/danger items, native-style press-drag-release and
+    /// keyboard navigation). It is disabled by default and only opens when at
+    /// least one item is configured. Right-clicking the grip opens the menu at
+    /// the grip without starting a drag; selected item indices are returned as
+    /// [`SplitEvent::GripMenuAction`] (or by
+    /// [`SplitState::handle_grip_menu_key`]). Use
+    /// [`SplitState::render_grip_menu`] to draw it, and
+    /// [`SplitState::is_grip_menu_open`] / [`SplitState::grip_menu_rect`] to
+    /// query it. An empty item list disables the menu.
+    pub fn grip_menu(mut self, items: Vec<MenuItem>) -> Self {
+        self.set_grip_menu(items);
+        self
+    }
+
+    /// Replace the grip context-menu items (`empty` disables the menu and
+    /// closes it if open).
+    pub fn set_grip_menu(&mut self, items: Vec<MenuItem>) {
+        if items.is_empty() {
+            self.grip_menu.close();
+            self.grip_menu = MenuState::default();
+            self.grip_menu_rect = Rect::default();
+        } else {
+            self.grip_menu.set_items(items);
+        }
+    }
+
+    /// Underlying grip context-menu state (empty/closed when disabled).
+    pub const fn grip_menu_state(&self) -> &MenuState {
+        &self.grip_menu
+    }
+
+    /// Mutable access to the grip context-menu state.
+    pub fn grip_menu_state_mut(&mut self) -> &mut MenuState {
+        &mut self.grip_menu
+    }
+
+    /// Configure the maximum popup width for the grip context menu (default
+    /// `32` cells).
+    pub const fn grip_menu_max_width(mut self, width: u16) -> Self {
+        self.grip_menu_max_width = width;
+        self
+    }
+
+    /// Configure the maximum popup rows for the grip context menu (default `8`
+    /// rows).
+    pub const fn grip_menu_max_rows(mut self, rows: u16) -> Self {
+        self.grip_menu_max_rows = rows;
+        self
+    }
+
+    /// Configure the preferred popup placement for the grip context menu
+    /// (default [`PopupPlacement::Below`]; flips/clamps to stay inside the
+    /// split area).
+    pub const fn grip_menu_placement(mut self, placement: PopupPlacement) -> Self {
+        self.grip_menu_placement = placement;
+        self
+    }
+
+    /// Configure the gap between the grip and its context-menu popup (default
+    /// `0`).
+    pub const fn grip_menu_gap(mut self, gap: u16) -> Self {
+        self.grip_menu_gap = gap;
+        self
+    }
+
+    /// Whether a grip context menu is configured (non-empty items).
+    pub fn is_grip_menu_enabled(&self) -> bool {
+        !self.grip_menu.is_empty()
+    }
+
+    /// Whether the grip context menu is currently open.
+    pub const fn is_grip_menu_open(&self) -> bool {
+        self.grip_menu.is_open()
+    }
+
+    /// Popup rectangle of the open grip context menu, if any.
+    pub const fn grip_menu_rect(&self) -> Option<Rect> {
+        if self.grip_menu.is_open() && !self.grip_menu_rect.is_empty() {
+            Some(self.grip_menu_rect)
+        } else {
+            None
+        }
+    }
+
+    /// Close the grip context menu if it is open. Returns `true` if it was
+    /// open.
+    pub fn close_grip_menu(&mut self) -> bool {
+        let closed = self.grip_menu.close();
+        if closed {
+            self.grip_menu_rect = Rect::default();
+        }
+        closed
+    }
+
+    /// Open the grip context menu programmatically at the current grip cell
+    /// inside `area`. Returns the popup rectangle when opened (or already
+    /// open with a valid grip), `None` when the menu is disabled or the grip
+    /// has no cell to anchor to.
+    pub fn open_grip_menu(&mut self, area: Rect) -> Option<Rect> {
+        if self.grip_menu.is_empty() {
+            return None;
+        }
+        let layout = self.layout(area);
+        let grip = self.grip_rect(&layout)?;
+        self.grip_menu.open();
+        self.layout_grip_menu_at(area, grip)
+    }
+
+    /// Recompute the open grip context menu's popup geometry for `area`
+    /// (useful after resizing). Returns `None` when the menu is closed or the
+    /// grip is unavailable (closing the menu in the latter case).
+    pub fn layout_grip_menu(&mut self, area: Rect) -> Option<Rect> {
+        if !self.grip_menu.is_open() {
+            return None;
+        }
+        let layout = self.layout(area);
+        let Some(grip) = self.grip_rect(&layout) else {
+            self.close_grip_menu();
+            return None;
+        };
+        self.layout_grip_menu_at(area, grip)
+    }
+
+    fn layout_grip_menu_at(&mut self, area: Rect, grip: Rect) -> Option<Rect> {
+        if !self.grip_menu.is_open() {
+            return None;
+        }
+        let max_width = self.grip_menu_max_width;
+        let max_rows = self.grip_menu_max_rows;
+        let placement = self.grip_menu_placement;
+        let gap = self.grip_menu_gap;
+        let rect = self
+            .grip_menu
+            .layout(grip, area, max_width, max_rows, placement, gap);
+        self.grip_menu_rect = rect;
+        Some(rect)
+    }
+
+    /// Render the open grip context menu above host content using `style`.
+    /// Does nothing when the menu is closed or has no computed rectangle.
+    pub fn render_grip_menu(&self, view: &mut View<'_>, style: &PopupStyle) {
+        if self.grip_menu.is_open()
+            && let Some(rect) = self.grip_menu_rect()
+        {
+            self.grip_menu.render(view, rect, style);
+        }
+    }
+
+    /// Handle a key while the grip context menu is open.
+    ///
+    /// Delegates navigation/typeahead to [`MenuState::handle_key`]: `Esc`
+    /// closes the menu, arrows/Page/Home/End move highlight, and
+    /// `Enter`/`Space` activate the highlighted enabled item. Returns the
+    /// selected item index when an action was activated (the menu closes in
+    /// that case); returns `None` for ignored/changed keys or close.
+    pub fn handle_grip_menu_key(&mut self, key: Key) -> Option<usize> {
+        if !self.grip_menu.is_open() {
+            return None;
+        }
+        match self.grip_menu.handle_key(key) {
+            MenuOutcome::Activate(index) => {
+                self.grip_menu_rect = Rect::default();
+                Some(index)
+            }
+            MenuOutcome::Close => {
+                self.grip_menu_rect = Rect::default();
+                None
+            }
+            MenuOutcome::Ignored | MenuOutcome::Changed => None,
+        }
     }
 
     /// Whether the split uses a zero-cell overlay divider.
@@ -433,28 +637,41 @@ impl SplitState {
         }
     }
 
-    /// Return the 1×1-cell corner grip for `layout`, if enabled and present.
+    /// Return the 1×1-cell top-right corner grip for `layout`, if enabled and
+    /// present.
     ///
-    /// The grip is always anchored at `(layout.second.x, layout.second.y)`,
-    /// the top-left cell of the second pane: the top of the vertical boundary
-    /// for horizontal splits or the left end of the horizontal boundary for
-    /// vertical splits. Returns `None` unless both
-    /// [`SplitState::overlay_divider`] and [`SplitState::resize_grip`] are
-    /// enabled and the second pane has at least one cell inside `layout.area`.
+    /// The grip is fixed at the top-right corner:
+    /// - [`SplitOrientation::Horizontal`] (left/right panes, vertical
+    ///   boundary): first pane top-right
+    ///   `(layout.first.right() - 1, layout.first.y)`, one cell left of the
+    ///   top of the divider.
+    /// - [`SplitOrientation::Vertical`] (top/bottom panes, horizontal
+    ///   boundary): second pane top-right
+    ///   `(layout.second.right() - 1, layout.second.y)`, the right end of the
+    ///   divider.
+    ///
+    /// Returns `None` unless both [`SplitState::overlay_divider`] and
+    /// [`SplitState::resize_grip`] are enabled, the split is not collapsed,
+    /// and the anchor pane has at least one cell inside `layout.area`.
     pub fn grip_rect(&self, layout: &SplitLayout) -> Option<Rect> {
-        if !self.overlay_divider
-            || !self.resize_grip
-            || layout.area.is_empty()
-            || layout.second.is_empty()
-        {
+        if !self.overlay_divider || !self.resize_grip || self.collapsed || layout.area.is_empty() {
             return None;
         }
-        let grip = Rect::new(layout.second.x, layout.second.y, 1, 1);
-        if grip.x < layout.area.right() && grip.y < layout.area.bottom() {
-            Some(grip)
-        } else {
-            None
-        }
+        let (x, y) = match self.orientation {
+            SplitOrientation::Horizontal => {
+                if layout.first.is_empty() {
+                    return None;
+                }
+                (layout.first.right().saturating_sub(1), layout.first.y)
+            }
+            SplitOrientation::Vertical => {
+                if layout.second.is_empty() {
+                    return None;
+                }
+                (layout.second.right().saturating_sub(1), layout.second.y)
+            }
+        };
+        layout.area.contains(x, y).then_some(Rect::new(x, y, 1, 1))
     }
 
     /// True if `event` hits the enabled overlay resize grip in `layout`.
@@ -513,11 +730,20 @@ impl SplitState {
     /// A single left press on the divider starts a drag (continued across
     /// subsequent `Drag` events even outside `area` and ended by `Up`); a
     /// double-click resets the divider to its initial size. For overlay
-    /// dividers only the optional 1×1-cell corner grip at
+    /// dividers only the optional 1×1-cell top-right corner grip at
     /// [`SplitState::grip_rect`] is a mouse target (whole cell, including
     /// fractional coordinates); the boundary line itself ignores hover and
-    /// presses. Returns a [`SplitEvent`] when the divider or pane size
-    /// changed.
+    /// presses.
+    ///
+    /// When a right-click grip context menu is configured, `Down(Right)` on
+    /// the grip opens it instead of starting a drag and returns `None`; while
+    /// open, mouse events are routed through [`MenuState`], outside clicks
+    /// close it, and an activated item returns
+    /// [`SplitEvent::GripMenuAction`] with its index. Use
+    /// [`SplitState::handle_grip_menu_key`] for keys while the menu is open.
+    ///
+    /// Returns a [`SplitEvent`] when the divider/pane size changed or a menu
+    /// action was selected.
     ///
     /// This method assumes the divider already owns the pointer. For low
     /// priority routing below tabs/buttons, use
@@ -527,12 +753,54 @@ impl SplitState {
         self.handle_mouse_layout(area, &layout, event)
     }
 
+    fn handle_open_grip_menu_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<SplitEvent> {
+        let rect = self.layout_grip_menu(area)?;
+        let inside = rect.contains(event.x, event.y);
+        match event.kind {
+            MouseKind::Down(_) if !inside => {
+                self.close_grip_menu();
+                None
+            }
+            _ => {
+                let outcome = self.grip_menu.handle_mouse(rect, event);
+                match outcome {
+                    MenuOutcome::Activate(index) => {
+                        self.grip_menu_rect = Rect::default();
+                        Some(SplitEvent::GripMenuAction(index))
+                    }
+                    MenuOutcome::Close => {
+                        self.grip_menu_rect = Rect::default();
+                        None
+                    }
+                    MenuOutcome::Ignored | MenuOutcome::Changed => {
+                        if !self.grip_menu.is_open() {
+                            self.grip_menu_rect = Rect::default();
+                        }
+                        None
+                    }
+                }
+            }
+        }
+    }
+
     fn handle_mouse_layout(
         &mut self,
         area: Rect,
         layout: &SplitLayout,
         event: MouseEvent,
     ) -> Option<SplitEvent> {
+        if self.grip_menu.is_open() {
+            return self.handle_open_grip_menu_mouse(area, event);
+        }
+        if matches!(event.kind, MouseKind::Down(MouseButton::Right)) {
+            if !self.is_dragging()
+                && self.hit_grip(layout, event)
+                && self.open_grip_menu(area).is_some()
+            {
+                self.hovered = true;
+            }
+            return None;
+        }
         let on_divider = self.on_hit_target(layout, event.x, event.y);
         match event.kind {
             MouseKind::Move => {
@@ -603,6 +871,8 @@ impl SplitState {
     /// (explicit corner handles take priority over header controls). While
     /// [`SplitState::is_dragging`] is true events still continue the active
     /// drag regardless of `content_claimed` or pointer position until release.
+    /// While the grip context menu is open, `content_claimed` is also ignored
+    /// so the menu can receive clicks/outside-click dismissal.
     pub fn handle_mouse_low_priority(
         &mut self,
         area: Rect,
@@ -610,7 +880,11 @@ impl SplitState {
         content_claimed: bool,
     ) -> Option<SplitEvent> {
         let layout = self.layout(area);
-        if content_claimed && !self.is_dragging() && !self.hit_grip(&layout, event) {
+        if content_claimed
+            && !self.is_dragging()
+            && !self.grip_menu.is_open()
+            && !self.hit_grip(&layout, event)
+        {
             self.hovered = false;
             return None;
         }
@@ -619,12 +893,18 @@ impl SplitState {
 
     /// Handle resize keys for a focused divider.
     ///
+    /// Ignored while the grip context menu is open (use
+    /// [`SplitState::handle_grip_menu_key`]).
+    ///
     /// Left/Up and Right/Down move the divider by one cell in the matching
     /// orientation (`Left`/`Right` for horizontal splits, `Up`/`Down` for
     /// vertical splits), `PageUp`/`PageDown` move it by 10 cells, and
     /// `Home`/`End` jump to the configured minimum/maximum. Returns `true`
     /// when the pane size changed.
     pub fn handle_key(&mut self, key: Key) -> bool {
+        if self.grip_menu.is_open() {
+            return false;
+        }
         let (movement, magnitude) = match (self.orientation, key) {
             (SplitOrientation::Horizontal, Key::Left) | (SplitOrientation::Vertical, Key::Up) => {
                 (-1i32, 1i32)
@@ -724,6 +1004,7 @@ mod tests {
     use super::*;
     use crate::buffer::Buffer;
     use crate::color::Color;
+    use crate::controls::PopupStyle;
 
     fn mouse_frac(
         x: u16,
@@ -935,22 +1216,22 @@ mod tests {
         let mut split = SplitState::vertical(8).overlay_divider(true);
         assert!(!split.has_resize_grip());
         assert_eq!(split.grip_rect(&layout), None);
-        assert!(!split.hit_grip(&layout, mouse_frac(0, 8, 255, 255, MouseKind::Move, 0)));
-        assert!(!split.hit_divider(area, 0, 8));
-        assert!(!split.hit_divider_mouse(area, mouse_frac(0, 8, 128, 128, MouseKind::Move, 0)));
+        assert!(!split.hit_grip(&layout, mouse_frac(19, 8, 255, 255, MouseKind::Move, 0)));
+        assert!(!split.hit_divider(area, 19, 8));
+        assert!(!split.hit_divider_mouse(area, mouse_frac(19, 8, 128, 128, MouseKind::Move, 0)));
         // The display-only overlay line has no near-boundary or along-line hits.
         assert!(!split.hit_divider(area, 5, 8));
-        assert!(!split.hit_divider(area, 0, 7));
+        assert!(!split.hit_divider(area, 19, 7));
         assert!(!split.hit_divider_mouse(area, mouse_frac(5, 8, 0, 128, MouseKind::Move, 0)));
         assert_eq!(
-            split.handle_mouse(area, mouse_frac(0, 8, 128, 128, MouseKind::Move, 0)),
+            split.handle_mouse(area, mouse_frac(19, 8, 128, 128, MouseKind::Move, 0)),
             None
         );
         assert!(!split.is_hovered());
         assert_eq!(
             split.handle_mouse(
                 area,
-                mouse_frac(0, 8, 128, 128, MouseKind::Down(MouseButton::Left), 1)
+                mouse_frac(19, 8, 128, 128, MouseKind::Down(MouseButton::Left), 1)
             ),
             None
         );
@@ -958,7 +1239,7 @@ mod tests {
         assert_eq!(
             split.handle_mouse(
                 area,
-                mouse_frac(0, 8, 0, 0, MouseKind::Down(MouseButton::Left), 2)
+                mouse_frac(19, 8, 0, 0, MouseKind::Down(MouseButton::Left), 2)
             ),
             None
         );
@@ -1002,16 +1283,83 @@ mod tests {
         }
         assert_eq!(n_buf.cell(10, 0).ch, '│');
         assert_eq!(n_buf.cell(10, 9).ch, '│');
+    }
 
-        // An overlay divider whose second pane has no cells has no grip.
-        let mut empty = SplitState::horizontal_end(5)
+    #[test]
+    fn overlay_resize_grip_is_always_top_right_and_collapsed_or_empty_is_none() {
+        // Horizontal split: grip is at the first pane's top-right cell, one
+        // cell left of the vertical boundary.
+        let h_area = Rect::new(2, 3, 30, 8);
+        let mut hs = SplitState::horizontal(10)
             .overlay_divider(true)
             .resize_grip(true);
-        assert!(empty.toggle_collapsed());
-        let empty_layout = empty.layout(Rect::new(0, 0, 5, 4));
-        assert!(empty_layout.second.is_empty());
-        assert_eq!(empty.grip_rect(&empty_layout), None);
-        assert!(!empty.hit_grip(&empty_layout, mouse_frac(5, 0, 0, 0, MouseKind::Move, 0)));
+        let h_layout = hs.layout(h_area);
+        assert_eq!(h_layout.first, Rect::new(2, 3, 10, 8));
+        assert_eq!(h_layout.second, Rect::new(12, 3, 20, 8));
+        assert_eq!(hs.grip_rect(&h_layout), Some(Rect::new(11, 3, 1, 1)));
+        assert!(hs.hit_grip(&h_layout, mouse_frac(11, 3, 255, 255, MouseKind::Move, 0)));
+        assert!(!hs.hit_grip(&h_layout, mouse_frac(12, 3, 0, 0, MouseKind::Move, 0)));
+        assert!(hs.toggle_collapsed());
+        let h_collapsed = hs.layout(h_area);
+        assert!(h_collapsed.first.is_empty());
+        assert_eq!(hs.grip_rect(&h_collapsed), None);
+        assert!(!hs.hit_grip(
+            &h_collapsed,
+            mouse_frac(11, 3, 128, 128, MouseKind::Move, 0)
+        ));
+        assert_eq!(hs.open_grip_menu(h_area), None);
+        let mut collapsed_buf = Buffer::new(32, 12);
+        {
+            let mut view = collapsed_buf.view();
+            view.fill_char(view.rect(), '#', Style::new());
+            hs.render_divider(&mut view, &h_collapsed, &SplitStyle::default());
+        }
+        assert_eq!(collapsed_buf.cell(11, 3).ch, '#');
+        assert!(hs.toggle_collapsed());
+        assert_eq!(
+            hs.grip_rect(&hs.layout(h_area)),
+            Some(Rect::new(11, 3, 1, 1))
+        );
+
+        // Horizontal end anchor: default expanded grip is still first.top-right.
+        let mut he = SplitState::horizontal_end(10)
+            .overlay_divider(true)
+            .resize_grip(true);
+        let he_layout = he.layout(Rect::new(0, 0, 30, 6));
+        assert_eq!(he_layout.first.w, 20);
+        assert_eq!(he.grip_rect(&he_layout), Some(Rect::new(19, 0, 1, 1)));
+        assert!(he.toggle_collapsed());
+        assert_eq!(he.grip_rect(&he.layout(Rect::new(0, 0, 30, 6))), None);
+
+        // Vertical split: grip is at the second pane's top-right cell, the
+        // right end of the horizontal boundary.
+        let v_area = Rect::new(1, 2, 20, 30);
+        let mut vs = SplitState::vertical(8)
+            .overlay_divider(true)
+            .resize_grip(true);
+        let v_layout = vs.layout(v_area);
+        assert_eq!(v_layout.second, Rect::new(1, 10, 20, 22));
+        assert_eq!(vs.grip_rect(&v_layout), Some(Rect::new(20, 10, 1, 1)));
+        assert!(vs.hit_grip(&v_layout, mouse_frac(20, 10, 255, 255, MouseKind::Move, 0)));
+        assert!(!vs.hit_grip(&v_layout, mouse_frac(1, 10, 0, 0, MouseKind::Move, 0)));
+        assert!(vs.toggle_collapsed());
+        assert_eq!(vs.grip_rect(&vs.layout(v_area)), None);
+
+        // Vertical end anchor behaves the same as vertical start.
+        let mut ve = SplitState::vertical_end(4)
+            .overlay_divider(true)
+            .resize_grip(true);
+        let ve_layout = ve.layout(Rect::new(0, 0, 20, 10));
+        assert_eq!(ve_layout.second, Rect::new(0, 6, 20, 4));
+        assert_eq!(ve.grip_rect(&ve_layout), Some(Rect::new(19, 6, 1, 1)));
+        assert!(ve.toggle_collapsed());
+        assert_eq!(ve.grip_rect(&ve.layout(Rect::new(0, 0, 20, 10))), None);
+
+        // Empty area/zero-size axis is safe.
+        let empty_area = Rect::new(0, 0, 0, 0);
+        assert_eq!(hs.grip_rect(&hs.layout(empty_area)), None);
+        assert_eq!(vs.grip_rect(&vs.layout(empty_area)), None);
+        assert_eq!(hs.grip_rect(&hs.layout(Rect::new(0, 0, 0, 5))), None);
     }
 
     #[test]
@@ -1025,8 +1373,8 @@ mod tests {
         let base_bg = Color::rgb(3, 6, 9);
         let base = Style::new().fg(base_fg).bg(base_bg);
 
-        // Vertical split: grip sits at the left end of the horizontal boundary,
-        // i.e. the bottom pane's top-left cell.
+        // Vertical split: grip sits at the right end of the horizontal
+        // boundary, i.e. the bottom/right pane's top-right cell.
         let v_area = Rect::new(0, 0, 20, 30);
         let mut vsplit = SplitState::vertical(8)
             .overlay_divider(true)
@@ -1034,7 +1382,7 @@ mod tests {
         assert!(vsplit.has_resize_grip());
         let vlayout = vsplit.layout(v_area);
         assert_eq!(vlayout.second, Rect::new(0, 8, 20, 22));
-        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(0, 8, 1, 1)));
+        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(19, 8, 1, 1)));
 
         let mut buf = Buffer::new(20, 30);
         buf.set_vector_glyphs(false); // --dump-like plain-text buffer
@@ -1043,18 +1391,18 @@ mod tests {
             view.fill_char(view.rect(), '#', base);
             vsplit.render_divider(&mut view, &vlayout, &style);
         }
-        let cell = buf.cell(0, 8);
+        let cell = buf.cell(19, 8);
         assert_eq!(cell.ch, '↕');
         assert_eq!(cell.style.fg, style.normal.fg);
         assert_eq!(cell.style.bg, base_bg); // existing fill background preserved
         assert_eq!(cell.style.mods, style.normal.mods);
-        assert_eq!(buf.cell(1, 8).ch, '#');
-        assert_eq!(buf.cell(0, 7).ch, '#');
+        assert_eq!(buf.cell(18, 8).ch, '#');
+        assert_eq!(buf.cell(19, 7).ch, '#');
         assert_eq!(buf.horizontal_rule(0, 8), Some(Line::thin(style.normal.fg)));
 
         // Hovering anywhere in the grip cell uses the hovered style.
         assert_eq!(
-            vsplit.handle_mouse(v_area, mouse_frac(0, 8, 200, 200, MouseKind::Move, 0)),
+            vsplit.handle_mouse(v_area, mouse_frac(19, 8, 200, 200, MouseKind::Move, 0)),
             None
         );
         assert!(vsplit.is_hovered());
@@ -1065,18 +1413,18 @@ mod tests {
             view.fill_char(view.rect(), '#', base);
             vsplit.render_divider(&mut view, &vlayout, &style);
         }
-        let cell = hover_buf.cell(0, 8);
+        let cell = hover_buf.cell(19, 8);
         assert_eq!(cell.ch, '↕');
         assert_eq!(cell.style.fg, style.hovered.fg);
         assert_eq!(cell.style.bg, base_bg);
         assert_eq!(cell.style.mods, style.hovered.mods);
-        assert_ne!(cell.style, buf.cell(0, 8).style);
+        assert_ne!(cell.style, buf.cell(19, 8).style);
 
         // Dragging uses the dragging style.
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
-                mouse_frac(0, 8, 255, 255, MouseKind::Down(MouseButton::Left), 1)
+                mouse_frac(19, 8, 255, 255, MouseKind::Down(MouseButton::Left), 1)
             ),
             None
         );
@@ -1088,12 +1436,12 @@ mod tests {
             view.fill_char(view.rect(), '#', base);
             vsplit.render_divider(&mut view, &vlayout, &style);
         }
-        let cell = drag_buf.cell(0, 8);
+        let cell = drag_buf.cell(19, 8);
         assert_eq!(cell.ch, '↕');
         assert_eq!(cell.style.fg, style.dragging.fg);
         assert_eq!(cell.style.bg, base_bg);
         assert_eq!(cell.style.mods, style.dragging.mods);
-        assert_ne!(cell.style, buf.cell(0, 8).style);
+        assert_ne!(cell.style, buf.cell(19, 8).style);
         assert_eq!(
             drag_buf.horizontal_rule(0, 8),
             Some(Line::thin(style.dragging.fg))
@@ -1101,21 +1449,22 @@ mod tests {
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
-                mouse_frac(0, 8, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+                mouse_frac(19, 8, 0, 0, MouseKind::Up(MouseButton::Left), 0)
             ),
             None
         );
         assert!(!vsplit.is_dragging());
 
-        // Horizontal split: grip sits at the top of the vertical boundary, i.e.
-        // the right pane's top-left cell.
+        // Horizontal split: grip sits at the left side of the vertical
+        // boundary's top, i.e. the first/left pane's top-right cell.
         let h_area = Rect::new(2, 3, 30, 8);
         let hsplit = SplitState::horizontal(10)
             .overlay_divider(true)
             .resize_grip(true);
         let hlayout = hsplit.layout(h_area);
+        assert_eq!(hlayout.first, Rect::new(2, 3, 10, 8));
         assert_eq!(hlayout.second, Rect::new(12, 3, 20, 8));
-        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(12, 3, 1, 1)));
+        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(11, 3, 1, 1)));
         let mut hbuf = Buffer::new(32, 10);
         hbuf.set_vector_glyphs(false);
         {
@@ -1123,12 +1472,13 @@ mod tests {
             view.fill_char(view.rect(), '.', base);
             hsplit.render_divider(&mut view, &hlayout, &style);
         }
-        let hcell = hbuf.cell(12, 3);
+        let hcell = hbuf.cell(11, 3);
         assert_eq!(hcell.ch, '↔');
         assert_eq!(hcell.style.fg, style.normal.fg);
         assert_eq!(hcell.style.bg, base_bg);
         assert_eq!(hcell.style.mods, style.normal.mods);
-        assert_eq!(hbuf.cell(12, 4).ch, '.');
+        assert_eq!(hbuf.cell(12, 3).ch, '.');
+        assert_eq!(hbuf.cell(11, 4).ch, '.');
         assert_eq!(hbuf.vertical_rule(12, 3), Some(Line::thin(style.normal.fg)));
     }
 
@@ -1139,27 +1489,28 @@ mod tests {
             .overlay_divider(true)
             .resize_grip(true);
         let hlayout = hsplit.layout(h_area);
-        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(12, 3, 1, 1)));
+        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(11, 3, 1, 1)));
         for (x_frac, y_frac) in [(0, 0), (255, 0), (0, 255), (255, 255), (128, 128)] {
-            let event = mouse_frac(12, 3, x_frac, y_frac, MouseKind::Move, 0);
+            let event = mouse_frac(11, 3, x_frac, y_frac, MouseKind::Move, 0);
             assert!(hsplit.hit_grip(&hlayout, event));
             assert!(hsplit.hit_divider_mouse(h_area, event));
         }
-        assert!(hsplit.hit_divider(h_area, 12, 3));
+        assert!(hsplit.hit_divider(h_area, 11, 3));
         assert!(hsplit.hit_grip(
             &hlayout,
-            mouse_frac(12, 3, 255, 255, MouseKind::Down(MouseButton::Left), 1)
+            mouse_frac(11, 3, 255, 255, MouseKind::Down(MouseButton::Left), 1)
         ));
 
-        // No near-boundary band and no hits along the rest of the divider line.
+        // No near-boundary band and no hits along the divider line or the
+        // second pane's adjacent top-left cell.
         for (x, y, x_frac, y_frac) in [
-            (11, 3, 255, 0),
-            (13, 3, 0, 0),
-            (12, 2, 0, 255),
-            (12, 4, 0, 0),
-            (12, 7, 128, 128),
+            (10, 3, 255, 0),
+            (12, 3, 0, 0),
+            (11, 2, 0, 255),
+            (11, 4, 0, 0),
+            (11, 7, 128, 128),
+            (12, 4, 128, 0),
             (9, 3, 255, 128),
-            (10, 3, 128, 0),
         ] {
             let event = mouse_frac(x, y, x_frac, y_frac, MouseKind::Move, 0);
             assert!(!hsplit.hit_grip(&hlayout, event));
@@ -1167,25 +1518,25 @@ mod tests {
             assert!(!hsplit.hit_divider(h_area, x, y));
         }
 
-        // Vertical split grip is the bottom pane's top-left cell.
+        // Vertical split grip is the bottom/right pane's top-right cell.
         let v_area = Rect::new(1, 2, 20, 30);
         let vsplit = SplitState::vertical(8)
             .overlay_divider(true)
             .resize_grip(true);
         let vlayout = vsplit.layout(v_area);
-        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(1, 10, 1, 1)));
+        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(20, 10, 1, 1)));
         for (x_frac, y_frac) in [(0, 0), (255, 0), (0, 255), (255, 255)] {
-            let event = mouse_frac(1, 10, x_frac, y_frac, MouseKind::Move, 0);
+            let event = mouse_frac(20, 10, x_frac, y_frac, MouseKind::Move, 0);
             assert!(vsplit.hit_grip(&vlayout, event));
             assert!(vsplit.hit_divider_mouse(v_area, event));
         }
         for (x, y, x_frac, y_frac) in [
-            (1, 9, 0, 255),
-            (1, 11, 0, 0),
-            (0, 10, 255, 0),
-            (2, 10, 0, 0),
+            (20, 9, 0, 255),
+            (20, 11, 0, 0),
+            (19, 10, 255, 0),
+            (20, 8, 0, 0),
+            (1, 10, 0, 0),
             (10, 10, 128, 128),
-            (1, 8, 0, 0),
         ] {
             let event = mouse_frac(x, y, x_frac, y_frac, MouseKind::Move, 0);
             assert!(!vsplit.hit_grip(&vlayout, event));
@@ -1204,12 +1555,12 @@ mod tests {
             .resize_grip(true);
         assert_eq!(
             hsplit.grip_rect(&hsplit.layout(h_area)),
-            Some(Rect::new(10, 0, 1, 1))
+            Some(Rect::new(9, 0, 1, 1))
         );
 
         // Hover anywhere in the whole grip cell (including fractional edges).
         assert_eq!(
-            hsplit.handle_mouse(h_area, mouse_frac(10, 0, 255, 255, MouseKind::Move, 0)),
+            hsplit.handle_mouse(h_area, mouse_frac(9, 0, 255, 255, MouseKind::Move, 0)),
             None
         );
         assert!(hsplit.is_hovered());
@@ -1234,7 +1585,7 @@ mod tests {
         assert_eq!(
             hsplit.handle_mouse(
                 h_area,
-                mouse_frac(10, 0, 200, 100, MouseKind::Down(MouseButton::Left), 1)
+                mouse_frac(9, 0, 200, 100, MouseKind::Down(MouseButton::Left), 1)
             ),
             None
         );
@@ -1255,11 +1606,11 @@ mod tests {
 
         // Double-click the moved grip cell resets to the initial size.
         let moved = hsplit.layout(h_area);
-        assert_eq!(hsplit.grip_rect(&moved), Some(Rect::new(20, 0, 1, 1)));
+        assert_eq!(hsplit.grip_rect(&moved), Some(Rect::new(19, 0, 1, 1)));
         assert_eq!(
             hsplit.handle_mouse(
                 h_area,
-                mouse_frac(20, 0, 255, 128, MouseKind::Down(MouseButton::Left), 2)
+                mouse_frac(19, 0, 255, 128, MouseKind::Down(MouseButton::Left), 2)
             ),
             Some(SplitEvent::Reset)
         );
@@ -1275,17 +1626,17 @@ mod tests {
             .resize_grip(true);
         assert_eq!(
             vsplit.grip_rect(&vsplit.layout(v_area)),
-            Some(Rect::new(0, 8, 1, 1))
+            Some(Rect::new(19, 8, 1, 1))
         );
         assert_eq!(
-            vsplit.handle_mouse(v_area, mouse_frac(0, 8, 255, 255, MouseKind::Move, 0)),
+            vsplit.handle_mouse(v_area, mouse_frac(19, 8, 255, 255, MouseKind::Move, 0)),
             None
         );
         assert!(vsplit.is_hovered());
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
-                mouse_frac(0, 8, 0, 0, MouseKind::Down(MouseButton::Left), 1)
+                mouse_frac(19, 8, 0, 0, MouseKind::Down(MouseButton::Left), 1)
             ),
             None
         );
@@ -1293,7 +1644,7 @@ mod tests {
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
-                mouse_frac(0, 10, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+                mouse_frac(19, 10, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
             ),
             Some(SplitEvent::Resized)
         );
@@ -1301,7 +1652,7 @@ mod tests {
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
-                mouse_frac(0, 10, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+                mouse_frac(19, 10, 0, 0, MouseKind::Up(MouseButton::Left), 0)
             ),
             None
         );
@@ -1309,7 +1660,7 @@ mod tests {
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
-                mouse_frac(0, 10, 128, 200, MouseKind::Down(MouseButton::Left), 2)
+                mouse_frac(19, 10, 128, 200, MouseKind::Down(MouseButton::Left), 2)
             ),
             Some(SplitEvent::Reset)
         );
@@ -1327,7 +1678,7 @@ mod tests {
             .resize_grip(true);
         let vlayout = split.layout(v_area);
         assert_eq!(vlayout.second.y, 6);
-        assert_eq!(split.grip_rect(&vlayout), Some(Rect::new(0, 6, 1, 1)));
+        assert_eq!(split.grip_rect(&vlayout), Some(Rect::new(19, 6, 1, 1)));
 
         // Away from the grip the boundary line is display-only, whether or not
         // content claimed the pointer.
@@ -1350,7 +1701,7 @@ mod tests {
 
         // Claimed content outside the grip keeps priority and clears hover.
         assert_eq!(
-            split.handle_mouse(v_area, mouse_frac(0, 6, 128, 128, MouseKind::Move, 0)),
+            split.handle_mouse(v_area, mouse_frac(19, 6, 128, 128, MouseKind::Move, 0)),
             None
         );
         assert!(split.is_hovered());
@@ -1373,7 +1724,7 @@ mod tests {
         assert_eq!(
             split.handle_mouse_low_priority(
                 v_area,
-                mouse_frac(0, 6, 255, 255, MouseKind::Move, 0),
+                mouse_frac(19, 6, 255, 255, MouseKind::Move, 0),
                 true
             ),
             None
@@ -1382,7 +1733,7 @@ mod tests {
         assert_eq!(
             split.handle_mouse_low_priority(
                 v_area,
-                mouse_frac(0, 6, 255, 255, MouseKind::Down(MouseButton::Left), 1),
+                mouse_frac(19, 6, 255, 255, MouseKind::Down(MouseButton::Left), 1),
                 true
             ),
             None
@@ -1412,16 +1763,249 @@ mod tests {
 
         // Claimed double-click on the moved grip resets normally.
         let moved = split.layout(v_area);
-        assert_eq!(split.grip_rect(&moved), Some(Rect::new(0, 7, 1, 1)));
+        assert_eq!(split.grip_rect(&moved), Some(Rect::new(19, 7, 1, 1)));
         assert_eq!(
             split.handle_mouse_low_priority(
                 v_area,
-                mouse_frac(0, 7, 200, 100, MouseKind::Down(MouseButton::Left), 2),
+                mouse_frac(19, 7, 200, 100, MouseKind::Down(MouseButton::Left), 2),
                 true
             ),
             Some(SplitEvent::Reset)
         );
         assert_eq!(split.size(), 4);
         assert_eq!(split.layout(v_area).second.y, 6);
+    }
+
+    #[test]
+    fn grip_menu_right_click_renders_and_returns_selected_action() {
+        let area = Rect::new(0, 0, 40, 16);
+        let items = vec![
+            MenuItem::action("Close").hint("C"),
+            MenuItem::action("Minimize").hint("M"),
+            MenuItem::action("Maximize"),
+            MenuItem::separator(),
+            MenuItem::action("Danger").danger(),
+        ];
+
+        // Default: no right-click menu is configured.
+        let mut plain = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .resize_grip(true);
+        assert!(!plain.is_grip_menu_enabled());
+        let right_down = mouse_frac(9, 0, 128, 128, MouseKind::Down(MouseButton::Right), 1);
+        assert_eq!(
+            plain.handle_mouse_low_priority(area, right_down, true),
+            None
+        );
+        assert!(!plain.is_grip_menu_open());
+        assert!(!plain.is_dragging());
+        assert_eq!(plain.grip_menu_rect(), None);
+
+        let mut split = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .resize_grip(true)
+            .grip_menu(items);
+        assert!(split.is_grip_menu_enabled());
+        assert_eq!(
+            split.grip_rect(&split.layout(area)),
+            Some(Rect::new(9, 0, 1, 1))
+        );
+
+        // Right-click on the grip opens the menu, does not start a drag, and
+        // even wins over content_claimed through the low-priority path.
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, true),
+            None
+        );
+        assert!(split.is_grip_menu_open());
+        assert!(!split.is_dragging());
+        assert_eq!(split.size(), 10);
+        let rect = split.grip_menu_rect().expect("open grip menu rect");
+        assert!(area.contains(rect.x, rect.y));
+        assert_eq!(rect.h, 5);
+
+        // Right-button release after opening must not drag or close the menu.
+        assert_eq!(
+            split.handle_mouse(area, mouse(9, 0, MouseKind::Up(MouseButton::Right), 0)),
+            None
+        );
+        assert!(split.is_grip_menu_open());
+        assert!(!split.is_dragging());
+
+        // Render through MenuState / PopupStyle so labels are visible.
+        let mut buf = Buffer::new(40, 16);
+        {
+            let mut view = buf.view();
+            split.render_grip_menu(&mut view, &PopupStyle::default());
+        }
+        assert_eq!(buf.cell(rect.x + 1, rect.y).ch, 'C');
+        assert_eq!(buf.cell(rect.x + 1, rect.y + 1).ch, 'M');
+        assert_eq!(buf.cell(rect.x + 1, rect.y + 2).ch, 'M');
+        assert_eq!(buf.cell(rect.x + 1, rect.y + 4).ch, 'D');
+
+        // Clicking an item (down+up) returns its index and closes the menu.
+        let item_row = rect.y + 2; // "Maximize" (index 2)
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse(rect.x + 1, item_row, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse(rect.x + 1, item_row, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::GripMenuAction(2))
+        );
+        assert!(!split.is_grip_menu_open());
+        assert_eq!(split.grip_menu_rect(), None);
+        assert_eq!(split.size(), 10);
+        assert!(!split.is_dragging());
+
+        // Reopen and use native-style press-drag-release across rows.
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, false),
+            None
+        );
+        let rect = split.grip_menu_rect().expect("reopened menu rect");
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Left), 1)
+            ),
+            None
+        );
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse(
+                    rect.x + 1,
+                    rect.y + 1,
+                    MouseKind::Drag(MouseButton::Left),
+                    0
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse(rect.x + 1, rect.y + 1, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::GripMenuAction(1))
+        );
+        assert!(!split.is_grip_menu_open());
+
+        // Clearing the items disables the menu again.
+        split.set_grip_menu(Vec::new());
+        assert!(!split.is_grip_menu_enabled());
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, false),
+            None
+        );
+        assert!(!split.is_grip_menu_open());
+    }
+
+    #[test]
+    fn grip_menu_keyboard_outside_click_and_left_drag_do_not_conflict() {
+        let area = Rect::new(0, 0, 40, 16);
+        let items = vec![
+            MenuItem::action("Close"),
+            MenuItem::action("Minimize"),
+            MenuItem::action("Maximize"),
+        ];
+        let mut split = SplitState::horizontal(10)
+            .min_size(4)
+            .max_size(20)
+            .overlay_divider(true)
+            .resize_grip(true)
+            .grip_menu(items);
+        let right_down = mouse_frac(9, 0, 128, 128, MouseKind::Down(MouseButton::Right), 1);
+
+        // Right-click opens; arrow navigation + Enter returns the action.
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, true),
+            None
+        );
+        assert!(split.is_grip_menu_open());
+        assert_eq!(split.handle_grip_menu_key(Key::Down), None);
+        assert_eq!(split.handle_grip_menu_key(Key::Enter), Some(1));
+        assert!(!split.is_grip_menu_open());
+        assert_eq!(split.grip_menu_rect(), None);
+
+        // Esc closes without an action; resize keys are ignored while open.
+        assert_eq!(split.handle_mouse(area, right_down), None);
+        assert!(split.is_grip_menu_open());
+        assert!(!split.handle_key(Key::Left));
+        assert_eq!(split.size(), 10);
+        assert_eq!(split.handle_grip_menu_key(Key::Esc), None);
+        assert!(!split.is_grip_menu_open());
+
+        // Outside left click closes the menu and is consumed even when claimed.
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, false),
+            None
+        );
+        assert!(split.is_grip_menu_open());
+        assert_eq!(
+            split.handle_mouse_low_priority(
+                area,
+                mouse(35, 12, MouseKind::Down(MouseButton::Left), 1),
+                true
+            ),
+            None
+        );
+        assert!(!split.is_grip_menu_open());
+        assert!(!split.is_dragging());
+
+        // Right-click outside also closes the menu.
+        assert_eq!(split.handle_mouse(area, right_down), None);
+        assert!(split.is_grip_menu_open());
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(35, 12, 0, 0, MouseKind::Down(MouseButton::Right), 1)
+            ),
+            None
+        );
+        assert!(!split.is_grip_menu_open());
+
+        // Left drag / double-click reset are unaffected when the menu is closed.
+        assert_eq!(
+            split.handle_mouse(area, mouse(9, 0, MouseKind::Down(MouseButton::Left), 1)),
+            None
+        );
+        assert!(split.is_dragging());
+        assert!(!split.is_grip_menu_open());
+        assert_eq!(
+            split.handle_mouse(area, mouse(12, 0, MouseKind::Drag(MouseButton::Left), 0)),
+            Some(SplitEvent::Resized)
+        );
+        assert_eq!(split.size(), 13);
+        assert_eq!(
+            split.handle_mouse(area, mouse(12, 0, MouseKind::Up(MouseButton::Left), 0)),
+            None
+        );
+        assert!(!split.is_dragging());
+        assert_eq!(split.size(), 13);
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse_frac(12, 0, 10, 10, MouseKind::Down(MouseButton::Left), 2)
+            ),
+            Some(SplitEvent::Reset)
+        );
+        assert_eq!(split.size(), 10);
+        assert!(!split.is_grip_menu_open());
+
+        // Right-clicking away from the grip does not open the menu.
+        assert_eq!(
+            split.handle_mouse(area, mouse(20, 5, MouseKind::Down(MouseButton::Right), 1)),
+            None
+        );
+        assert!(!split.is_grip_menu_open());
+        assert!(!split.is_dragging());
     }
 }

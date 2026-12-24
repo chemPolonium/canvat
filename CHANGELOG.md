@@ -18,16 +18,20 @@ are allowed and expected between releases.
   Exposes `menu`/`menu_mut`/`set_items`/`items`/`open`/`close`/`toggle_open`/
   `is_open`/`is_trigger_pressed`/`highlighted`/`scroll_offset`/`trigger_rect`/
   `popup_rect`/`render`.
-- **Zero-cell overlay split dividers with opt-in corner grips**:
-  `SplitState::overlay_divider(true)` makes `layout` tile `first`/`second`
-  directly without a gap and renders a thin 1px vector boundary rule via
-  `View::hline` / `View::vline` using `SplitStyle` foreground colors (no
-  divider character row). The overlay rule is display-only and intercepts no
-  mouse input. Opt-in `SplitState::resize_grip(true)` (default off, queried
-  with `has_resize_grip()`) adds a 1×1-cell grip fixed at the second pane's
-  top-left `(layout.second.x, layout.second.y)` — the top of a horizontal
-  split's vertical boundary or the left end of a vertical split's horizontal
-  boundary — rendered as `↔` / `↕` with the effective `SplitStyle`
+- **Zero-cell overlay split dividers with fixed top-right grips and
+  right-click menus**: `SplitState::overlay_divider(true)` makes `layout` tile
+  `first`/`second` directly without a gap and renders a thin 1px vector
+  boundary rule via `View::hline` / `View::vline` using `SplitStyle`
+  foreground colors (no divider character row). The overlay rule is
+  display-only and intercepts no mouse input. Opt-in
+  `SplitState::resize_grip(true)` (default off, queried with
+  `has_resize_grip()`) adds a 1×1-cell grip fixed at the top-right corner:
+  for `SplitOrientation::Horizontal` it is the first pane's top-right
+  `(layout.first.right() - 1, layout.first.y)` (one cell left of the vertical
+  boundary's top), and for `SplitOrientation::Vertical` the second pane's
+  top-right `(layout.second.right() - 1, layout.second.y)` (right end of the
+  horizontal boundary). Collapsed splits and empty panes return no grip. The
+  grip renders `↔` / `↕` with the effective `SplitStyle`
   normal/hovered/dragging style overlaid on existing cell colors (preserving
   fill backgrounds and visible in plain-text/`--dump` output). Added
   `grip_rect(&layout) -> Option<Rect>` and `hit_grip(&layout, event)`;
@@ -39,6 +43,23 @@ are allowed and expected between releases.
   `content_claimed` inside the grip so the explicit handle wins over header
   controls, keeps claimed-content priority outside the grip, and continues
   active drags regardless of claims.
+- **Opt-in grip context menus**: `.grip_menu(items: Vec<MenuItem>)` /
+  `set_grip_menu(items)` configure a `MenuState`-backed right-click menu on
+  the overlay grip (default disabled/empty; same items, sections, separators,
+  hints, disabled/danger styling, press-drag-release and keyboard navigation
+  as menus/dropdowns). Right-clicking the grip opens the context menu without
+  starting a drag; left drag/double-click reset still work while it is closed.
+  While open, mouse events route through `handle_mouse` /
+  `handle_mouse_low_priority` (`MenuState` clicks/drags/releases, outside
+  clicks and `Esc` close it); an activated item returns
+  `SplitEvent::GripMenuAction(usize)` and `handle_grip_menu_key(key)` returns
+  the selected index for keyboard use (`handle_key` resize keys are ignored
+  while open). Added `render_grip_menu(view, &PopupStyle)`,
+  `layout_grip_menu(area)`, `grip_menu_rect()`, `is_grip_menu_enabled()`,
+  `is_grip_menu_open()`, `open_grip_menu(area)`, `close_grip_menu()`,
+  `grip_menu_state()` / `grip_menu_state_mut()`, and layout configuration
+  `grip_menu_max_width` / `grip_menu_max_rows` / `grip_menu_placement` /
+  `grip_menu_gap` (defaults 32×8, `PopupPlacement::Below`, gap 0).
 - **Unified choice glyphs**: `CheckboxState`, `RadioGroupState` and
   `MultiSelectState` popup rows share a 2×1-cell glyph slot
   (`CHOICE_GLYPH_WIDTH`, label at `CHOICE_LABEL_X`). Native/off-screen buffers

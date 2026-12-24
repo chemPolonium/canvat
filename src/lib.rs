@@ -50,8 +50,9 @@
 //!   drag, double-click reset, keyboard resizing, collapse/expand and
 //!   zero-cell `.overlay_divider(true)` thin vector separators; the overlay
 //!   rule is display-only and `.resize_grip(true)` adds an opt-in 1×1-cell
-//!   corner grip at the second pane's top-left (`↔` / `↕`) as its exclusive
-//!   hover/drag/double-click-reset mouse handle;
+//!   top-right corner grip (first pane for horizontal splits, second pane for
+//!   vertical splits; `↔` / `↕`) as its exclusive mouse handle, with an
+//!   optional `MenuState`-backed right-click context menu (`.grip_menu(...)`);
 //!   [`TooltipState`] hover-delayed, wrapped tooltips placed on the overlay
 //!   layer stack.
 //! * **Form fields & dialogs** — [`TextFieldState`] /

@@ -4,11 +4,13 @@
 //!
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
-//!   with thin vector separators and a 1×1-cell corner grip at the second
-//!   pane's top-left (`↔`/`↕`, whole-cell hit, hover/drag/double-click reset).
-//!   The rule line itself is display-only; only the grip is interactive. The
-//!   grip always wins in `handle_mouse_low_priority`, while outside the grip
-//!   clickable content keeps priority and active drags stay captured;
+//!   with thin vector separators and a fixed 1×1-cell top-right corner grip
+//!   (`↔`/`↕`, whole-cell hit, hover/drag/double-click reset). The rule line
+//!   itself is display-only; only the grip is interactive. The grip always
+//!   wins in `handle_mouse_low_priority`, while outside the grip clickable
+//!   content keeps priority and active drags stay captured. Right-clicking a
+//!   grip opens an optional `MenuState`-backed context menu with host-handled
+//!   actions (Reset / Minimize / Maximize / Close).
 //! * `DropdownButton` with a custom-drawn trigger, full trigger rect click
 //!   handling, press-drag-release selection, long clamped popup and keyboard
 //!   navigation;
@@ -23,8 +25,8 @@
 //!
 //! Controls: mouse click/drag/hover; click the "报告操作" trigger for the
 //! dropdown (or use Up/Down/Enter/Esc while open), drag overlay divider corner
-//! grips or table header boundaries, double-click a divider grip to reset; Esc
-//! quits.
+//! grips or table header boundaries, double-click a divider grip to reset,
+//! right-click a divider grip for its context menu; Esc quits.
 
 use canvat::{
     Align, App, Buffer, ButtonState, Cell, Color, Context, ControlStyle, DropdownButton,
@@ -170,19 +172,21 @@ impl ShowcaseApp {
                 .min_size(30)
                 .max_size(68)
                 .overlay_divider(true)
-                .resize_grip(true),
+                .resize_grip(true)
+                .grip_menu(grip_menu_items()),
             split_y: SplitState::vertical_end(9)
                 .min_size(5)
                 .max_size(16)
                 .overlay_divider(true)
-                .resize_grip(true),
+                .resize_grip(true)
+                .grip_menu(grip_menu_items()),
             tabs: TabsState::new(["报告 Report", "校验 Check", "日志 Log"]),
             reset_button: ButtonState::new(),
             dropdown,
             table,
             rows,
             base_rows,
-            last_action: "拖动分隔条角落把手/表头边界，或点击 Tabs / 下拉菜单".into(),
+            last_action: "拖动分隔条右上角把手/表头边界，或点击 Tabs / 下拉菜单".into(),
             dropdown_focused: false,
         }
     }
@@ -212,9 +216,10 @@ impl ShowcaseApp {
 
         // Keep the bottom pane's first row (right below the overlay divider)
         // occupied by interactive Tabs / Button / Dropdown trigger, leaving
-        // the top-left cell (`bottom.x, row_y`) free for the divider's corner
-        // grip. The split is routed with `handle_mouse_low_priority`, so
-        // outside the grip these clickable controls receive events first.
+        // the top-right cell (`bottom.right() - 1, row_y`) free for the
+        // divider's fixed top-right corner grip. The split is routed with
+        // `handle_mouse_low_priority`, so outside the grip these clickable
+        // controls receive events first.
         let row_y = bottom.y;
         let trigger_w = 14u16.min(bottom.w / 4).max(10);
         let trigger = if bottom.w >= trigger_w + 2 && bottom.h > 0 {
@@ -320,6 +325,28 @@ impl ShowcaseApp {
             SplitEvent::Collapsed(collapsed) => {
                 format!("{which} 折叠 / collapsed = {collapsed}")
             }
+            SplitEvent::GripMenuAction(index) => {
+                self.handle_grip_menu_action(which, index);
+                return;
+            }
+        };
+    }
+
+    fn handle_grip_menu_action(&mut self, which: &str, index: usize) {
+        let is_x = which == "左右";
+        self.last_action = match index {
+            0 => {
+                if is_x {
+                    self.split_x.reset();
+                } else {
+                    self.split_y.reset();
+                }
+                format!("{which} 把手菜单：重置分栏 / Reset split")
+            }
+            2 => format!("{which} 把手菜单：最小化（宿主语义） / Minimize (host-defined)"),
+            3 => format!("{which} 把手菜单：最大化（宿主语义） / Maximize (host-defined)"),
+            5 => format!("{which} 把手菜单：关闭面板（宿主语义） / Close (host-defined)"),
+            other => format!("{which} 把手菜单项 [{other}] / Grip menu item"),
         };
     }
 
@@ -332,6 +359,39 @@ impl ShowcaseApp {
             .dropdown
             .layout(geo.trigger, geo.bottom, 28, 12, PopupPlacement::Below, 0);
         let down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+
+        // Open grip context menus own pointer input: menu clicks activate items,
+        // outside clicks close them before any other control sees the event.
+        if self.split_x.is_grip_menu_open() {
+            if let Some(ev) = self.split_x.handle_mouse(geo.body, m) {
+                self.on_split_event("左右", ev);
+            }
+            let over = self
+                .split_x
+                .grip_menu_rect()
+                .is_some_and(|r| r.contains(m.x, m.y));
+            ctx.set_cursor(if over {
+                PointerShape::Hand
+            } else {
+                PointerShape::Arrow
+            });
+            return;
+        }
+        if self.split_y.is_grip_menu_open() {
+            if let Some(ev) = self.split_y.handle_mouse(geo.right_area, m) {
+                self.on_split_event("上下", ev);
+            }
+            let over = self
+                .split_y
+                .grip_menu_rect()
+                .is_some_and(|r| r.contains(m.x, m.y));
+            ctx.set_cursor(if over {
+                PointerShape::Hand
+            } else {
+                PointerShape::Arrow
+            });
+            return;
+        }
 
         // Active table resize/scroll capture gets events even outside the table.
         if self.table.is_dragging() {
@@ -441,6 +501,23 @@ impl ShowcaseApp {
             self.on_split_event("上下", ev);
         }
 
+        if self.split_x.is_grip_menu_open() || self.split_y.is_grip_menu_open() {
+            let over = self
+                .split_x
+                .grip_menu_rect()
+                .is_some_and(|r| r.contains(m.x, m.y))
+                || self
+                    .split_y
+                    .grip_menu_rect()
+                    .is_some_and(|r| r.contains(m.x, m.y));
+            ctx.set_cursor(if over {
+                PointerShape::Hand
+            } else {
+                PointerShape::Arrow
+            });
+            return;
+        }
+
         // Cursor priority: explicit split grips first, then clickable content /
         // table resize. The divider line away from the grip never hovers.
         let mut shape = PointerShape::Arrow;
@@ -469,6 +546,18 @@ impl App for ShowcaseApp {
     fn update(&mut self, ctx: &mut Context, event: Event) {
         match event {
             Event::Key(ev) => {
+                if self.split_x.is_grip_menu_open() {
+                    if let Some(index) = self.split_x.handle_grip_menu_key(ev.key) {
+                        self.on_split_event("左右", SplitEvent::GripMenuAction(index));
+                    }
+                    return;
+                }
+                if self.split_y.is_grip_menu_open() {
+                    if let Some(index) = self.split_y.handle_grip_menu_key(ev.key) {
+                        self.on_split_event("上下", SplitEvent::GripMenuAction(index));
+                    }
+                    return;
+                }
                 if matches!(ev.key, Key::Esc) {
                     if self.dropdown.is_open() {
                         let _ = self.dropdown.handle_key(Key::Esc);
@@ -566,6 +655,17 @@ fn split_style() -> SplitStyle {
     }
 }
 
+fn grip_menu_items() -> Vec<MenuItem> {
+    vec![
+        MenuItem::action("重置分栏 / Reset split").hint("R"),
+        MenuItem::section("窗口 / Window"),
+        MenuItem::action("最小化 / Minimize").hint("宿主"),
+        MenuItem::action("最大化 / Maximize").hint("宿主"),
+        MenuItem::separator(),
+        MenuItem::action("关闭面板 / Close").danger(),
+    ]
+}
+
 fn button_style() -> ControlStyle {
     ControlStyle::new(Style::new().fg(BRIGHT).bg(BTN_BG).bold())
         .hover(Style::new().fg(BRIGHT).bg(BTN_HOVER).bold())
@@ -628,7 +728,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
             ("· OVERLAY SPLITS · DROPDOWN · TABLE", st(HEADER_MUTED)),
         ],
     );
-    let right_tag = "零厚度分隔条 · 角落把手 · ±0.5格表头拖拽";
+    let right_tag = "右上角把手 · 右键菜单 · ±0.5格表头拖拽";
     let tw = text_width(right_tag);
     if w > tw + 52 {
         view.print(w - tw - 1, 0, right_tag, st(HEADER_MUTED));
@@ -639,8 +739,8 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
     view.fill_bg(geo.top, PANEL);
     view.fill_bg(geo.bottom, PANEL_ALT);
 
-    // Overlay dividers: 1px vector rules plus 1×1 corner grips at each
-    // second pane's top-left cell (whole-cell hit, no rule-line interception).
+    // Overlay dividers: 1px vector rules plus 1×1 top-right corner grips
+    // (whole-cell hit, no rule-line interception).
     app.split_x.render_divider(view, &geo.split_x, &split_style);
     app.split_y.render_divider(view, &geo.split_y, &split_style);
 
@@ -658,7 +758,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 角落把手", st(CYAN));
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 右上角把手", st(CYAN));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
@@ -670,14 +770,24 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(TEXT),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  把手在第二面板左上角，整格命中。", st(MUTED));
+    view.print_clipped(lx, ly, lw, "  固定右上角：横栏在左面板右上，", st(MUTED));
+    ly += 1;
+    view.print_clipped(lx, ly, lw, "  竖栏在下面板右上；整格命中。", st(MUTED));
     ly += 1;
     view.print_clipped(
         lx,
         ly,
         lw,
-        "  悬停/拖动/双击重置；拖动持续捕获。",
+        "  左键拖/双击；右键菜单；拖动持续捕获。",
         st(MUTED),
+    );
+    ly += 1;
+    view.print_clipped(
+        lx,
+        ly,
+        lw,
+        "  右键动作索引交宿主处理（演示菜单）。",
+        st(DIM),
     );
     ly += 2;
     view.print_clipped(
@@ -887,6 +997,12 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
     // the bottom pane intentionally overlap the trigger row for testing.
     app.dropdown.render(view, &popup_style);
 
+    // Grip context menus render above all panes/content (MenuState popup).
+    app.split_x.layout_grip_menu(geo.body);
+    app.split_y.layout_grip_menu(geo.right_area);
+    app.split_x.render_grip_menu(view, &popup_style);
+    app.split_y.render_grip_menu(view, &popup_style);
+
     // Footer help + status rows.
     let footer_y = h - 2;
     view.fill_char(
@@ -899,11 +1015,13 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         footer_y,
         &[
             ("拖动", st(AMBER).bold()),
-            (" 角落把手/表头边界  ", st(MUTED)),
+            (" 右上角把手/表头边界  ", st(MUTED)),
             ("双击", st(AMBER).bold()),
             (" 把手重置分栏  ", st(MUTED)),
             ("点击", st(AMBER).bold()),
             (" Tabs/按钮/菜单  ", st(MUTED)),
+            ("右键", st(AMBER).bold()),
+            (" 把手菜单  ", st(MUTED)),
             ("R", st(AMBER).bold()),
             (" 重置布局  ", st(MUTED)),
             ("Esc", st(AMBER).bold()),
@@ -922,7 +1040,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         &[
             ("● ", st(GREEN)),
             ("SHOWCASE READY", st(TEXT).bold()),
-            ("   overlay divider grip · dropdown · table", st(DIM)),
+            ("   overlay divider grip menu · dropdown · table", st(DIM)),
             ("   canvat alpha", st(CYAN)),
         ],
     );
