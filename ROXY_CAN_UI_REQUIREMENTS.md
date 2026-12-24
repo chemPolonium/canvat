@@ -63,13 +63,12 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   （横分隔条）为第二面板右上角 `(layout.second.right() - 1, layout.second.y)`
   （横分隔线右端）。不提供左上/右上可选配置；面板为空或 collapsed 时
   `grip_rect` 安全返回 `None`。
-- 把手图标重做（不再使用 `↔`/`↕` 字符或箭头形状）：固定 1×1 格内为“有边框
-  小方块”图标；原生/离屏通过 `View::vector_with_viewbox`（0.5×1 近似等距逻辑
-  视框）绘制不透明深色底板 + 亮色方框边框 + 居中实心小方块，使用固定高对比
-  配色（normal 浅银灰、hovered 青色、dragging 琥珀色，边框依次加粗），不依赖
-  页眉底色与 `SplitStyle`，在深/浅主题和任意填充背景上均清晰可见；纯文本 /
-  `--dump`（`Buffer::set_vector_glyphs(false)`）回退为带框方块 Unicode `▣`
-  并写入显式固定前景/背景色。
+- 把手外观简化为单个普通字符 `■`（不再使用 `↔`/`↕`、矢量底板/边框/多层图形，
+  也不使用 `▣`）：固定 1×1 格内仅写一个 `■`，原生窗口与纯文本 / `--dump`
+  渲染同一个字符，不创建任何 vector 层（`Buffer::set_vector_glyphs` 不影响
+  把手）。使用显式固定不透明底色 `#0F172A` 与固定高对比前景色，不依赖页眉底色
+  与 `SplitStyle`：normal `#CBD5E1`、hovered 青色 `#56CCF2`（加粗）、dragging
+  琥珀色 `#FFD166`（加粗）；边界规则线仍使用 `SplitStyle` 有效前景色。
 - 光标形状：新增 `PointerShape::ResizeAll`（Windows 映射 `IDC_SIZEALL`）与通用
   `ResizeAxes::{Horizontal, Vertical, Both}` + `pointer_shape(axes, ctrl, shift)`
   （或 `PointerShape::for_resize_axes`）：`Horizontal` 始终

@@ -31,20 +31,19 @@ are allowed and expected between releases.
   boundary's top), and for `SplitOrientation::Vertical` the second pane's
   top-right `(layout.second.right() - 1, layout.second.y)` (right end of the
   horizontal boundary). Collapsed splits and empty panes return no grip. The
-  grip is a fixed framed-square icon rendered natively as real vectors
-  (`View::vector_with_viewbox` in a 0.5×1 isotropic logical viewbox): an
-  opaque dark backing plate, bright state-colored border and centered solid
-  inner square using built-in high-contrast colors independent of cell
-  backgrounds and `SplitStyle`, with distinct normal / hovered / dragging
-  colors and border widths. Plain-text/`--dump` views
-  (`Buffer::set_vector_glyphs(false)`) draw the framed-square Unicode fallback
-  `▣` with explicit fixed foreground/background colors. Added
-  `grip_rect(&layout) -> Option<Rect>` and `hit_grip(&layout, event)`;
-  whole-cell grip hits (including fractional coordinates) drive hover, drag
-  and double-click reset with active drag capture until release.
-  `hit_divider` / `hit_divider_mouse` match the grip on overlay dividers (and
-  return false when the grip is disabled) while ordinary one-cell dividers are
-  unchanged. `handle_mouse_low_priority(area, event, content_claimed)` ignores
+  grip is a single ordinary `■` character — identical on native windows and
+  plain-text/`--dump` output, with no vector layer or multi-layer graphic —
+  drawn with an explicit fixed opaque background `#0F172A` and fixed
+  high-contrast foreground independent of cell backgrounds and `SplitStyle`
+  (`#CBD5E1` normal, `#56CCF2` hovered, `#FFD166` dragging; active states
+  bold), so it stays visible over any header fill/theme with clear state
+  highlights. Added `grip_rect(&layout) -> Option<Rect>` and
+  `hit_grip(&layout, event)`; whole-cell grip hits (including fractional
+  coordinates) drive hover, drag and double-click reset with active drag
+  capture until release. `hit_divider` / `hit_divider_mouse` match the grip
+  on overlay dividers (and return false when the grip is disabled) while
+  ordinary one-cell dividers are unchanged.
+  `handle_mouse_low_priority(area, event, content_claimed)` ignores
   `content_claimed` inside the grip so the explicit handle wins over header
   controls, keeps claimed-content priority outside the grip, and continues
   active drags regardless of claims.

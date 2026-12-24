@@ -224,11 +224,10 @@ pub struct Buffer {
     /// Framework window-controls rectangle in application-grid coordinates,
     /// set by the native window backend before `App::draw`.
     window_controls_rect: Option<Rect>,
-    /// Draw vector UI glyphs (checkbox/radio shapes and the split resize grip
-    /// icon) as native vector shapes (`true`, default) or emit their Unicode /
-    /// plain-text fallback characters into cells (`false`); only
-    /// `Buffer::set_vector_glyphs(false)` disables this for `--dump`/plain-text
-    /// output.
+    /// Draw control glyphs (checkbox/radio shapes) as native vector shapes
+    /// (`true`, default) or emit their Unicode fallback characters into cells
+    /// (`false`); only `Buffer::set_vector_glyphs(false)` disables this for
+    /// `--dump`/plain-text output.
     vector_glyphs: bool,
 }
 
@@ -256,10 +255,11 @@ impl Buffer {
     /// cells (`false`).
     ///
     /// The native window and off-screen Direct2D backends render vectors, so
-    /// the default keeps checkbox/radio shapes and the split grip icon crisp
-    /// at any DPI. Plain-text `--dump` buffers should call
-    /// `set_vector_glyphs(false)` so the Unicode fallback glyphs (`☐`/`☑`,
-    /// `○`/`◉`, `▣`) are emitted into cells.
+    /// the default keeps checkbox/radio shapes crisp at any DPI. Plain-text
+    /// `--dump` buffers should call `set_vector_glyphs(false)` so the Unicode
+    /// fallback glyphs (`☐`/`☑`, `○`/`◉`) are emitted into cells. (The split
+    /// resize grip is always a plain `■` character and does not depend on this
+    /// flag.)
     pub fn set_vector_glyphs(&mut self, enabled: bool) {
         self.vector_glyphs = enabled;
     }

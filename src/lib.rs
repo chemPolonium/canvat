@@ -51,11 +51,11 @@
 //!   zero-cell `.overlay_divider(true)` thin vector separators; the overlay
 //!   rule is display-only and `.resize_grip(true)` adds an opt-in 1×1-cell
 //!   top-right corner grip (first pane for horizontal splits, second pane for
-//!   vertical splits; fixed framed-square vector icon with `▣` plain-text
-//!   fallback) as its exclusive mouse handle, with
-//!   [`SplitState::grip_pointer_shape`] / [`pointer_shape`] / [`ResizeAxes`]
-//!   cursor helpers and an optional `MenuState`-backed right-click context
-//!   menu (`.grip_menu(...)`);
+//!   vertical splits; single `■` character with fixed high-contrast colors on
+//!   native and plain-text/`--dump` output) as its exclusive mouse handle,
+//!   with [`SplitState::grip_pointer_shape`] / [`pointer_shape`] /
+//!   [`ResizeAxes`] cursor helpers and an optional `MenuState`-backed
+//!   right-click context menu (`.grip_menu(...)`);
 //!   [`TooltipState`] hover-delayed, wrapped tooltips placed on the overlay
 //!   layer stack.
 //! * **Form fields & dialogs** — [`TextFieldState`] /

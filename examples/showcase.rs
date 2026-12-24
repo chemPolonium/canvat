@@ -5,13 +5,14 @@
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
 //!   with thin vector separators and a fixed 1×1-cell top-right corner grip
-//!   (framed vector square icon, `▣` plain-text fallback, whole-cell hit,
-//!   hover/drag/double-click reset, cursor via `grip_pointer_shape`). The rule
-//!   line itself is display-only; only the grip is interactive. The grip
-//!   always wins in `handle_mouse_low_priority`, while outside the grip
-//!   clickable content keeps priority and active drags stay captured.
-//!   Right-clicking a grip opens an optional `MenuState`-backed context menu
-//!   with host-handled actions (Reset / Minimize / Maximize / Close).
+//!   (single `■` character with fixed high-contrast fg/bg on native and
+//!   plain-text/`--dump` output, whole-cell hit, hover/drag/double-click reset,
+//!   cursor via `grip_pointer_shape`). The rule line itself is display-only;
+//!   only the grip is interactive. The grip always wins in
+//!   `handle_mouse_low_priority`, while outside the grip clickable content
+//!   keeps priority and active drags stay captured. Right-clicking a grip
+//!   opens an optional `MenuState`-backed context menu with host-handled
+//!   actions (Reset / Minimize / Maximize / Close).
 //! * `DropdownButton` with a custom-drawn trigger, full trigger rect click
 //!   handling, press-drag-release selection, long clamped popup and keyboard
 //!   navigation;
@@ -759,7 +760,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 方块图标", st(CYAN));
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 单字符 ■", st(CYAN));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
@@ -771,9 +772,15 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(TEXT),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  固定右上角；矢量方框+内实心方块。", st(MUTED));
+    view.print_clipped(
+        lx,
+        ly,
+        lw,
+        "  固定右上角；单个 ■（原生/--dump 同）。",
+        st(MUTED),
+    );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  固定高对比色；--dump 回退 ▣。", st(MUTED));
+    view.print_clipped(lx, ly, lw, "  固定底色/前景：悬停青、拖动琥珀。", st(MUTED));
     ly += 1;
     view.print_clipped(
         lx,
