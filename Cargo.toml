@@ -1,6 +1,6 @@
 [package]
 name = "canvat"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 description = "Alpha-stage tiny grid-first character GUI framework with Direct2D and vector regions"
 license = "MIT"

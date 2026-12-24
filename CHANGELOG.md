@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.12.0
 
 ### Added
 - **`CodeEditorState` multi-cursor, soft wrap and regex search**:
