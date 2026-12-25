@@ -7,6 +7,30 @@
 //! layers block the base UI, outside clicks and `Esc` dismiss layers according
 //! to their [`OverlayPolicy`], and closing a layer returns its saved
 //! `restore_focus` token so the application can restore keyboard focus.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Color, LayerStack, OverlaySpec, Rect, Style};
+//!
+//! let bounds = Rect::new(0, 0, 40, 10);
+//! let mut layers = LayerStack::<()>::new();
+//! let id = layers.open(bounds, OverlaySpec::modal((20, 5)), None);
+//! assert!(layers.has_modal());
+//! let popup = layers.get(id).unwrap().rect;
+//!
+//! let mut buf = Buffer::new(40, 10);
+//! let mut view = buf.view();
+//! layers.paint(&mut view, bounds, |layer, view| {
+//!     view.fill_char(
+//!         layer.rect,
+//!         ' ',
+//!         Style::new().bg(Color::hex(0x1B2233)),
+//!     );
+//! });
+//! assert_eq!(buf.cell(popup.x, popup.y).style.bg, Color::hex(0x1B2233));
+//! assert!(layers.close(id).is_some());
+//! ```
 
 use crate::app::{Key, MouseEvent, MouseKind};
 use crate::buffer::View;

@@ -4,6 +4,27 @@
 //! All of these are lightweight state + render helpers designed to sit on top
 //! of [`LayerStack`](crate::LayerStack) and [`PopupStyle`]; the application
 //! still owns layout and focus routing.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, PopupPlacement, Rect, SelectState, Theme};
+//!
+//! let theme = Theme::roxy();
+//! let mut select = SelectState::new(["Graphic", "Panel"]);
+//! select.set_focused(true);
+//! assert!(select.open());
+//!
+//! let field = Rect::new(0, 0, 18, 1);
+//! let bounds = Rect::new(0, 0, 24, 8);
+//! let popup = select.popup_layout(field, bounds, 6, PopupPlacement::Below, 0);
+//!
+//! let mut buf = Buffer::new(24, 8);
+//! let mut view = buf.view();
+//! select.render_field(&mut view, field, "Choose…", &theme.control);
+//! select.render_popup(&mut view, popup.rect, &theme.popup);
+//! assert!(select.is_open());
+//! ```
 
 use crate::app::{Key, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};

@@ -5,6 +5,22 @@
 //! against a caller-provided [`Rect`], and draws itself through [`View`]
 //! primitives using a shared [`ControlStyle`]. There is no retained widget
 //! tree; callers compose layout and focus order.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, ButtonState, Rect, Theme};
+//!
+//! let theme = Theme::roxy();
+//! let mut button = ButtonState::new();
+//! button.set_focused(true);
+//!
+//! let mut buf = Buffer::new(24, 3);
+//! let mut view = buf.view();
+//! let rect = Rect::new(2, 1, 12, 1);
+//! button.render(&mut view, rect, "Apply", &theme.control);
+//! assert_eq!(buf.cell(2, 1).style.bg, theme.control.focused.bg);
+//! ```
 
 use std::ops::Range;
 

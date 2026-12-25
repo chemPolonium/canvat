@@ -53,7 +53,7 @@ use crate::widgets::ControlStyle;
 /// buttons and selection rows), borders, text hierarchy, semantic colors and
 /// chart/data series colors. Every token is a plain [`Color`] (except
 /// `state_label`, which is a [`Style`]) so applications can compose them
-/// directly into [`Style`]s, vector [`Fill`](crate::Fill)s or palette lookups
+/// directly into [`Style`]s, vector [`Fill`]s or palette lookups
 /// for self-drawn panels and charts.
 ///
 /// Use the `*_style` helpers (for example [`ThemePalette::panel_style`],

@@ -6,6 +6,23 @@
 //! passed to `View` methods are relative to the view's top-left corner and
 //! are always clipped to the view, so drawing can never corrupt cells outside
 //! the region.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Color, Rect, Style};
+//!
+//! let mut buf = Buffer::new(20, 4);
+//! {
+//!     let mut view = buf.view();
+//!     let mut region = view.region(Rect::new(1, 1, 5, 1));
+//!     // Coordinates are local to the region and clipped to its bounds.
+//!     region.print(0, 0, "hello world", Style::new().fg(Color::hex(0xFF9F1C)).bold());
+//! }
+//! assert_eq!(buf.cell(1, 1).ch, 'h');
+//! assert_eq!(buf.cell(5, 1).ch, 'o');
+//! assert_eq!(buf.cell(6, 1).ch, ' '); // clipped at the region edge
+//! ```
 
 use crate::big_text::BigTextLayer;
 use crate::color::{Color, mix};

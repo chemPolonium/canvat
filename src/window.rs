@@ -125,6 +125,42 @@
 //! [`RenderOptions`], and with the `image` feature [`render_buffer_png`] /
 //! [`save_buffer_png`] encode and write PNG files. This is intended for
 //! screenshots and exports from headless/CLI contexts.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use canvat::{App, Color, Context, Event, Key, Style, View, WindowConfig, run_window_with};
+//!
+//! struct Demo {
+//!     ticks: u64,
+//! }
+//!
+//! impl App for Demo {
+//!     fn update(&mut self, ctx: &mut Context, event: Event) {
+//!         match event {
+//!             Event::Tick => {
+//!                 self.ticks += 1;
+//!                 ctx.repaint_handle().request_repaint();
+//!             }
+//!             Event::Key(key) if key.key == Key::Esc => ctx.quit(),
+//!             _ => {}
+//!         }
+//!     }
+//!
+//!     fn draw(&mut self, view: &mut View<'_>) {
+//!         view.fill_bg(view.rect(), Color::hex(0x0B0E14));
+//!         view.print(
+//!             1,
+//!             0,
+//!             &format!("Hello, canvat! ticks={}", self.ticks),
+//!             Style::new().fg(Color::hex(0x3DD68C)).bold(),
+//!         );
+//!     }
+//! }
+//!
+//! // In main():
+//! // run_window_with(Demo { ticks: 0 }, WindowConfig::new("Demo", 60, 16))?;
+//! ```
 
 use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{BTreeMap, HashMap};

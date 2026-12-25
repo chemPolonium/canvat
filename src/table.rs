@@ -11,6 +11,35 @@
 //! default header-only vertical column/edge rules (`vertical_lines`,
 //! `vertical_body_lines`, `vertical_line`) drawn on cell boundaries through
 //! the rule layer.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Rect, TableColumn, TableState, Theme};
+//!
+//! let columns = vec![
+//!     TableColumn::new("Symbol", 10),
+//!     TableColumn::new("Price", 10).right(),
+//! ];
+//! let mut table = TableState::new(columns);
+//! table.set_row_count(1_000);
+//! let style = Theme::roxy().table;
+//!
+//! let mut buf = Buffer::new(40, 8);
+//! let mut view = buf.view();
+//! let layout = table.layout(Rect::new(0, 0, 40, 8));
+//! table.render_rows(&mut view, &layout, &style);
+//! table.render_header(&mut view, &layout, &style);
+//! table.render_scrollbars(&mut view, &layout, &style);
+//!
+//! // Only visible rows are materialized; application draws each cell's text.
+//! for row in table.visible_rows() {
+//!     let rect = table.cell_rect(&layout, row, 0).unwrap();
+//!     view.print(rect.x + 1, rect.y, "SPX", style.row_style);
+//! }
+//! assert_eq!(table.visible_rows().count(), layout.body.h as usize);
+//! assert!(!layout.vbar.is_empty());
+//! ```
 
 use std::ops::Range;
 

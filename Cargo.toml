@@ -6,6 +6,7 @@ description = "Alpha-stage tiny grid-first character GUI framework with Direct2D
 license = "MIT"
 repository = "https://github.com/chemPolonium/canvat"
 homepage = "https://github.com/chemPolonium/canvat"
+documentation = "https://docs.rs/canvat"
 readme = "README.md"
 keywords = ["gui", "direct2d", "grid"]
 categories = ["gui"]
@@ -42,6 +43,9 @@ windows = { version = "0.58", optional = true, features = [
     "Win32_System_Com",
     "Win32_UI_Shell",
 ] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [profile.release]
 opt-level = 2

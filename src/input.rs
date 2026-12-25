@@ -18,6 +18,37 @@
 //! double-click selects a word, and [`TextInputState::index_at_point`] maps
 //! cell coordinates to cluster boundaries accounting for wrapping and
 //! scrolling.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Color, Rect, Style, TextInputOptions, TextInputState};
+//!
+//! let text = Style::new().fg(Color::hex(0x1B2233));
+//! let placeholder = Style::new().fg(Color::hex(0x8A93A6));
+//! let cursor = Style::new()
+//!     .fg(Color::hex(0xFFFFFF))
+//!     .bg(Color::hex(0x5D6BA8));
+//! let opts = TextInputOptions::default()
+//!     .styles(text, Style::new().reversed(), placeholder, cursor)
+//!     .background(Style::new().bg(Color::hex(0xF4F6FB)));
+//!
+//! let mut active = TextInputState::new().focused(true);
+//! let mut inactive = TextInputState::new().focused(false);
+//! active.insert("EngineSpeed");
+//! inactive.insert("VehicleSpeed");
+//!
+//! let mut buf = Buffer::new(24, 2);
+//! {
+//!     let mut view = buf.view();
+//!     active.render(&mut view, Rect::new(0, 0, 16, 1), 0, &opts);
+//!     inactive.render(&mut view, Rect::new(0, 1, 16, 1), 0, &opts);
+//! }
+//! // The focused input uses the configured cursor style and blinks; the
+//! // unfocused input automatically uses a static muted style instead.
+//! assert_eq!(buf.cell(11, 0).style, cursor);
+//! assert_ne!(buf.cell(12, 1).style, cursor);
+//! ```
 
 use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, char_width, text_width};

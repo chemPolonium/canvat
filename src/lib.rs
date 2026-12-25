@@ -252,6 +252,66 @@
 //! // The rule sits on a boundary, not in a cell.
 //! assert!(buf.horizontal_rule(2, 1).is_some());
 //! ```
+//!
+//! ## Minimal native window
+//!
+//! Enable the default `window` feature (Windows) and implement [`App`]. The
+//! backend supplies a whole-cell [`Context`] grid and a fresh [`View`] for each
+//! frame; all state and event handling stay in the application.
+//!
+//! ```no_run
+//! use canvat::{App, Color, Context, Event, Key, Style, View, WindowConfig, run_window_with};
+//!
+//! struct Demo {
+//!     ticks: u64,
+//! }
+//!
+//! impl App for Demo {
+//!     fn update(&mut self, ctx: &mut Context, event: Event) {
+//!         match event {
+//!             Event::Tick => {
+//!                 self.ticks += 1;
+//!                 ctx.repaint_handle().request_repaint();
+//!             }
+//!             Event::Key(key) if key.key == Key::Esc => ctx.quit(),
+//!             _ => {}
+//!         }
+//!     }
+//!
+//!     fn draw(&mut self, view: &mut View<'_>) {
+//!         view.fill_bg(view.rect(), Color::hex(0x0B0E14));
+//!         view.print(
+//!             1,
+//!             0,
+//!             &format!("Hello, canvat! ticks={}", self.ticks),
+//!             Style::new().fg(Color::hex(0x3DD68C)).bold(),
+//!         );
+//!     }
+//! }
+//!
+//! // In main():
+//! // run_window_with(Demo { ticks: 0 }, WindowConfig::new("Demo", 60, 16))?;
+//! ```
+//!
+//! ## Feature flags
+//!
+//! * `window` (default) — native Win32 Direct2D + DirectWrite window backend,
+//!   off-screen rendering, dialogs and Windows integration. The cross-platform
+//!   core and all buffer/state/widget primitives compile without it; on
+//!   non-Windows targets the Windows-only modules are compiled out.
+//!   Use `default-features = false` for a zero-dependency core.
+//! * `image` — PNG / JPEG / GIF decoding and PNG encoding for [`Image`] via the
+//!   optional `image` crate. Procedural/raw RGBA [`Image`]s always work.
+//!
+//! ## Examples
+//!
+//! The repository ships runnable demos: `showcase` (tables, splits, overlays,
+//! themes), `widgets` (controls + focus), `input` (text input, CJK and IME),
+//! `editor` (code editor), `bloomberg` (dense market dashboard), `bilingual`
+//! (CJK/Latin typesetting), `vector_bar` and `export_png` (off-screen PNG
+//! export). Run one with `cargo run --example showcase`.
+
+#![warn(missing_docs)]
 
 pub mod vector;
 

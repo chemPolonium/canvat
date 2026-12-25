@@ -16,6 +16,25 @@
 //! the optional `image` feature ([`Image::open`], [`Image::decode`],
 //! [`Image::encode_png`], [`Image::save_png`]). [`Image::to_rgba`] always
 //! exposes raw non-premultiplied RGBA bytes.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Image, ImageOptions, Rect};
+//!
+//! let image = Image::from_fn(2, 2, |x, y| {
+//!     if x == y {
+//!         [255, 160, 60, 255]
+//!     } else {
+//!         [20, 30, 50, 255]
+//!     }
+//! });
+//!
+//! let mut buf = Buffer::new(6, 3);
+//! let mut view = buf.view();
+//! view.image(Rect::new(1, 1, 4, 2), &image, ImageOptions::default());
+//! assert_ne!(buf.cell(1, 1).ch, ' ');
+//! ```
 
 use crate::buffer::View;
 use crate::color::Color;

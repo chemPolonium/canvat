@@ -5,6 +5,27 @@
 //! [`NumericFieldState`] adds numeric input filtering (or load-time
 //! validation), min/max bounds, step increment/decrement, and live invalid
 //! value highlighting with an error message.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Rect, TextFieldState, Theme};
+//!
+//! let style = Theme::roxy().field;
+//! let mut field = TextFieldState::with_text("probe")
+//!     .label("Name")
+//!     .placeholder("type…");
+//!
+//! let mut buf = Buffer::new(24, 3);
+//! let mut view = buf.view();
+//! let layout = field.render(&mut view, Rect::new(0, 0, 24, 3), 0, &style);
+//! assert_eq!(buf.cell(layout.input.x, layout.input.y).ch, 'p');
+//!
+//! // Enabled but unfocused fields draw the automatic static muted caret;
+//! // calling `field.set_focused(true)` switches to the blinking cursor.
+//! field.set_focused(true);
+//! assert!(field.is_focused());
+//! ```
 
 use std::fmt;
 

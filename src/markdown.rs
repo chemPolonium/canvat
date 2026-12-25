@@ -12,6 +12,23 @@
 //! [`LinkRegion`] rectangles in [`MarkdownLayout::links`] (with
 //! [`MarkdownLayout::link_at`] hit testing); opening or copying the destination
 //! stays an application concern.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, MarkdownStyle, Rect, render_markdown};
+//!
+//! let mut buf = Buffer::new(40, 6);
+//! let mut view = buf.view();
+//! let layout = render_markdown(
+//!     &mut view,
+//!     Rect::new(0, 0, 40, 6),
+//!     "# Title\n\nSome **bold** and [a link](https://example.com).",
+//!     &MarkdownStyle::default(),
+//! );
+//! assert_eq!(buf.cell(0, 0).ch, 'T');
+//! assert_eq!(layout.links[0].destination, "https://example.com");
+//! ```
 
 use crate::buffer::{View, char_width, text_width};
 use crate::color::Color;

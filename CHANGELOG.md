@@ -6,6 +6,15 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **Documentation & docs.rs metadata**: `Cargo.toml` now declares
+  `documentation = "https://docs.rs/canvat"` and
+  `[package.metadata.docs.rs] all-features = true`; `src/lib.rs` enables
+  `#![warn(missing_docs)]`, adds a minimal native-window example, feature-flag
+  guide and examples overview; added tested `# Example` doctests to the main
+  modules (`buffer`, `app`, `window`, `input`, `field`, `table`, `controls`,
+  `widgets`, `scrollbar`, `overlay`, `markdown`, `image`) and fixed the
+  remaining rustdoc intra-doc warnings. `RUSTDOCFLAGS="-D warnings" cargo doc
+  --no-deps --all-features` is clean and doctests now cover 25 examples.
 - **TextInputState focus state and static muted unfocused cursor**:
   `TextInputState` gains `set_focused(bool)`, `is_focused()` and builder
   `focused(bool)` (`TextInputState::new()` remains focused by default;

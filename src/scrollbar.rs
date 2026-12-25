@@ -21,6 +21,26 @@
 //! [`ThemePalette::scrollbar_style`](crate::ThemePalette::scrollbar_style)
 //! (opaque page-background track, faint 40%-opaque muted/dim thumb,
 //! theme-border outline).
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Rect, ScrollState, Theme};
+//!
+//! let theme = Theme::roxy();
+//! let style = theme.scrollbar_style(); // opaque track, faint 40% thumb, border
+//!
+//! let mut scroll = ScrollState::with_len(40);
+//! scroll.set_viewport(4);
+//! scroll.scroll_to(10);
+//!
+//! let mut buf = Buffer::new(8, 4);
+//! {
+//!     let mut view = buf.view();
+//!     scroll.draw_scrollbar(&mut view, Rect::new(7, 0, 1, 4), &style);
+//! }
+//! assert_eq!(buf.vectors().len(), 1);
+//! ```
 
 use crate::bar::{BarOrientation, BarStyle};
 use crate::buffer::View;

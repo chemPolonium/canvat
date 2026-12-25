@@ -1,5 +1,31 @@
 //! Application model: backend-independent events, the `App` trait and shared
 //! runtime types.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use canvat::{App, Context, Event, Key, Style, View};
+//!
+//! struct Counter {
+//!     count: u32,
+//! }
+//!
+//! impl App for Counter {
+//!     fn update(&mut self, ctx: &mut Context, event: Event) {
+//!         match event {
+//!             Event::Tick => self.count += 1,
+//!             Event::Key(key) if key.key == Key::Esc => ctx.quit(),
+//!             _ => {}
+//!         }
+//!     }
+//!
+//!     fn draw(&mut self, view: &mut View<'_>) {
+//!         view.print(0, 0, &format!("ticks: {}", self.count), Style::new());
+//!     }
+//! }
+//!
+//! // Run with `canvat::run_window_with(Counter { count: 0 }, config)`.
+//! ```
 
 use std::collections::BTreeMap;
 use std::fmt;

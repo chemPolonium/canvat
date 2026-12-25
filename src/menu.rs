@@ -921,7 +921,7 @@ impl DropdownButton {
     ///   is not treated as drag selection.
     /// * Once a `Drag(Left)` leaves the trigger rectangle, the press becomes an
     ///   explicit drag. Releasing over any enabled visible popup item
-    ///   ([`DropdownOutcome::Activate(index)`]) — including an item in a
+    ///   ([`DropdownOutcome::Activate`]`(index)`) — including an item in a
     ///   clamped popup that overlaps the trigger rectangle, even after
     ///   dragging away and back — activates it. Releasing outside the popup
     ///   after dragging cancels ([`DropdownOutcome::Close`]), including over
