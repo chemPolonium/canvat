@@ -29,16 +29,40 @@ are allowed and expected between releases.
   gutter, active line/gutter, current-line number, selection, cursor, debug/
   issue lines, breakpoint, fold markers/placeholder, search highlights,
   completion popup/signature/detail, diagnostic error and all syntax category
-  colors directly from `Theme::palette` / `ThemePalette`. `dark()` and
-  `light()` (on both types) are convenience wrappers for the corresponding
-  `Theme::dark()` / `Theme::light()` derivation, so custom palette overrides
-  automatically propagate and neither preset keeps a separate hardcoded color
-  set. Primary states (cursor, selected popup row, current search match) pick
-  the higher-contrast palette foreground against `palette.primary` to keep
-  WCAG AA in both themes; syntax uses `accent` only when it remains AA-readable
-  on every editor surface and otherwise falls back to `text` (the light Clay
-  accent is a small non-text accent, so light syntax uses Ink). Error/popup/
-  selection/syntax tokens follow the same semantic rules as the theme.
+  colors directly from `Theme::palette` / `ThemePalette`. `dark()` / `orange()` /
+  `roxy()` (and matching `SyntaxStyles` methods) are convenience wrappers for
+  the corresponding `Theme::dark()` / `Theme::orange()` / `Theme::roxy()`
+  derivation, so custom palette overrides automatically propagate and no
+  preset keeps a separate hardcoded color set. Primary states (cursor,
+  selected popup row, current search match) pick the higher-contrast palette
+  foreground against `palette.primary` to keep WCAG AA across dark, Orange and
+  Roxy; syntax uses `accent` only when it remains AA-readable on every editor
+  surface and otherwise falls back to `text` (Orange Clay and Roxy periwinkle
+  are small accents, so tinted/selection backgrounds use readable Ink). Error/
+  popup/selection/syntax tokens follow the same semantic rules as the theme.
+
+- **Roxy theme preset**: `Theme::roxy()` / `ThemePalette::roxy()` add a
+  restrained, low-saturation periwinkle-blue light preset inspired by Roxy's
+  soft violet-blue hair, muted blue eyes, white blouse, cool pale collar and
+  dark ribbons. It uses `#F4F6FB` mist page, `#FFFFFF` raised cards/inputs/
+  popups, `#E9EDF6`/`#EDF0F7`/`#DDE3F0` cool neutral surfaces, `#C9D2E5`
+  periwinkle selection, borders `#B9C3D6`/`#D8DEEA`, `#1B2233`/`#121826` ink
+  text, deep desaturated navy `#1E2840` primary buttons with pale `#F4F6FB`
+  text, soft periwinkle `#5D6BA8` accents (`accent_hover #4E5C93`,
+  `accent_focus #56649E`, `accent_bg #DCE2F3`), readable muted `#4E586C`
+  (slightly refined from suggested `#5B657A` so secondary/disabled/placeholder
+  text stays AA on `#C9D2E5` and semantic tints), decorative-only `#8A93A6`,
+  and restrained warning `#9A6A45`/error `#A84E55`/success `#557D6E`/info
+  `#5878A8` over soft `#F1DED1`/`#F2D9DC`/`#D5E5DF`/`#D8E1F2` tints. Its
+  eight-color series (`#4C6FA8`, `#5C8874`, `#A07A45`, `#A8545B`, `#7A6CA8`,
+  `#4F8996`, `#9A6289`, `#5A6477`) keeps >=3:1 contrast on White rows and
+  OKLab spacing >=0.05. `CodeEditorStyle::roxy()` / `SyntaxStyles::roxy()` and
+  `from_theme(&Theme::roxy())` derive editor colors (periwinkle accent falls
+  back to readable Ink for syntax where tint/selection backgrounds need AA).
+  Added tests for exact Roxy tokens, low-saturation OKLab chroma, allowed-color
+  membership, disabled/placeholder/button/tooltip/popup/field/Markdown/editor
+  AA readability, restrained primary/focus styling, semantic distinctions,
+  series spacing/contrast and editor derivation.
 
 - **Language-driven Enter/newline hook**: `CodeLanguage` gains an optional
   `newline_edit(&self, text: &str, caret: usize, tab_width: u16) ->
@@ -59,7 +83,14 @@ are allowed and expected between releases.
   multi-cursor fallback.
 
 ### Changed
-- **Actual Claude/Anthropic `Theme::light()` / `ThemePalette::light()`**
+- **Light theme renamed to Orange (breaking, alpha)**: removed
+  `Theme::light()` / `ThemePalette::light()` and the matching
+  `CodeEditorStyle::light()` / `SyntaxStyles::light()` wrappers with no
+  compatibility aliases; all in-repo callers, examples, tests and docs now use
+  `Theme::orange()` / `ThemePalette::orange()` / `CodeEditorStyle::orange()` /
+  `SyntaxStyles::orange()`. `Theme::default()` and `ThemePalette::default()`
+  remain dark, and the new `roxy()` wrappers sit alongside `orange()` / `dark()`.
+- **Actual Claude/Anthropic `Theme::orange()` / `ThemePalette::orange()`**
   (reworked from the earlier off-palette approximation): the light preset now
   uses measured Claude UI colors — Ivory `#FAF9F5` page, White `#FFFFFF`
   raised cards/inputs/popups/tooltips, Cream `#F5F4ED`, Parchment `#F0EEE6`,
@@ -73,25 +104,25 @@ are allowed and expected between releases.
   `#2C84DB`, and approved pastels `#EBC9B7`/`#BCD1CA`/`#CBCADB`/`#827DBD`/
   `#629987` provide gentle semantic/state tints. `ThemePalette` gains public
   `accent_hover` and `accent_focus` tokens alongside `primary`/`secondary`.
-  `Theme::light()`'s controls use Ink + Ivory primary buttons, small Clay
+  `Theme::orange()`'s controls use Ink + Ivory primary buttons, small Clay
   hover/focus accents with Ink text and readable Parchment + `#5E5D59`
   disabled styles (no `DIM` modifier); tables, trees, dialogs, tooltips,
   fields, popups, markdown and dropdown/select rows all use readable text
   pairs on their actual backgrounds, with links/selected cells using Ink
   rather than low-contrast Clay text. `CodeEditorStyle::from_theme` /
-  `SyntaxStyles::from_theme` (and `light()`/`dark()` wrappers) automatically
-  follow the new light palette: Ivory editor background, White gutter/active/
+  `SyntaxStyles::from_theme` (and `dark()`/`orange()`/`roxy()` wrappers)
+  automatically follow the selected palette: Ivory editor background, White gutter/active/
   popup surfaces, Parchment active gutter/debug line, Sand selection, pastel
   `#EBC9B7` search match/error line, Ink primary cursor/current selection and
-  Ink syntax text (Clay falls back to Ink because it is not AA as light text),
-  with Error `#BF4D43` only for the breakpoint marker. Light series/state-series
+  Ink syntax text (Clay falls back to Ink because it is not AA on light fills),
+  with Error `#BF4D43` only for the breakpoint marker. Orange series/state-series
   stay within the measured Claude color set, are perceptually spaced, and
   chart series keep >=3:1 contrast against White table rows. Added tests assert
   exact palette values, allowed-color membership, AA contrast for body/muted/
   disabled/placeholder/button/tooltip/popup/editor/syntax text, rendered
   disabled button colors, flat Clay usage (no orange primary fill), muted
   Olive success (no neon green), surface separation suited to Claude's subtle
-  neutrals, and dark/light editor derivation/custom palette propagation. The
+  neutrals, and dark/Orange/Roxy editor derivation/custom palette propagation. The
   dark preset palette remains unchanged and `Theme::default()` stays dark.
 
 ### Fixed
@@ -99,12 +130,12 @@ are allowed and expected between releases.
   gains a public `selected_detail: Style` field (default reversed + italic to
   match the default reversed selected style), and `CompletionPopupState::render`
   now uses it instead of the unselected `detail` style when drawing detail text
-  on the selected row. This fixes light-theme selected rows where Ink
+  on the selected row. This fixes Orange light-theme selected rows where Ink
   `#141413` background + Ivory label previously rendered the detail in
   `p.muted` `#5E5D59` (near-invisible on the dark selection background).
   `CodeEditorStyle` gains a palette-derived `popup_selected_detail` field
-  (`Parchment #F0EEE6` on Ink in light, AA 15.87:1; dark navy `#162234` on
-  cyan in dark, AA 8.68:1) distinct from both the selected label foreground
+  (`Parchment #F0EEE6` on Ink in Orange, AA 15.87:1; `#EDF0F7` on navy
+  `#1E2840` in Roxy, AA 12.85:1; `#162234` on cyan in dark, AA 8.68:1) distinct from both the selected label foreground
   and the unselected `popup_detail`, wired through
   `editor_completion_popup_style`; unselected detail stays readable via
   `popup_detail` on the popup surface. Added offscreen `Buffer` regression
@@ -445,7 +476,7 @@ are allowed and expected between releases.
   while data-body vertical rules are drawn by `render_rows` /
   `render_vertical_lines` only when `vertical_body_lines` is explicitly set
   to `true` (behind `vertical_lines`). Default table body has no vertical
-  rules. `Theme::dark()` / `Theme::light()` keep `vertical_lines: true`,
+  rules. `Theme::dark()` / `Theme::orange()` keep `vertical_lines: true`,
   `vertical_body_lines: false`, `vertical_line: Line::thin(p.border_soft)`.
   Rules still use the boundary-rule layer (`View::vline`), never occupy cells,
   and preserve column widths/text positions, fixed columns, horizontal-scroll
@@ -478,7 +509,7 @@ are allowed and expected between releases.
 ### Added
 - **Table vertical column rules**: `TableStyle` gains `vertical_lines: bool`
   (default `true`) and `vertical_line: Line` (default
-  `Line::thin(Color::Reset)`; `Theme::dark()` / `Theme::light()` use
+  `Line::thin(Color::Reset)`; `Theme::dark()` / `Theme::orange()` use
   `Line::thin(palette.border_soft)`). `TableState::render_vertical_lines`
   draws the left/right table edges and every visible column boundary on cell
   boundaries through the boundary-rule layer (`View::vline`), spanning the
@@ -588,7 +619,7 @@ are allowed and expected between releases.
   `success_bg`, `info`, `info_bg`) and data/chart tokens (`chart_grid`,
   `series: [Color; 8]`, `state_series: [Color; 8]`, `state_bg`,
   `state_neutral`, `state_label: Style`). `ThemePalette::dark()` /
-  `ThemePalette::light()` provide the raw palettes; style helpers
+  `ThemePalette::orange()` provide the raw palettes; style helpers
   (`surface`, `background_style`, `status_bar_style`, `panel_style`,
   `panel_alt_style`, `header_style`, `input_style`, `popup_style`,
   `table_row_style`, `table_alt_style`, `button_style`,
@@ -597,7 +628,7 @@ are allowed and expected between releases.
 
 ### Changed
 - **All `Theme` framework styles derive from `ThemePalette`**:
-  `Theme::dark()` / `Theme::light()` build `control`, `table`, `dialog`,
+  `Theme::dark()` / `Theme::orange()` build `control`, `table`, `dialog`,
   `tooltip`, `field`, `popup`, `backdrop` and `markdown` from the same raw
   tokens. Light/dark buttons now use a distinct `palette.button` surface with
   clear contrast against `panel` / table rows (light buttons are no longer
@@ -655,7 +686,7 @@ are allowed and expected between releases.
   scrollbar lane), with `selected_row_style` taking precedence over the stripe;
   `TableState::row_style_for` resolves the per-row style and `cell_style`
   carries the stripe background for custom cell renderers. `Theme::dark` /
-  `Theme::light` include matching stripe presets; `examples/p1.rs` and
+  `Theme::orange` include matching stripe presets; `examples/p1.rs` and
   `examples/roxy_like.rs` use `render_rows` instead of hand-written row fills.
 - **Pixel-positioned text layers** (`text_layer.rs`): `TextLayer`,
   `TextLayerOptions` (device-pixel `size`, `bold`, `Align`, optional
@@ -763,7 +794,7 @@ are allowed and expected between releases.
 ## v0.4.0
 
 ### Added
-- **Theme presets** (`theme.rs`): `Theme::dark()` / `Theme::light()` bundle
+- **Theme presets** (`theme.rs`): `Theme::dark()` / `Theme::orange()` bundle
   high-contrast light/dark `ControlStyle`, `TableStyle`, `DialogStyle`,
   `TooltipStyle`, `FieldStyle` and `PopupStyle` presets; `Theme::default()`
   is the dark preset. Tooltip presets keep normal-weight text.

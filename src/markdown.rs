@@ -6,7 +6,7 @@
 //! using existing [`crate::text`] wrapping rules (CJK/Latin line breaking,
 //! whitespace handling, combining clusters). [`MarkdownStyle`] controls the
 //! visual format of headings, links, code and other elements;
-//! [`Theme`](crate::Theme) ships matching dark/light presets.
+//! [`Theme`](crate::Theme) ships matching dark, Orange and Roxy presets.
 //!
 //! Links are rendered with [`MarkdownStyle::link`] and reported as clickable
 //! [`LinkRegion`] rectangles in [`MarkdownLayout::links`] (with

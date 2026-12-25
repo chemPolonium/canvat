@@ -21,9 +21,10 @@
 //! Editor styling is theme-derived: [`CodeEditorStyle::from_theme`] and
 //! [`CodeEditorStyle::from_palette`] map every surface, overlay, popup and
 //! syntax style from the active [`ThemePalette`], while
-//! [`CodeEditorStyle::dark`] / [`CodeEditorStyle::light`] are convenience
-//! wrappers for [`Theme::dark`] / [`Theme::light`]. Both presets therefore stay
-//! coherent with theme chrome and custom palette overrides.
+//! [`CodeEditorStyle::dark`] / [`CodeEditorStyle::orange`] /
+//! [`CodeEditorStyle::roxy`] are convenience wrappers for [`Theme::dark`] /
+//! [`Theme::orange`] / [`Theme::roxy`]. All presets therefore stay coherent
+//! with theme chrome and custom palette overrides.
 //!
 //! Coordinates:
 //! * Editing ranges/cursors are Unicode scalar (`char`) indices, matching
@@ -40,7 +41,7 @@
 //!
 //! let mut editor = CodeEditorState::with_text("on start {\n    print(1);\n}\n");
 //! let lang = SimpleLanguage::new(["on", "start", "print"]).with_name("rxcan");
-//! let theme = Theme::light();
+//! let theme = Theme::orange(); // or Theme::roxy(), Theme::dark()
 //! let style = CodeEditorStyle::from_theme(&theme);
 //! // In `App::draw(view)`:
 //! // editor.render(view, Rect::new(0, 0, 80, 24), &lang, &style, ticks);
@@ -226,8 +227,8 @@ impl SyntaxSpan {
 ///
 /// Derive from a theme with [`SyntaxStyles::from_theme`] /
 /// [`SyntaxStyles::from_palette`] so syntax colors follow the active palette;
-/// [`SyntaxStyles::dark`] and [`SyntaxStyles::light`] are convenience wrappers
-/// for the dark/light presets.
+/// [`SyntaxStyles::dark`], [`SyntaxStyles::orange`] and
+/// [`SyntaxStyles::roxy`] are convenience wrappers for the presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyntaxStyles {
     /// Comments.
@@ -261,8 +262,9 @@ impl SyntaxStyles {
     /// editor page/surface/highlight backgrounds: [`ThemePalette::text`] for
     /// ordinary tokens and [`ThemePalette::accent`] for emphasized/special
     /// categories when it stays AA-readable on every surface, otherwise
-    /// falling back to [`ThemePalette::text`] (the light Clay accent is a
-    /// small non-text accent, so light syntax uses Ink/readable text). Semantic
+    /// falling back to [`ThemePalette::text`] (light small accents such as
+    /// Orange Clay and Roxy periwinkle fall back to readable Ink where they do
+    /// not meet AA on every editor surface). Semantic
     /// colors (warning/error/success/info) are never used for non-semantic
     /// syntax decoration.
     pub fn from_palette(p: &ThemePalette) -> Self {
@@ -292,9 +294,14 @@ impl SyntaxStyles {
         Self::from_theme(&Theme::dark())
     }
 
-    /// Light syntax palette derived from [`Theme::light`].
-    pub fn light() -> Self {
-        Self::from_theme(&Theme::light())
+    /// Orange syntax palette derived from [`Theme::orange`].
+    pub fn orange() -> Self {
+        Self::from_theme(&Theme::orange())
+    }
+
+    /// Roxy syntax palette derived from [`Theme::roxy`].
+    pub fn roxy() -> Self {
+        Self::from_theme(&Theme::roxy())
     }
 
     /// Style for a syntax category.
@@ -320,9 +327,9 @@ impl SyntaxStyles {
 /// Build it with [`CodeEditorStyle::from_theme`] or
 /// [`CodeEditorStyle::from_palette`] so every surface, text, selection,
 /// cursor, popup, diagnostic and syntax color is derived from the active
-/// [`ThemePalette`]. [`CodeEditorStyle::dark`] and
-/// [`CodeEditorStyle::light`] are convenience wrappers for [`Theme::dark`] and
-/// [`Theme::light`].
+/// [`ThemePalette`]. [`CodeEditorStyle::dark`], [`CodeEditorStyle::orange`]
+/// and [`CodeEditorStyle::roxy`] are convenience wrappers for [`Theme::dark`],
+/// [`Theme::orange`] and [`Theme::roxy`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeEditorStyle {
     /// Editor background and default text style.
@@ -397,7 +404,8 @@ fn contrast_ratio(a: Color, b: Color) -> f64 {
 /// Accent ink for syntax categories: use [`ThemePalette::accent`] only if it
 /// keeps WCAG AA contrast on every editor background, otherwise fall back to
 /// [`ThemePalette::text`]. This keeps the dark cyan syntax accent while the
-/// light Clay accent (small accent only) falls back to readable Ink.
+/// light Orange Clay and Roxy periwinkle accents (small accents only) fall
+/// back to readable Ink.
 fn syntax_accent(p: &ThemePalette) -> Color {
     let surfaces = [
         p.background,
@@ -419,8 +427,9 @@ fn syntax_accent(p: &ThemePalette) -> Color {
 
 /// Foreground for primary-colored fills (cursor, selected popup row, current
 /// search match): pick the palette text or page background whichever contrasts
-/// more with [`ThemePalette::primary`]. For the light Ink primary this selects
-/// Ivory page text; for the dark cyan primary it selects the dark page.
+/// more with [`ThemePalette::primary`]. For the Orange Ink and Roxy deep-navy
+/// primaries this selects pale page text; for the dark cyan primary it selects
+/// the dark page.
 fn on_primary(p: &ThemePalette) -> Color {
     if contrast_ratio(p.text, p.primary) >= contrast_ratio(p.background, p.primary) {
         p.text
@@ -434,11 +443,11 @@ impl CodeEditorStyle {
     ///
     /// Every editor surface, overlay, popup and syntax color is mapped from
     /// [`ThemePalette`] so custom palette overrides automatically propagate to
-    /// the editor and the light Claude/Anthropic palette stays within its
-    /// color system with WCAG AA text contrast. Primary actions/active states
+    /// the editor and the Orange/Roxy light palettes stay within their
+    /// color systems with WCAG AA text contrast. Primary actions/active states
     /// (cursor, selected popup item, current search match) use
-    /// [`ThemePalette::primary`] with a contrast-selected foreground (light
-    /// Ink primary gets Ivory text); the error line uses
+    /// [`ThemePalette::primary`] with a contrast-selected foreground (Orange
+    /// Ink and Roxy deep navy get pale page text); the error line uses
     /// [`ThemePalette::error_bg`] and the breakpoint uses
     /// [`ThemePalette::error`] semantically.
     pub fn from_palette(p: &ThemePalette) -> Self {
@@ -462,9 +471,10 @@ impl CodeEditorStyle {
             search_match_current: Style::new().fg(primary_fg).bg(p.primary).bold(),
             popup: Style::new().fg(p.text).bg(p.popup),
             popup_selected: Style::new().fg(primary_fg).bg(p.primary).bold(),
-            // Secondary tone on primary: Parchment #F0EEE6 on Ink (light,
-            // AA 15.87) / dark navy on cyan (dark, AA 8.68), distinct from the
-            // selected label fg while staying comfortably readable.
+            // Secondary tone on primary: Orange Parchment #F0EEE6 on Ink
+            // (AA 15.87), Roxy #EDF0F7 on navy #1E2840 (AA 12.85), and dark
+            // navy on cyan (AA 8.68), distinct from the selected label while
+            // staying comfortably readable.
             popup_selected_detail: Style::new().fg(p.panel_alt).bg(p.primary).italic(),
             popup_detail: Style::new().fg(p.muted),
             signature: Style::new().fg(p.text).bg(p.popup),
@@ -483,9 +493,14 @@ impl CodeEditorStyle {
         Self::from_theme(&Theme::dark())
     }
 
-    /// Light editor palette derived from [`Theme::light`].
-    pub fn light() -> Self {
-        Self::from_theme(&Theme::light())
+    /// Orange editor palette derived from [`Theme::orange`].
+    pub fn orange() -> Self {
+        Self::from_theme(&Theme::orange())
+    }
+
+    /// Roxy editor palette derived from [`Theme::roxy`].
+    pub fn roxy() -> Self {
+        Self::from_theme(&Theme::roxy())
     }
 }
 
@@ -6880,7 +6895,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_popup_selected_detail_is_aa_readable_in_both_themes() {
+    fn completion_popup_selected_detail_is_aa_readable_across_themes() {
         fn contrast(a: crate::color::Color, b: crate::color::Color) -> f64 {
             let lum = |c: crate::color::Color| {
                 let (r, g, b) = c.resolve((0, 0, 0));
@@ -6900,7 +6915,11 @@ mod tests {
 
         let lang = TestLanguage;
         let rect = Rect::new(0, 0, 40, 8);
-        for theme in [crate::Theme::light(), crate::Theme::dark()] {
+        for theme in [
+            crate::Theme::orange(),
+            crate::Theme::roxy(),
+            crate::Theme::dark(),
+        ] {
             let p = theme.palette;
             let style = CodeEditorStyle::from_theme(&theme);
             let mut editor = CodeEditorState::with_text("");

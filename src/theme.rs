@@ -1,4 +1,5 @@
-//! High-contrast dark and actual Claude/Anthropic warm paper light theme presets.
+//! High-contrast dark, Orange (Claude/Anthropic warm paper) and Roxy
+//! (restrained periwinkle-blue) light theme presets.
 //!
 //! [`Theme`] bundles matching [`ControlStyle`], [`TableStyle`],
 //! [`DialogStyle`], [`TooltipStyle`], [`FieldStyle`] and [`PopupStyle`]
@@ -14,7 +15,7 @@
 //! ```
 //! use canvat::{Style, Theme};
 //!
-//! let theme = Theme::light();
+//! let theme = Theme::orange(); // or Theme::roxy(), Theme::dark()
 //! let p = theme.palette;
 //!
 //! // Framework styles are ready to use:
@@ -127,7 +128,7 @@ pub struct ThemePalette {
     /// Entries are ordered by hue family (blue, green, yellow, red, purple,
     /// cyan, pink/magenta, neutral) and spaced in perceptual OKLab color for
     /// clear line/series discrimination. Dark-theme colors are brighter and
-    /// light-theme colors darker so every entry keeps strong contrast against
+    /// light-preset (Orange/Roxy) colors darker so every entry keeps strong contrast against
     /// [`ThemePalette::table_row`].
     pub series: [Color; 8],
     /// Eight-color state-series palette (run/sim/status lanes).
@@ -208,7 +209,7 @@ impl ThemePalette {
         }
     }
 
-    /// Actual Claude/Anthropic warm paper light palette.
+    /// Orange: actual Claude/Anthropic warm paper light palette.
     ///
     /// Uses measured Claude UI colors: Ink/Charcoal `#141413` body text and
     /// primary-action surface with Ivory `#FAF9F5` page/button text, White
@@ -221,7 +222,7 @@ impl ThemePalette {
     /// muted Olive `#788C5D` success (no bright neon green), Sky `#6A9BCC`
     /// info, Error `#BF4D43`, switch blue `#2C84DB` and the listed soft
     /// pastels for gentle semantic tints.
-    pub const fn light() -> Self {
+    pub const fn orange() -> Self {
         Self {
             background: Color::rgb(250, 249, 245),    // #FAF9F5 Ivory page
             status_bar: Color::rgb(245, 244, 237),    // #F5F4ED Cream
@@ -281,6 +282,80 @@ impl ThemePalette {
         }
     }
 
+    /// Roxy: restrained, low-saturation periwinkle-blue light palette
+    /// inspired by Roxy's soft violet-blue hair, muted eyes, white blouse,
+    /// cool collar and dark ribbons.
+    ///
+    /// Keeps the readability-first neutral hierarchy of the Orange preset in a
+    /// cool palette: `#F4F6FB` mist page, `#FFFFFF` raised cards/inputs/popups,
+    /// `#E9EDF6`/`#EDF0F7`/`#DDE3F0` cool neutral surfaces, `#C9D2E5` soft
+    /// periwinkle selection fill, `#1B2233`/`#121826` ink text and deep
+    /// desaturated navy `#1E2840` primary buttons with pale `#F4F6FB` text.
+    /// Periwinkle `#5D6BA8` (hover `#4E5C93`, focus `#56649E`, tint `#DCE2F3`)
+    /// is a restrained accent/focus color, never a loud saturated fill.
+    /// Muted text is refined to `#4E586C` (from the suggested `#5B657A`) so
+    /// secondary/disabled/placeholder text stays WCAG AA on `#C9D2E5`
+    /// selection and semantic tints; `#8A93A6` remains decorative-only.
+    pub const fn roxy() -> Self {
+        Self {
+            background: Color::rgb(244, 246, 251),    // #F4F6FB mist page
+            status_bar: Color::rgb(233, 237, 246),    // #E9EDF6 cool status surface
+            panel: Color::rgb(255, 255, 255),         // #FFFFFF white blouse/card
+            panel_alt: Color::rgb(237, 240, 247),     // #EDF0F7 pale collar surface
+            header: Color::rgb(221, 227, 240),        // #DDE3F0 cool header
+            input: Color::rgb(255, 255, 255),         // #FFFFFF white input
+            popup: Color::rgb(255, 255, 255),         // #FFFFFF white popup
+            table_row: Color::rgb(255, 255, 255),     // #FFFFFF white row
+            table_alt: Color::rgb(244, 246, 251),     // #F4F6FB mist stripe
+            button: Color::rgb(221, 227, 240),        // #DDE3F0 neutral secondary button
+            selection_row: Color::rgb(201, 210, 229), // #C9D2E5 periwinkle selection
+            border: Color::rgb(185, 195, 214),        // #B9C3D6 cool border
+            border_soft: Color::rgb(216, 222, 234),   // #D8DEEA soft border
+            text: Color::rgb(27, 34, 51),             // #1B2233 ink text
+            strong: Color::rgb(18, 24, 38),           // #121826 deep ink
+            muted: Color::rgb(78, 88, 108),           // #4E586C readable muted (AA on selection)
+            dim: Color::rgb(138, 147, 166),           // #8A93A6 subtle (decorative only)
+            accent: Color::rgb(93, 107, 168),         // #5D6BA8 soft periwinkle accent
+            accent_hover: Color::rgb(78, 92, 147),    // #4E5C93 periwinkle hover
+            accent_focus: Color::rgb(86, 100, 158),   // #56649E periwinkle focus
+            accent_bg: Color::rgb(220, 226, 243),     // #DCE2F3 pale periwinkle tint
+            primary: Color::rgb(30, 40, 64),          // #1E2840 deep desaturated navy
+            secondary: Color::rgb(221, 227, 240),     // #DDE3F0 cool secondary surface
+            warning: Color::rgb(154, 106, 69),        // #9A6A45 muted amber
+            warning_bg: Color::rgb(241, 222, 209),    // #F1DED1 soft amber tint
+            error: Color::rgb(168, 78, 85),           // #A84E55 muted ribbon red
+            error_bg: Color::rgb(242, 217, 220),      // #F2D9DC soft rose tint
+            success: Color::rgb(85, 125, 110),        // #557D6E muted teal-green
+            success_bg: Color::rgb(213, 229, 223),    // #D5E5DF soft sage tint
+            info: Color::rgb(88, 120, 168),           // #5878A8 muted blue
+            info_bg: Color::rgb(216, 225, 242),       // #D8E1F2 soft blue tint
+            chart_grid: Color::rgb(220, 225, 236),    // #DCE1EC cool grid
+            series: [
+                Color::rgb(76, 111, 168),  // #4C6FA8 blue
+                Color::rgb(92, 136, 116),  // #5C8874 green
+                Color::rgb(160, 122, 69),  // #A07A45 amber
+                Color::rgb(168, 84, 91),   // #A8545B red
+                Color::rgb(122, 108, 168), // #7A6CA8 purple
+                Color::rgb(79, 137, 150),  // #4F8996 cyan
+                Color::rgb(154, 98, 137),  // #9A6289 magenta
+                Color::rgb(90, 100, 119),  // #5A6477 slate
+            ],
+            state_series: [
+                Color::rgb(85, 125, 110),  // #557D6E success
+                Color::rgb(88, 120, 168),  // #5878A8 info
+                Color::rgb(154, 106, 69),  // #9A6A45 warning
+                Color::rgb(168, 78, 85),   // #A84E55 error
+                Color::rgb(122, 108, 168), // #7A6CA8 purple
+                Color::rgb(79, 137, 150),  // #4F8996 cyan
+                Color::rgb(154, 98, 137),  // #9A6289 magenta
+                Color::rgb(138, 147, 166), // #8A93A6 neutral
+            ],
+            state_bg: Color::rgb(233, 237, 246), // #E9EDF6 cool state lane
+            state_neutral: Color::rgb(138, 147, 166), // #8A93A6 neutral
+            state_label: Style::new().fg(Color::rgb(27, 34, 51)).bold(), // #1B2233 ink
+        }
+    }
+
     /// Text style on an arbitrary background color.
     pub const fn surface(&self, bg: Color) -> Style {
         Style::new().fg(self.text).bg(bg)
@@ -331,8 +406,8 @@ impl ThemePalette {
         self.surface(self.table_alt)
     }
 
-    /// Neutral/secondary button style (`text` on `button`); the light
-    /// preset's primary action style is exposed as `Theme::control.normal`.
+    /// Neutral/secondary button style (`text` on `button`); the Orange and
+    /// Roxy presets' primary action style is exposed as `Theme::control.normal`.
     pub const fn button_style(&self) -> Style {
         Style::new().fg(self.text).bg(self.button).bold()
     }
@@ -345,13 +420,18 @@ impl ThemePalette {
 
 /// Coherent light/dark visual theme preset.
 ///
-/// [`Theme::dark`] is a high-contrast deep-blue palette, while
-/// [`Theme::light`] is the actual Claude/Anthropic warm paper palette
-/// (`#FAF9F5` Ivory page, `#FFFFFF` White raised cards/inputs, `#F0EEE6`
-/// Parchment, `#E8E6DC` Oat, `#DEDCD1` Sand, `#141413` Ink text and primary
-/// buttons with `#FAF9F5` Ivory text, `#5E5D59` readable secondary text,
-/// `#D97757` Clay reserved for small accents/focus, and muted Olive `#788C5D`
-/// success). Every framework
+/// [`Theme::dark`] is a high-contrast deep-blue palette. [`Theme::orange`]
+/// is the actual Claude/Anthropic warm paper palette (`#FAF9F5` Ivory page,
+/// `#FFFFFF` White raised cards/inputs, `#F0EEE6` Parchment, `#E8E6DC` Oat,
+/// `#DEDCD1` Sand, `#141413` Ink text and primary buttons with `#FAF9F5`
+/// Ivory text, `#5E5D59` readable secondary text, `#D97757` Clay reserved for
+/// small accents/focus, and muted Olive `#788C5D` success). [`Theme::roxy`]
+/// is the restrained cool periwinkle-blue palette (`#F4F6FB` mist page,
+/// `#FFFFFF` White cards/inputs, `#E9EDF6`/`#EDF0F7`/`#DDE3F0` cool surfaces,
+/// `#C9D2E5` periwinkle selection, `#1B2233` ink text, deep navy `#1E2840`
+/// primary buttons with pale `#F4F6FB` text, soft periwinkle `#5D6BA8`
+/// accents/focus, muted `#4E586C` secondary text and restrained semantic
+/// colors). Every framework
 /// style (`control`, `table`, `dialog`, `tooltip`, `field`, `popup`,
 /// `backdrop`, `markdown`) is derived from the embedded [`ThemePalette`], so
 /// application-drawn panels, buttons and charts can share the same tokens
@@ -412,7 +492,7 @@ const fn danger_from_palette(p: &ThemePalette) -> ControlStyle {
     }
 }
 
-const fn light_controls_from_palette(p: &ThemePalette) -> ControlStyle {
+const fn orange_controls_from_palette(p: &ThemePalette) -> ControlStyle {
     ControlStyle {
         // Main action: Ink #141413 with Ivory #FAF9F5 text (never Clay fill).
         normal: Style::new().fg(p.background).bg(p.primary).bold(),
@@ -434,7 +514,28 @@ const fn light_controls_from_palette(p: &ThemePalette) -> ControlStyle {
     }
 }
 
-const fn light_danger_from_palette(p: &ThemePalette) -> ControlStyle {
+const fn roxy_controls_from_palette(p: &ThemePalette) -> ControlStyle {
+    ControlStyle {
+        // Primary action: deep desaturated navy with pale mist text.
+        normal: Style::new().fg(p.background).bg(p.primary).bold(),
+        // Restrained periwinkle hover/focus highlights with pale text (AA).
+        hover: Style::new().fg(p.background).bg(p.accent_hover).bold(),
+        active: Style::new()
+            .fg(p.background)
+            .bg(p.primary)
+            .bold()
+            .underline(),
+        focused: Style::new()
+            .fg(p.background)
+            .bg(p.accent_focus)
+            .bold()
+            .underline(),
+        // Disabled stays clearly readable: cool muted text on pale surface.
+        disabled: Style::new().fg(p.muted).bg(p.panel_alt),
+    }
+}
+
+const fn soft_danger_from_palette(p: &ThemePalette) -> ControlStyle {
     ControlStyle {
         normal: Style::new().fg(p.background).bg(p.error).bold(),
         hover: Style::new().fg(p.text).bg(p.error_bg).bold(),
@@ -548,7 +649,7 @@ impl Theme {
         }
     }
 
-    /// Actual Claude/Anthropic warm paper light theme preset.
+    /// Orange: actual Claude/Anthropic warm paper light theme preset.
     ///
     /// Page is Ivory `#FAF9F5`; raised cards, inputs and popups are White
     /// `#FFFFFF`; controls use neutral Oat/Parchment/Sand surfaces with Ink
@@ -557,10 +658,10 @@ impl Theme {
     /// (hover `#C6613F`, focus `#C46849`) while success uses muted Olive
     /// `#788C5D`. Disabled controls keep `#5E5D59` secondary text on
     /// Parchment for clear WCAG AA readability.
-    pub const fn light() -> Self {
-        let p = ThemePalette::light();
-        let control = light_controls_from_palette(&p);
-        let danger = light_danger_from_palette(&p);
+    pub const fn orange() -> Self {
+        let p = ThemePalette::orange();
+        let control = orange_controls_from_palette(&p);
+        let danger = soft_danger_from_palette(&p);
         Self {
             palette: p,
             control,
@@ -660,6 +761,121 @@ impl Theme {
             },
         }
     }
+
+    /// Roxy: restrained periwinkle-blue light theme preset inspired by Roxy's
+    /// soft violet-blue hair, muted eyes, white blouse, cool collar and dark
+    /// ribbons.
+    ///
+    /// Uses `#F4F6FB` mist page, `#FFFFFF` raised cards/inputs/popups,
+    /// `#E9EDF6`/`#EDF0F7`/`#DDE3F0` cool surfaces, `#C9D2E5` periwinkle
+    /// selection, `#1B2233` ink text, `#121826` deep ink and deep navy
+    /// `#1E2840` primary buttons with pale `#F4F6FB` text. Soft periwinkle
+    /// `#5D6BA8` (hover `#4E5C93`, focus `#56649E`, tint `#DCE2F3`) provides
+    /// restrained accents/focus, while `#4E586C` muted text keeps
+    /// secondary/disabled/placeholder content AA-readable even on selection
+    /// fills and semantic tints. Semantic warning/error/success/info stay
+    /// muted and distinguishable; success is `#557D6E`.
+    pub const fn roxy() -> Self {
+        let p = ThemePalette::roxy();
+        let control = roxy_controls_from_palette(&p);
+        let danger = soft_danger_from_palette(&p);
+        Self {
+            palette: p,
+            control,
+            table: TableStyle {
+                header_style: Style::new().fg(p.text).bg(p.header).bold(),
+                header_sort_style: Style::new().fg(p.background).bg(p.primary).bold(),
+                row_style: Style::new().fg(p.text).bg(p.table_row),
+                row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
+                selected_row_style: Style::new().fg(p.strong).bg(p.selection_row),
+                selected_cell_style: Style::new()
+                    .fg(p.strong)
+                    .bg(p.selection_row)
+                    .bold()
+                    .underline(),
+                scrollbar_track_style: Style::new().fg(p.muted).bg(p.table_row),
+                scrollbar_thumb_style: Style::new().fg(p.text).bg(p.table_row).bold(),
+                vertical_lines: true,
+                vertical_body_lines: false,
+                vertical_line: Line::thin(p.border_soft),
+            },
+            tree: TreeStyle {
+                row_style: Style::new().fg(p.text).bg(p.table_row),
+                row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
+                selected_row_style: Style::new().fg(p.strong).bg(p.selection_row),
+                prefix_style: Style::new().fg(p.muted),
+                marker_style: Style::new().fg(p.text).bold(),
+                drop_valid_style: Style::new().fg(p.text).bg(p.accent_bg).bold().underline(),
+                drop_valid_line: Line::thick(p.accent),
+                drop_invalid_style: Style::new().fg(p.text).bg(p.error_bg).bold().underline(),
+                drop_invalid_line: Line::thick(p.error),
+                scrollbar_track_style: Style::new().fg(p.muted).bg(p.table_row),
+                scrollbar_thumb_style: Style::new().fg(p.text).bg(p.table_row).bold(),
+            },
+            dialog: DialogStyle {
+                background: Style::new().fg(p.text).bg(p.panel),
+                border: Line::medium(p.border),
+                title: Style::new().fg(p.accent).bold(),
+                message: Style::new().fg(p.text),
+                buttons: control,
+                danger,
+            },
+            tooltip: TooltipStyle {
+                background: Style::new().fg(p.text).bg(p.panel),
+                text: Style::new().fg(p.text),
+                border: Line::thin(p.border),
+            },
+            field: FieldStyle {
+                label: Style::new().fg(p.muted),
+                label_focused: Style::new().fg(p.accent_hover).bold(),
+                label_disabled: Style::new().fg(p.muted),
+                text: Style::new().fg(p.text),
+                text_disabled: Style::new().fg(p.muted),
+                text_error: Style::new().fg(p.error).bold(),
+                placeholder: Style::new().fg(p.muted),
+                selection: Style::new().fg(p.text).bg(p.accent_bg).bold(),
+                cursor: Style::new().fg(p.background).bg(p.primary).bold(),
+                field: Style::new().bg(p.input),
+                field_focused: Style::new().bg(p.secondary),
+                field_error: Style::new().bg(p.input),
+                field_disabled: Style::new().bg(p.panel_alt),
+                help: Style::new().fg(p.muted),
+                error: Style::new().fg(p.error).bold(),
+            },
+            popup: PopupStyle {
+                background: Style::new().fg(p.text).bg(p.popup),
+                border: Line::medium(p.border),
+                text: Style::new().fg(p.text),
+                hover: Style::new().fg(p.text).bg(p.secondary).bold(),
+                selected: Style::new().fg(p.background).bg(p.primary).bold(),
+                disabled: Style::new().fg(p.muted),
+                muted: Style::new().fg(p.muted),
+                section: Style::new().fg(p.accent).bold(),
+                separator: Style::new().fg(p.border),
+                danger: Style::new().fg(p.error).bold(),
+            },
+            backdrop: Backdrop::Opaque(Style::new().bg(p.background)),
+            markdown: MarkdownStyle {
+                body: Style::new().fg(p.text),
+                headings: [
+                    Style::new().fg(p.accent).bold().underline(),
+                    Style::new().fg(p.accent).bold(),
+                    Style::new().fg(p.text).bold(),
+                    Style::new().fg(p.text).bold(),
+                    Style::new().fg(p.text).bold(),
+                    Style::new().fg(p.muted).bold(),
+                ],
+                strong: Style::new().bold(),
+                emphasis: Style::new().italic(),
+                code: Style::new().fg(p.text).bg(p.panel_alt),
+                code_block: Style::new().fg(p.text).bg(p.status_bar),
+                quote: Style::new().fg(p.muted).italic(),
+                link: Style::new().fg(p.accent).bold().underline(),
+                bullet: Style::new().fg(p.accent).bold(),
+                rule: Line::thin(p.border_soft),
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -719,7 +935,7 @@ mod tests {
         }
     }
 
-    fn actual_claude_colors() -> [Color; 24] {
+    fn orange_colors() -> [Color; 24] {
         [
             Color::hex(0x141413), // Ink / Charcoal
             Color::hex(0xFAF9F5), // Ivory
@@ -745,6 +961,45 @@ mod tests {
             Color::hex(0xCBCADB), // pastel Lavender
             Color::hex(0x827DBD), // purple
             Color::hex(0x629987), // teal
+        ]
+    }
+
+    fn roxy_colors() -> Vec<Color> {
+        vec![
+            Color::hex(0xF4F6FB), // background / table_alt
+            Color::hex(0xE9EDF6), // status_bar / state_bg
+            Color::hex(0xFFFFFF), // panel / input / popup / table_row
+            Color::hex(0xEDF0F7), // panel_alt
+            Color::hex(0xDDE3F0), // header / button / secondary
+            Color::hex(0xC9D2E5), // selection_row
+            Color::hex(0xB9C3D6), // border
+            Color::hex(0xD8DEEA), // border_soft
+            Color::hex(0x1B2233), // text / state_label
+            Color::hex(0x121826), // strong
+            Color::hex(0x4E586C), // muted (refined for AA on selection)
+            Color::hex(0x8A93A6), // dim / state_neutral (decorative only)
+            Color::hex(0x5D6BA8), // accent
+            Color::hex(0x4E5C93), // accent_hover
+            Color::hex(0x56649E), // accent_focus
+            Color::hex(0xDCE2F3), // accent_bg
+            Color::hex(0x1E2840), // primary
+            Color::hex(0x9A6A45), // warning
+            Color::hex(0xF1DED1), // warning_bg
+            Color::hex(0xA84E55), // error
+            Color::hex(0xF2D9DC), // error_bg
+            Color::hex(0x557D6E), // success
+            Color::hex(0xD5E5DF), // success_bg
+            Color::hex(0x5878A8), // info
+            Color::hex(0xD8E1F2), // info_bg
+            Color::hex(0xDCE1EC), // chart_grid
+            Color::hex(0x4C6FA8), // series blue
+            Color::hex(0x5C8874), // series green
+            Color::hex(0xA07A45), // series amber
+            Color::hex(0xA8545B), // series red
+            Color::hex(0x7A6CA8), // series purple
+            Color::hex(0x4F8996), // series cyan
+            Color::hex(0x9A6289), // series magenta
+            Color::hex(0x5A6477), // series slate
         ]
     }
 
@@ -794,40 +1049,50 @@ mod tests {
     #[test]
     fn theme_presets_are_distinct_and_tooltips_normal_weight() {
         let dark = Theme::dark();
-        let light = Theme::light();
+        let orange = Theme::orange();
+        let roxy = Theme::roxy();
         assert_eq!(Theme::default(), dark);
         assert_eq!(ThemePalette::default(), ThemePalette::dark());
         assert_eq!(dark.palette, ThemePalette::dark());
-        assert_eq!(light.palette, ThemePalette::light());
-        assert_ne!(dark.palette, light.palette);
-        assert_ne!(dark.control.normal, light.control.normal);
-        assert_ne!(dark.table.header_style, light.table.header_style);
+        assert_eq!(orange.palette, ThemePalette::orange());
+        assert_eq!(roxy.palette, ThemePalette::roxy());
+        assert_ne!(dark.palette, orange.palette);
+        assert_ne!(dark.palette, roxy.palette);
+        assert_ne!(orange.palette, roxy.palette);
+        assert_ne!(dark.control.normal, orange.control.normal);
+        assert_ne!(dark.control.normal, roxy.control.normal);
+        assert_ne!(dark.table.header_style, orange.table.header_style);
+        assert_ne!(dark.table.header_style, roxy.table.header_style);
         assert_ne!(dark.table.row_style, dark.table.row_alt_style);
-        assert_ne!(light.table.row_style, light.table.row_alt_style);
-        assert_ne!(dark.table.row_style, light.table.row_style);
-        assert_ne!(dark.tree.row_style, light.tree.row_style);
-        assert_ne!(dark.tree.drop_valid_line, light.tree.drop_valid_line);
-        assert_ne!(dark.tree.drop_invalid_line, light.tree.drop_invalid_line);
         assert_ne!(
             dark.table.selected_row_style.bg,
             dark.table.row_alt_style.bg
         );
-        assert_ne!(
-            light.table.selected_row_style.bg,
-            light.table.row_alt_style.bg
-        );
-        assert_ne!(dark.dialog.background, light.dialog.background);
-        assert_ne!(dark.tooltip.background, light.tooltip.background);
-        assert_ne!(dark.field.field, light.field.field);
-        assert_ne!(dark.popup.background, light.popup.background);
-        assert_ne!(dark.backdrop, light.backdrop);
-        assert_ne!(dark.markdown.link, light.markdown.link);
-        assert!(!dark.tooltip.text.mods.contains(Mods::BOLD));
-        assert!(!light.tooltip.text.mods.contains(Mods::BOLD));
+        assert_ne!(dark.tree.drop_valid_line, orange.tree.drop_valid_line);
+        assert_ne!(dark.tree.drop_invalid_line, orange.tree.drop_invalid_line);
+        assert_ne!(dark.tree.drop_valid_line, roxy.tree.drop_valid_line);
+        assert_ne!(dark.tree.drop_invalid_line, roxy.tree.drop_invalid_line);
         assert_ne!(dark.control.normal.fg, dark.control.normal.bg);
-        assert_ne!(light.control.normal.fg, light.control.normal.bg);
         assert_ne!(dark.control.normal.bg, dark.palette.panel);
-        assert_ne!(light.control.normal.bg, light.palette.panel);
+
+        for preset in [orange, roxy] {
+            assert_ne!(dark.table.row_style, preset.table.row_style);
+            assert_ne!(preset.table.row_style, preset.table.row_alt_style);
+            assert_ne!(
+                preset.table.selected_row_style.bg,
+                preset.table.row_alt_style.bg
+            );
+            assert_ne!(dark.tree.row_style, preset.tree.row_style);
+            assert_ne!(dark.dialog.background, preset.dialog.background);
+            assert_ne!(dark.tooltip.background, preset.tooltip.background);
+            assert_ne!(dark.field.field, preset.field.field);
+            assert_ne!(dark.popup.background, preset.popup.background);
+            assert_ne!(dark.backdrop, preset.backdrop);
+            assert_ne!(dark.markdown.link, preset.markdown.link);
+            assert!(!preset.tooltip.text.mods.contains(Mods::BOLD));
+            assert_ne!(preset.control.normal.fg, preset.control.normal.bg);
+            assert_ne!(preset.control.normal.bg, preset.palette.panel);
+        }
     }
 
     #[test]
@@ -938,7 +1203,7 @@ mod tests {
         // Actual Claude light theme: Ink primary buttons with Ivory text,
         // neutral secondary surfaces, Clay limited to small accent/focus,
         // readable disabled controls and semantic colors kept semantic.
-        let theme = Theme::light();
+        let theme = Theme::orange();
         let p = theme.palette;
         assert_eq!(theme.control.normal.bg, p.primary);
         assert_eq!(theme.control.normal.fg, p.background);
@@ -1047,8 +1312,122 @@ mod tests {
         assert_eq!(theme.markdown.bullet.fg, p.text);
         assert_eq!(theme.markdown.rule.color, p.border_soft);
 
+        // Roxy: restrained periwinkle-blue palette derived styles.
+        let theme = Theme::roxy();
+        let p = theme.palette;
+        assert_eq!(theme.control.normal.bg, p.primary);
+        assert_eq!(theme.control.normal.fg, p.background);
+        assert_eq!(theme.control.normal.bg, Color::hex(0x1E2840)); // deep navy
+        assert_eq!(theme.control.normal.fg, Color::hex(0xF4F6FB)); // pale mist
+        assert_ne!(theme.control.normal.bg, p.accent); // no loud accent fill
+        assert_eq!(theme.control.hover.bg, p.accent_hover);
+        assert_eq!(theme.control.hover.fg, p.background);
+        assert_eq!(theme.control.active.bg, p.primary);
+        assert_eq!(theme.control.active.fg, p.background);
+        assert_eq!(theme.control.focused.bg, p.accent_focus);
+        assert_eq!(theme.control.focused.fg, p.background);
+        assert_eq!(theme.control.disabled.bg, p.panel_alt);
+        assert_eq!(theme.control.disabled.fg, p.muted);
+        assert!(!theme.control.disabled.mods.contains(Mods::DIM));
+        assert_ne!(theme.control.active.bg, p.warning);
+
+        assert_eq!(theme.table.header_style.bg, p.header);
+        assert_eq!(theme.table.header_style.fg, p.text);
+        assert_eq!(theme.table.header_sort_style.bg, p.primary);
+        assert_eq!(theme.table.header_sort_style.fg, p.background);
+        assert_eq!(theme.table.row_style.bg, p.table_row);
+        assert_eq!(theme.table.row_alt_style.bg, p.table_alt);
+        assert_eq!(theme.table.row_style.fg, p.text);
+        assert_eq!(theme.table.selected_row_style.bg, p.selection_row);
+        assert_eq!(theme.table.selected_row_style.fg, p.strong);
+        assert_eq!(theme.table.selected_cell_style.bg, p.selection_row);
+        assert_eq!(theme.table.selected_cell_style.fg, p.strong);
+        assert_eq!(theme.table.scrollbar_track_style.fg, p.muted);
+        assert_eq!(theme.table.scrollbar_thumb_style.fg, p.text);
+        assert_eq!(theme.table.vertical_line, Line::thin(p.border_soft));
+
+        assert_eq!(theme.tree.row_style.bg, p.table_row);
+        assert_eq!(theme.tree.row_alt_style.bg, p.table_alt);
+        assert_eq!(theme.tree.selected_row_style.bg, p.selection_row);
+        assert_eq!(theme.tree.prefix_style.fg, p.muted);
+        assert_eq!(theme.tree.marker_style.fg, p.text);
+        assert_eq!(theme.tree.drop_valid_style.bg, p.accent_bg);
+        assert_eq!(theme.tree.drop_valid_style.fg, p.text);
+        assert_eq!(theme.tree.drop_valid_line, Line::thick(p.accent));
+        assert_eq!(theme.tree.drop_invalid_style.bg, p.error_bg);
+        assert_eq!(theme.tree.drop_invalid_style.fg, p.text);
+        assert_eq!(theme.tree.drop_invalid_line, Line::thick(p.error));
+
+        assert_eq!(theme.dialog.background.bg, p.panel);
+        assert_eq!(theme.dialog.border.color, p.border);
+        assert_eq!(theme.dialog.title.fg, p.accent);
+        assert_eq!(theme.dialog.message.fg, p.text);
+        assert_eq!(theme.dialog.buttons, theme.control);
+        assert_eq!(theme.dialog.danger.normal.bg, p.error);
+        assert_eq!(theme.dialog.danger.normal.fg, p.background);
+        assert_eq!(theme.dialog.danger.hover.bg, p.error_bg);
+        assert_eq!(theme.dialog.danger.hover.fg, p.text);
+        assert_eq!(theme.dialog.danger.disabled.bg, p.panel_alt);
+        assert_eq!(theme.dialog.danger.disabled.fg, p.muted);
+
+        assert_eq!(theme.tooltip.background.bg, p.panel);
+        assert_eq!(theme.tooltip.background.fg, p.text);
+        assert_eq!(theme.tooltip.text.fg, p.text);
+        assert_eq!(theme.tooltip.border.color, p.border);
+
+        assert_eq!(theme.field.label.fg, p.muted);
+        assert_eq!(theme.field.label_focused.fg, p.accent_hover);
+        assert_eq!(theme.field.label_disabled.fg, p.muted);
+        assert_eq!(theme.field.text.fg, p.text);
+        assert_eq!(theme.field.text_error.fg, p.error);
+        assert_eq!(theme.field.text_disabled.fg, p.muted);
+        assert_eq!(theme.field.placeholder.fg, p.muted);
+        assert_eq!(theme.field.selection.bg, p.accent_bg);
+        assert_eq!(theme.field.selection.fg, p.text);
+        assert_eq!(theme.field.cursor.bg, p.primary);
+        assert_eq!(theme.field.cursor.fg, p.background);
+        assert_eq!(theme.field.field.bg, p.input);
+        assert_eq!(theme.field.field_focused.bg, p.secondary);
+        assert_eq!(theme.field.field_error.bg, p.input);
+        assert_eq!(theme.field.field_disabled.bg, p.panel_alt);
+        assert_eq!(theme.field.help.fg, p.muted);
+        assert_eq!(theme.field.error.fg, p.error);
+
+        assert_eq!(theme.popup.background.bg, p.popup);
+        assert_eq!(theme.popup.background.fg, p.text);
+        assert_eq!(theme.popup.border.color, p.border);
+        assert_eq!(theme.popup.text.fg, p.text);
+        assert_eq!(theme.popup.hover.bg, p.secondary);
+        assert_eq!(theme.popup.hover.fg, p.text);
+        assert_eq!(theme.popup.selected.bg, p.primary);
+        assert_eq!(theme.popup.selected.fg, p.background);
+        assert_eq!(theme.popup.disabled.fg, p.muted);
+        assert_eq!(theme.popup.muted.fg, p.muted);
+        assert_eq!(theme.popup.section.fg, p.accent);
+        assert_eq!(theme.popup.separator.fg, p.border);
+        assert_eq!(theme.popup.danger.fg, p.error);
+
+        assert_eq!(opaque_bg(theme.backdrop), p.background);
+        assert_eq!(theme.markdown.body.fg, p.text);
+        assert_eq!(theme.markdown.headings[0].fg, p.accent);
+        assert_eq!(theme.markdown.headings[1].fg, p.accent);
+        assert_eq!(theme.markdown.headings[2].fg, p.text);
+        assert_eq!(theme.markdown.headings[3].fg, p.text);
+        assert_eq!(theme.markdown.headings[5].fg, p.muted);
+        assert_eq!(theme.markdown.code.fg, p.text);
+        assert_eq!(theme.markdown.code.bg, p.panel_alt);
+        assert_eq!(theme.markdown.code_block.bg, p.status_bar);
+        assert_eq!(theme.markdown.quote.fg, p.muted);
+        assert_eq!(theme.markdown.link.fg, p.accent);
+        assert_eq!(theme.markdown.bullet.fg, p.accent);
+        assert_eq!(theme.markdown.rule.color, p.border_soft);
+
         // Style helpers.
-        for p in [Theme::dark().palette, Theme::light().palette] {
+        for p in [
+            Theme::dark().palette,
+            Theme::orange().palette,
+            Theme::roxy().palette,
+        ] {
             assert_eq!(
                 p.background_style(),
                 Style::new().fg(p.text).bg(p.background)
@@ -1081,7 +1460,11 @@ mod tests {
 
     #[test]
     fn palette_tokens_are_complete_and_coherent() {
-        for p in [ThemePalette::dark(), ThemePalette::light()] {
+        for p in [
+            ThemePalette::dark(),
+            ThemePalette::orange(),
+            ThemePalette::roxy(),
+        ] {
             assert_ne!(p.background, p.panel);
             assert_ne!(p.panel, p.panel_alt);
             assert_ne!(p.panel, p.button);
@@ -1142,49 +1525,57 @@ mod tests {
             }
         }
 
-        // Actual Claude light palette stays within the measured Claude color
-        // set; chart lines keep >=3:1 non-text contrast against White rows and
-        // both data/state series remain perceptually spaced.
-        let light = Theme::light();
-        let p = light.palette;
-        let allowed = actual_claude_colors();
-        for &color in &p.series {
-            assert!(
-                allowed.contains(&color),
-                "non-Claude series color {color:?}"
-            );
-            let ratio = contrast(color, p.table_row);
-            assert!(
-                ratio >= 3.0,
-                "light series color {color:?} contrast {ratio:.2} is too low"
-            );
-        }
-        for &color in &p.state_series {
-            assert!(
-                allowed.contains(&color),
-                "non-Claude state series color {color:?}"
-            );
-        }
-        for series in [&p.series, &p.state_series] {
-            for i in 0..series.len() {
-                for j in i + 1..series.len() {
-                    assert_ne!(series[i], series[j]);
-                    let distance = oklab_distance(series[i], series[j]);
-                    assert!(
-                        distance >= 0.05,
-                        "Claude series[{i}] and series[{j}] are too close: {distance:.3}"
-                    );
+        // Both light presets stay within their documented color sets; chart
+        // series keep >=3:1 non-text contrast against White rows and both
+        // data/state series remain perceptually spaced.
+        for (theme, allowed) in [
+            (Theme::orange(), orange_colors().to_vec()),
+            (Theme::roxy(), roxy_colors()),
+        ] {
+            let p = theme.palette;
+            for &color in &p.series {
+                assert!(
+                    allowed.contains(&color),
+                    "series color {color:?} is outside the preset color set"
+                );
+                let ratio = contrast(color, p.table_row);
+                assert!(
+                    ratio >= 3.0,
+                    "light series color {color:?} contrast {ratio:.2} is too low"
+                );
+            }
+            for &color in &p.state_series {
+                assert!(
+                    allowed.contains(&color),
+                    "state series color {color:?} is outside the preset color set"
+                );
+            }
+            for series in [&p.series, &p.state_series] {
+                for i in 0..series.len() {
+                    for j in i + 1..series.len() {
+                        assert_ne!(series[i], series[j]);
+                        let distance = oklab_distance(series[i], series[j]);
+                        assert!(
+                            distance >= 0.05,
+                            "preset series[{i}] and series[{j}] are too close: {distance:.3}"
+                        );
+                    }
                 }
             }
         }
     }
 
     #[test]
-    fn light_and_dark_have_clear_surface_contrast() {
-        // Claude light surfaces are intentionally subtle warm neutrals (Ivory
-        // page, White raised cards/inputs, Parchment/Cream/Oat/Sand surfaces),
-        // while dark keeps stronger deep-blue separation.
-        for (theme, min_surface) in [(Theme::dark(), 1.08_f32), (Theme::light(), 1.04_f32)] {
+    fn presets_have_clear_surface_contrast() {
+        // Orange and Roxy use restrained cool/warm light surfaces; dark keeps
+        // stronger deep-blue separation.
+        let field_orange = ThemePalette::orange().background;
+        let field_roxy = ThemePalette::roxy().background;
+        for (theme, min_surface, field_against) in [
+            (Theme::dark(), 1.08_f32, ThemePalette::dark().panel),
+            (Theme::orange(), 1.04_f32, field_orange),
+            (Theme::roxy(), 1.04_f32, field_roxy),
+        ] {
             let p = theme.palette;
             let button_panel = contrast(theme.control.normal.bg, p.panel);
             assert!(
@@ -1205,11 +1596,6 @@ mod tests {
                 "panel/app-background contrast too low: {}",
                 contrast(p.panel, p.background)
             );
-            let field_against = if theme == Theme::light() {
-                p.background
-            } else {
-                p.panel
-            };
             assert!(
                 contrast(theme.field.field.bg, field_against) >= min_surface,
                 "field/surface contrast too low: {}",
@@ -1254,14 +1640,14 @@ mod tests {
     }
 
     #[test]
-    fn light_palette_is_actual_claude_theme() {
+    fn orange_palette_is_actual_claude_theme() {
         use crate::buffer::Buffer;
         use crate::editor::{CodeEditorStyle, SyntaxKind};
         use crate::rect::Rect;
         use crate::widgets::ButtonState;
 
-        let p = ThemePalette::light();
-        let allowed = actual_claude_colors();
+        let p = ThemePalette::orange();
+        let allowed = orange_colors();
         assert_eq!(p.background, Color::hex(0xFAF9F5)); // Ivory page
         assert_eq!(p.status_bar, Color::hex(0xF5F4ED)); // Cream
         assert_eq!(p.panel, Color::hex(0xFFFFFF)); // White raised card
@@ -1300,7 +1686,7 @@ mod tests {
         assert_ne!(p.success, Color::hex(0x3AA76D));
         assert_ne!(p.primary, Color::hex(0xD97757));
 
-        // Every light palette/editor/syntax color comes from the measured
+        // Every orange palette/editor/syntax color comes from the measured
         // Claude/Anthropic color set.
         for color in palette_colors(&p)
             .into_iter()
@@ -1309,15 +1695,15 @@ mod tests {
         {
             assert!(
                 allowed.contains(&color),
-                "light palette color {color:?} is outside the Claude color set"
+                "orange palette color {color:?} is outside the Claude color set"
             );
         }
 
-        // Default remains dark; only the light preset changes.
+        // Default remains dark; only the orange preset changes.
         assert_eq!(Theme::default(), Theme::dark());
         assert_eq!(ThemePalette::default(), ThemePalette::dark());
 
-        let light = Theme::light();
+        let orange = Theme::orange();
         // Readable body/secondary text meets WCAG AA on every neutral surface.
         for surface in [
             p.background,
@@ -1358,194 +1744,194 @@ mod tests {
         // Primary buttons are Ink + Ivory, never Clay; Clay stays a small
         // accent/focus/hover token. Disabled controls remain clearly readable
         // without the DIM modifier and never use gray on Clay.
-        assert_eq!(light.control.normal.bg, Color::hex(0x141413));
-        assert_eq!(light.control.normal.fg, Color::hex(0xFAF9F5));
-        assert_eq!(light.control.hover.bg, Color::hex(0xC6613F));
-        assert_eq!(light.control.hover.fg, p.text);
-        assert_eq!(light.control.focused.bg, Color::hex(0xC46849));
-        assert_eq!(light.control.focused.fg, p.text);
-        assert_eq!(light.control.disabled.bg, p.panel_alt);
-        assert_eq!(light.control.disabled.fg, p.muted);
-        assert!(!light.control.disabled.mods.contains(Mods::DIM));
-        assert_ne!(light.control.normal.bg, p.accent);
-        assert_ne!(light.control.disabled.bg, p.accent);
-        assert_eq!(light.dialog.danger.normal.bg, p.error);
-        assert_eq!(light.dialog.danger.normal.fg, p.background);
-        assert_eq!(light.dialog.danger.disabled.bg, p.panel_alt);
-        assert_eq!(light.dialog.danger.disabled.fg, p.muted);
-        assert!(!light.dialog.danger.disabled.mods.contains(Mods::DIM));
+        assert_eq!(orange.control.normal.bg, Color::hex(0x141413));
+        assert_eq!(orange.control.normal.fg, Color::hex(0xFAF9F5));
+        assert_eq!(orange.control.hover.bg, Color::hex(0xC6613F));
+        assert_eq!(orange.control.hover.fg, p.text);
+        assert_eq!(orange.control.focused.bg, Color::hex(0xC46849));
+        assert_eq!(orange.control.focused.fg, p.text);
+        assert_eq!(orange.control.disabled.bg, p.panel_alt);
+        assert_eq!(orange.control.disabled.fg, p.muted);
+        assert!(!orange.control.disabled.mods.contains(Mods::DIM));
+        assert_ne!(orange.control.normal.bg, p.accent);
+        assert_ne!(orange.control.disabled.bg, p.accent);
+        assert_eq!(orange.dialog.danger.normal.bg, p.error);
+        assert_eq!(orange.dialog.danger.normal.fg, p.background);
+        assert_eq!(orange.dialog.danger.disabled.bg, p.panel_alt);
+        assert_eq!(orange.dialog.danger.disabled.fg, p.muted);
+        assert!(!orange.dialog.danger.disabled.mods.contains(Mods::DIM));
 
         // Disabled/placeholder/hint text all use readable secondary #5E5D59,
         // never subtle #87867F or Clay backgrounds.
-        assert_eq!(light.field.label_disabled.fg, p.muted);
-        assert_eq!(light.field.text_disabled.fg, p.muted);
-        assert_eq!(light.field.placeholder.fg, p.muted);
-        assert_eq!(light.field.help.fg, p.muted);
-        assert_eq!(light.field.field_disabled.bg, p.panel_alt);
-        assert_eq!(light.popup.disabled.fg, p.muted);
-        assert_eq!(light.popup.muted.fg, p.muted);
-        assert_eq!(light.popup.section.fg, p.muted);
-        assert_eq!(light.field.label.fg, p.muted);
-        assert_eq!(light.tree.prefix_style.fg, p.muted);
-        assert_eq!(light.markdown.quote.fg, p.muted);
-        assert_eq!(light.field.label_focused.fg, p.text);
-        assert_eq!(light.field.text.fg, p.text);
-        assert_eq!(light.field.text_error.fg, p.error);
-        assert_eq!(light.field.error.fg, p.error);
-        assert_eq!(light.dialog.title.fg, p.text);
-        assert_eq!(light.dialog.message.fg, p.text);
-        assert_eq!(light.popup.background.fg, p.text);
-        assert_eq!(light.popup.text.fg, p.text);
-        assert_eq!(light.tooltip.background.fg, p.text);
-        assert_eq!(light.tooltip.text.fg, p.text);
-        assert!(!light.tooltip.text.mods.contains(Mods::BOLD));
+        assert_eq!(orange.field.label_disabled.fg, p.muted);
+        assert_eq!(orange.field.text_disabled.fg, p.muted);
+        assert_eq!(orange.field.placeholder.fg, p.muted);
+        assert_eq!(orange.field.help.fg, p.muted);
+        assert_eq!(orange.field.field_disabled.bg, p.panel_alt);
+        assert_eq!(orange.popup.disabled.fg, p.muted);
+        assert_eq!(orange.popup.muted.fg, p.muted);
+        assert_eq!(orange.popup.section.fg, p.muted);
+        assert_eq!(orange.field.label.fg, p.muted);
+        assert_eq!(orange.tree.prefix_style.fg, p.muted);
+        assert_eq!(orange.markdown.quote.fg, p.muted);
+        assert_eq!(orange.field.label_focused.fg, p.text);
+        assert_eq!(orange.field.text.fg, p.text);
+        assert_eq!(orange.field.text_error.fg, p.error);
+        assert_eq!(orange.field.error.fg, p.error);
+        assert_eq!(orange.dialog.title.fg, p.text);
+        assert_eq!(orange.dialog.message.fg, p.text);
+        assert_eq!(orange.popup.background.fg, p.text);
+        assert_eq!(orange.popup.text.fg, p.text);
+        assert_eq!(orange.tooltip.background.fg, p.text);
+        assert_eq!(orange.tooltip.text.fg, p.text);
+        assert!(!orange.tooltip.text.mods.contains(Mods::BOLD));
 
-        // Audit every fg/bg pair used by light framework styles for AA on the
+        // Audit every fg/bg pair used by orange framework styles for AA on the
         // backgrounds they actually render on.
         for style in [
-            light.control.normal,
-            light.control.hover,
-            light.control.active,
-            light.control.focused,
-            light.control.disabled,
-            light.dialog.danger.normal,
-            light.dialog.danger.hover,
-            light.dialog.danger.active,
-            light.dialog.danger.focused,
-            light.dialog.danger.disabled,
-            light.table.header_style,
-            light.table.header_sort_style,
-            light.table.row_style,
-            light.table.row_alt_style,
-            light.table.selected_row_style,
-            light.table.selected_cell_style,
-            light.tree.row_style,
-            light.tree.row_alt_style,
-            light.tree.selected_row_style,
-            light.tree.drop_valid_style,
-            light.tree.drop_invalid_style,
-            light.dialog.background,
-            light.tooltip.background,
-            light.popup.background,
-            light.popup.hover,
-            light.popup.selected,
-            light.markdown.code,
-            light.markdown.code_block,
+            orange.control.normal,
+            orange.control.hover,
+            orange.control.active,
+            orange.control.focused,
+            orange.control.disabled,
+            orange.dialog.danger.normal,
+            orange.dialog.danger.hover,
+            orange.dialog.danger.active,
+            orange.dialog.danger.focused,
+            orange.dialog.danger.disabled,
+            orange.table.header_style,
+            orange.table.header_sort_style,
+            orange.table.row_style,
+            orange.table.row_alt_style,
+            orange.table.selected_row_style,
+            orange.table.selected_cell_style,
+            orange.tree.row_style,
+            orange.tree.row_alt_style,
+            orange.tree.selected_row_style,
+            orange.tree.drop_valid_style,
+            orange.tree.drop_invalid_style,
+            orange.dialog.background,
+            orange.tooltip.background,
+            orange.popup.background,
+            orange.popup.hover,
+            orange.popup.selected,
+            orange.markdown.code,
+            orange.markdown.code_block,
         ] {
             assert_ne!(style.fg, Color::Reset);
             assert_ne!(style.bg, Color::Reset);
             assert!(
                 contrast(style.fg, style.bg) >= 4.5,
-                "light style {style:?} contrast {:.2} is below AA",
+                "orange style {style:?} contrast {:.2} is below AA",
                 contrast(style.fg, style.bg)
             );
         }
         // fg-only styles checked against their containing surfaces.
         for (fg, bg, label) in [
             (
-                light.table.scrollbar_track_style.fg,
+                orange.table.scrollbar_track_style.fg,
                 p.table_row,
                 "scrollbar track",
             ),
             (
-                light.table.scrollbar_thumb_style.fg,
+                orange.table.scrollbar_thumb_style.fg,
                 p.table_row,
                 "scrollbar thumb",
             ),
-            (light.tree.prefix_style.fg, p.table_row, "tree prefix"),
+            (orange.tree.prefix_style.fg, p.table_row, "tree prefix"),
             (
-                light.tree.prefix_style.fg,
+                orange.tree.prefix_style.fg,
                 p.selection_row,
                 "tree selected prefix",
             ),
-            (light.tree.marker_style.fg, p.selection_row, "tree marker"),
+            (orange.tree.marker_style.fg, p.selection_row, "tree marker"),
             (
-                light.dialog.title.fg,
-                light.dialog.background.bg,
+                orange.dialog.title.fg,
+                orange.dialog.background.bg,
                 "dialog title",
             ),
             (
-                light.dialog.message.fg,
-                light.dialog.background.bg,
+                orange.dialog.message.fg,
+                orange.dialog.background.bg,
                 "dialog message",
             ),
             (
-                light.tooltip.text.fg,
-                light.tooltip.background.bg,
+                orange.tooltip.text.fg,
+                orange.tooltip.background.bg,
                 "tooltip text",
             ),
-            (light.field.label.fg, p.panel, "field label"),
-            (light.field.label.fg, p.background, "field label on page"),
+            (orange.field.label.fg, p.panel, "field label"),
+            (orange.field.label.fg, p.background, "field label on page"),
             (
-                light.field.label_disabled.fg,
+                orange.field.label_disabled.fg,
                 p.background,
                 "disabled label",
             ),
-            (light.field.label_focused.fg, p.background, "focused label"),
-            (light.field.text.fg, light.field.field.bg, "field text"),
+            (orange.field.label_focused.fg, p.background, "focused label"),
+            (orange.field.text.fg, orange.field.field.bg, "field text"),
             (
-                light.field.text_disabled.fg,
-                light.field.field_disabled.bg,
+                orange.field.text_disabled.fg,
+                orange.field.field_disabled.bg,
                 "disabled field text",
             ),
             (
-                light.field.text_error.fg,
-                light.field.field_error.bg,
+                orange.field.text_error.fg,
+                orange.field.field_error.bg,
                 "error field text",
             ),
             (
-                light.field.placeholder.fg,
-                light.field.field.bg,
+                orange.field.placeholder.fg,
+                orange.field.field.bg,
                 "placeholder",
             ),
             (
-                light.field.placeholder.fg,
-                light.field.field_focused.bg,
+                orange.field.placeholder.fg,
+                orange.field.field_focused.bg,
                 "focused placeholder",
             ),
             (
-                light.field.placeholder.fg,
-                light.field.field_disabled.bg,
+                orange.field.placeholder.fg,
+                orange.field.field_disabled.bg,
                 "disabled placeholder",
             ),
-            (light.field.help.fg, light.field.field.bg, "field help"),
-            (light.field.error.fg, light.field.field.bg, "field error"),
+            (orange.field.help.fg, orange.field.field.bg, "field help"),
+            (orange.field.error.fg, orange.field.field.bg, "field error"),
             (
-                light.field.error.fg,
-                light.field.field_error.bg,
+                orange.field.error.fg,
+                orange.field.field_error.bg,
                 "field error background",
             ),
             (
-                light.popup.disabled.fg,
-                light.popup.background.bg,
+                orange.popup.disabled.fg,
+                orange.popup.background.bg,
                 "popup disabled",
             ),
             (
-                light.popup.muted.fg,
-                light.popup.background.bg,
+                orange.popup.muted.fg,
+                orange.popup.background.bg,
                 "popup muted",
             ),
             (
-                light.popup.section.fg,
-                light.popup.background.bg,
+                orange.popup.section.fg,
+                orange.popup.background.bg,
                 "popup section",
             ),
             (
-                light.popup.danger.fg,
-                light.popup.background.bg,
+                orange.popup.danger.fg,
+                orange.popup.background.bg,
                 "popup danger",
             ),
-            (light.markdown.body.fg, p.background, "markdown body"),
-            (light.markdown.headings[0].fg, p.background, "markdown h1"),
-            (light.markdown.headings[2].fg, p.background, "markdown h3"),
-            (light.markdown.headings[5].fg, p.background, "markdown h6"),
-            (light.markdown.quote.fg, p.background, "markdown quote"),
-            (light.markdown.link.fg, p.background, "markdown link"),
-            (light.markdown.bullet.fg, p.background, "markdown bullet"),
+            (orange.markdown.body.fg, p.background, "markdown body"),
+            (orange.markdown.headings[0].fg, p.background, "markdown h1"),
+            (orange.markdown.headings[2].fg, p.background, "markdown h3"),
+            (orange.markdown.headings[5].fg, p.background, "markdown h6"),
+            (orange.markdown.quote.fg, p.background, "markdown quote"),
+            (orange.markdown.link.fg, p.background, "markdown link"),
+            (orange.markdown.bullet.fg, p.background, "markdown bullet"),
         ] {
             assert!(
                 contrast(fg, bg) >= 4.5,
-                "light {label} contrast {:.2} is below AA",
+                "orange {label} contrast {:.2} is below AA",
                 contrast(fg, bg)
             );
         }
@@ -1560,7 +1946,7 @@ mod tests {
                 &mut view,
                 Rect::new(0, 0, 10, 1),
                 "Disabled",
-                &light.control,
+                &orange.control,
             );
         }
         let cell = buf.cell(0, 0);
@@ -1575,26 +1961,26 @@ mod tests {
         assert_eq!(p.info, Color::hex(0x6A9BCC));
         assert_eq!(p.error, Color::hex(0xBF4D43));
         assert_eq!(p.accent, Color::hex(0xD97757));
-        assert_ne!(light.control.normal.bg, p.accent);
-        assert_eq!(light.table.selected_cell_style.fg, p.text);
-        assert_ne!(light.table.selected_cell_style.fg, p.accent);
-        assert_eq!(light.markdown.link.fg, p.text);
-        assert_eq!(light.markdown.code.fg, p.text);
-        assert_eq!(light.markdown.code.bg, p.panel_alt);
-        assert_eq!(light.markdown.headings[0].fg, p.text);
-        assert_eq!(light.markdown.headings[3].fg, p.text);
+        assert_ne!(orange.control.normal.bg, p.accent);
+        assert_eq!(orange.table.selected_cell_style.fg, p.text);
+        assert_ne!(orange.table.selected_cell_style.fg, p.accent);
+        assert_eq!(orange.markdown.link.fg, p.text);
+        assert_eq!(orange.markdown.code.fg, p.text);
+        assert_eq!(orange.markdown.code.bg, p.panel_alt);
+        assert_eq!(orange.markdown.headings[0].fg, p.text);
+        assert_eq!(orange.markdown.headings[3].fg, p.text);
 
         // Raised card/input/tooltip/popup surfaces are White, page is Ivory.
-        assert_eq!(light.palette.background, Color::hex(0xFAF9F5));
-        assert_eq!(light.palette.panel, Color::hex(0xFFFFFF));
-        assert_eq!(light.palette.popup, Color::hex(0xFFFFFF));
-        assert_eq!(light.dialog.background.bg, Color::hex(0xFFFFFF));
-        assert_eq!(light.tooltip.background.bg, Color::hex(0xFFFFFF));
-        assert_eq!(light.field.field.bg, Color::hex(0xFFFFFF));
+        assert_eq!(orange.palette.background, Color::hex(0xFAF9F5));
+        assert_eq!(orange.palette.panel, Color::hex(0xFFFFFF));
+        assert_eq!(orange.palette.popup, Color::hex(0xFFFFFF));
+        assert_eq!(orange.dialog.background.bg, Color::hex(0xFFFFFF));
+        assert_eq!(orange.tooltip.background.bg, Color::hex(0xFFFFFF));
+        assert_eq!(orange.field.field.bg, Color::hex(0xFFFFFF));
 
-        // CodeEditorStyle::light uses only measured Claude colors and keeps all
+        // CodeEditorStyle::orange uses only measured Claude colors and keeps all
         // editor/syntax text at WCAG AA on its backgrounds.
-        let ed = CodeEditorStyle::light();
+        let ed = CodeEditorStyle::orange();
         assert_eq!(ed.background.bg, p.background);
         assert_eq!(ed.background.fg, p.text);
         assert_eq!(ed.text.fg, p.text);
@@ -1636,7 +2022,7 @@ mod tests {
             for color in [style.fg, style.bg] {
                 assert!(
                     color.is_reset() || allowed.contains(&color),
-                    "editor light style color {color:?} is outside the Claude color set"
+                    "editor orange style color {color:?} is outside the Claude color set"
                 );
             }
             if !style.bg.is_reset() && !style.fg.is_reset() {
@@ -1680,27 +2066,444 @@ mod tests {
     }
 
     #[test]
+    fn roxy_palette_is_restrained_periwinkle_blue_theme() {
+        use crate::buffer::Buffer;
+        use crate::editor::{CodeEditorStyle, SyntaxKind, SyntaxStyles};
+        use crate::rect::Rect;
+        use crate::widgets::ButtonState;
+
+        let p = ThemePalette::roxy();
+        let allowed = roxy_colors();
+        assert_eq!(p.background, Color::hex(0xF4F6FB)); // mist page
+        assert_eq!(p.status_bar, Color::hex(0xE9EDF6));
+        assert_eq!(p.panel, Color::hex(0xFFFFFF)); // white blouse/card
+        assert_eq!(p.panel_alt, Color::hex(0xEDF0F7));
+        assert_eq!(p.header, Color::hex(0xDDE3F0));
+        assert_eq!(p.input, Color::hex(0xFFFFFF));
+        assert_eq!(p.popup, Color::hex(0xFFFFFF));
+        assert_eq!(p.table_row, Color::hex(0xFFFFFF));
+        assert_eq!(p.table_alt, Color::hex(0xF4F6FB));
+        assert_eq!(p.button, Color::hex(0xDDE3F0));
+        assert_eq!(p.selection_row, Color::hex(0xC9D2E5)); // periwinkle selection
+        assert_eq!(p.border, Color::hex(0xB9C3D6));
+        assert_eq!(p.border_soft, Color::hex(0xD8DEEA));
+        assert_eq!(p.text, Color::hex(0x1B2233));
+        assert_eq!(p.strong, Color::hex(0x121826));
+        // Slightly refined from #5B657A so readable/disabled text keeps AA on
+        // the periwinkle selection fill and semantic tints.
+        assert_eq!(p.muted, Color::hex(0x4E586C));
+        assert_eq!(p.dim, Color::hex(0x8A93A6)); // decorative only
+        assert_eq!(p.accent, Color::hex(0x5D6BA8)); // soft periwinkle
+        assert_eq!(p.accent_hover, Color::hex(0x4E5C93));
+        assert_eq!(p.accent_focus, Color::hex(0x56649E));
+        assert_eq!(p.accent_bg, Color::hex(0xDCE2F3));
+        assert_eq!(p.primary, Color::hex(0x1E2840)); // deep desaturated navy
+        assert_eq!(p.secondary, Color::hex(0xDDE3F0));
+        assert_eq!(p.warning, Color::hex(0x9A6A45));
+        assert_eq!(p.warning_bg, Color::hex(0xF1DED1));
+        assert_eq!(p.error, Color::hex(0xA84E55));
+        assert_eq!(p.error_bg, Color::hex(0xF2D9DC));
+        assert_eq!(p.success, Color::hex(0x557D6E)); // muted, not loud green
+        assert_eq!(p.success_bg, Color::hex(0xD5E5DF));
+        assert_eq!(p.info, Color::hex(0x5878A8));
+        assert_eq!(p.info_bg, Color::hex(0xD8E1F2));
+        assert_eq!(p.chart_grid, Color::hex(0xDCE1EC));
+        assert_eq!(p.state_bg, Color::hex(0xE9EDF6));
+        assert_eq!(p.state_neutral, Color::hex(0x8A93A6));
+        assert_eq!(p.state_label.fg, Color::hex(0x1B2233));
+        assert_eq!(
+            p.series,
+            [
+                Color::hex(0x4C6FA8),
+                Color::hex(0x5C8874),
+                Color::hex(0xA07A45),
+                Color::hex(0xA8545B),
+                Color::hex(0x7A6CA8),
+                Color::hex(0x4F8996),
+                Color::hex(0x9A6289),
+                Color::hex(0x5A6477),
+            ]
+        );
+        // Low-saturation identity: OKLab chroma of the periwinkle accent stays
+        // restrained rather than saturated tech blue.
+        let (_, accent_a, accent_b) = oklab(p.accent);
+        assert!(
+            (accent_a * accent_a + accent_b * accent_b).sqrt() < 0.14,
+            "Roxy accent is too saturated for a restrained palette"
+        );
+
+        // Every palette/editor/syntax color comes from the documented Roxy set.
+        for color in palette_colors(&p)
+            .into_iter()
+            .chain(p.series)
+            .chain(p.state_series)
+        {
+            assert!(
+                allowed.contains(&color),
+                "Roxy palette color {color:?} is outside the Roxy color set"
+            );
+        }
+
+        // Default remains dark; Orange remains separately available.
+        assert_eq!(Theme::default(), Theme::dark());
+        assert_eq!(ThemePalette::default(), ThemePalette::dark());
+        assert_eq!(Theme::orange().palette, ThemePalette::orange());
+        assert_eq!(Theme::roxy().palette, ThemePalette::roxy());
+        assert_ne!(Theme::orange().palette, Theme::roxy().palette);
+
+        let roxy = Theme::roxy();
+        // Body text and readable muted text stay AA on all neutral surfaces.
+        for surface in [
+            p.background,
+            p.panel,
+            p.panel_alt,
+            p.header,
+            p.input,
+            p.popup,
+            p.table_row,
+            p.table_alt,
+            p.selection_row,
+            p.accent_bg,
+            p.error_bg,
+            p.warning_bg,
+            p.success_bg,
+            p.info_bg,
+            p.state_bg,
+        ] {
+            assert!(
+                contrast(p.text, surface) >= 7.0,
+                "Roxy body text contrast on {surface:?} is too low"
+            );
+            assert!(
+                contrast(p.muted, surface) >= 4.5,
+                "Roxy muted text contrast on {surface:?} is too low"
+            );
+        }
+        assert!(contrast(p.accent, p.background) >= 4.5);
+        assert!(contrast(p.accent, p.panel) >= 4.5);
+        assert!(contrast(p.error, p.panel) >= 4.5);
+        assert!(contrast(p.error, p.background) >= 4.5);
+
+        // Restrained controls: deep navy primary with pale text, periwinkle
+        // hover/focus accents, readable disabled state without DIM.
+        assert_eq!(roxy.control.normal.bg, Color::hex(0x1E2840));
+        assert_eq!(roxy.control.normal.fg, Color::hex(0xF4F6FB));
+        assert_ne!(roxy.control.normal.bg, p.accent);
+        assert_eq!(roxy.control.hover.bg, p.accent_hover);
+        assert_eq!(roxy.control.hover.fg, p.background);
+        assert_eq!(roxy.control.active.bg, p.primary);
+        assert_eq!(roxy.control.active.fg, p.background);
+        assert_eq!(roxy.control.focused.bg, p.accent_focus);
+        assert_eq!(roxy.control.focused.fg, p.background);
+        assert_eq!(roxy.control.disabled.bg, p.panel_alt);
+        assert_eq!(roxy.control.disabled.fg, p.muted);
+        assert!(!roxy.control.disabled.mods.contains(Mods::DIM));
+        assert_eq!(roxy.dialog.danger.disabled.bg, p.panel_alt);
+        assert_eq!(roxy.dialog.danger.disabled.fg, p.muted);
+        assert!(!roxy.dialog.danger.disabled.mods.contains(Mods::DIM));
+        assert_eq!(roxy.field.label_disabled.fg, p.muted);
+        assert_eq!(roxy.field.text_disabled.fg, p.muted);
+        assert_eq!(roxy.field.placeholder.fg, p.muted);
+        assert_eq!(roxy.field.help.fg, p.muted);
+        assert_eq!(roxy.field.field_disabled.bg, p.panel_alt);
+        assert_eq!(roxy.popup.disabled.fg, p.muted);
+        assert_eq!(roxy.popup.muted.fg, p.muted);
+        assert_eq!(roxy.tree.prefix_style.fg, p.muted);
+        assert_eq!(roxy.markdown.quote.fg, p.muted);
+        assert!(!roxy.tooltip.text.mods.contains(Mods::BOLD));
+
+        // Audit all Roxy fg/bg style pairs for AA readability.
+        for style in [
+            roxy.control.normal,
+            roxy.control.hover,
+            roxy.control.active,
+            roxy.control.focused,
+            roxy.control.disabled,
+            roxy.dialog.danger.normal,
+            roxy.dialog.danger.hover,
+            roxy.dialog.danger.active,
+            roxy.dialog.danger.focused,
+            roxy.dialog.danger.disabled,
+            roxy.table.header_style,
+            roxy.table.header_sort_style,
+            roxy.table.row_style,
+            roxy.table.row_alt_style,
+            roxy.table.selected_row_style,
+            roxy.table.selected_cell_style,
+            roxy.tree.row_style,
+            roxy.tree.row_alt_style,
+            roxy.tree.selected_row_style,
+            roxy.tree.drop_valid_style,
+            roxy.tree.drop_invalid_style,
+            roxy.dialog.background,
+            roxy.tooltip.background,
+            roxy.field.selection,
+            roxy.field.cursor,
+            roxy.popup.background,
+            roxy.popup.hover,
+            roxy.popup.selected,
+            roxy.markdown.code,
+            roxy.markdown.code_block,
+        ] {
+            assert_ne!(style.fg, Color::Reset);
+            assert_ne!(style.bg, Color::Reset);
+            assert!(
+                contrast(style.fg, style.bg) >= 4.5,
+                "Roxy style {style:?} contrast {:.2} is below AA",
+                contrast(style.fg, style.bg)
+            );
+        }
+        for (fg, bg, label) in [
+            (
+                roxy.table.scrollbar_track_style.fg,
+                p.table_row,
+                "scrollbar track",
+            ),
+            (
+                roxy.table.scrollbar_thumb_style.fg,
+                p.table_row,
+                "scrollbar thumb",
+            ),
+            (roxy.tree.prefix_style.fg, p.table_row, "tree prefix"),
+            (roxy.tree.prefix_style.fg, p.table_alt, "tree alt prefix"),
+            (
+                roxy.tree.prefix_style.fg,
+                p.selection_row,
+                "selected tree prefix",
+            ),
+            (roxy.tree.marker_style.fg, p.table_row, "tree marker"),
+            (
+                roxy.tree.marker_style.fg,
+                p.selection_row,
+                "selected tree marker",
+            ),
+            (
+                roxy.dialog.title.fg,
+                roxy.dialog.background.bg,
+                "dialog title",
+            ),
+            (
+                roxy.dialog.message.fg,
+                roxy.dialog.background.bg,
+                "dialog message",
+            ),
+            (
+                roxy.tooltip.text.fg,
+                roxy.tooltip.background.bg,
+                "tooltip text",
+            ),
+            (roxy.field.label.fg, p.panel, "field label"),
+            (roxy.field.label.fg, p.background, "field label on page"),
+            (roxy.field.label_focused.fg, p.panel, "focused label"),
+            (
+                roxy.field.label_focused.fg,
+                p.background,
+                "focused label on page",
+            ),
+            (roxy.field.label_disabled.fg, p.background, "disabled label"),
+            (roxy.field.text.fg, roxy.field.field.bg, "field text"),
+            (
+                roxy.field.text_disabled.fg,
+                roxy.field.field_disabled.bg,
+                "disabled field text",
+            ),
+            (
+                roxy.field.text_error.fg,
+                roxy.field.field_error.bg,
+                "error field text",
+            ),
+            (
+                roxy.field.placeholder.fg,
+                roxy.field.field.bg,
+                "placeholder",
+            ),
+            (
+                roxy.field.placeholder.fg,
+                roxy.field.field_focused.bg,
+                "focused placeholder",
+            ),
+            (
+                roxy.field.placeholder.fg,
+                roxy.field.field_disabled.bg,
+                "disabled placeholder",
+            ),
+            (roxy.field.help.fg, roxy.field.field.bg, "field help"),
+            (roxy.field.error.fg, roxy.field.field.bg, "field error"),
+            (
+                roxy.popup.disabled.fg,
+                roxy.popup.background.bg,
+                "popup disabled",
+            ),
+            (roxy.popup.muted.fg, roxy.popup.background.bg, "popup muted"),
+            (
+                roxy.popup.section.fg,
+                roxy.popup.background.bg,
+                "popup section",
+            ),
+            (
+                roxy.popup.danger.fg,
+                roxy.popup.background.bg,
+                "popup danger",
+            ),
+            (roxy.markdown.body.fg, p.background, "markdown body"),
+            (roxy.markdown.headings[0].fg, p.background, "markdown h1"),
+            (roxy.markdown.headings[1].fg, p.background, "markdown h2"),
+            (roxy.markdown.headings[2].fg, p.background, "markdown h3"),
+            (roxy.markdown.headings[5].fg, p.background, "markdown h6"),
+            (roxy.markdown.quote.fg, p.background, "markdown quote"),
+            (roxy.markdown.link.fg, p.background, "markdown link"),
+            (roxy.markdown.bullet.fg, p.background, "markdown bullet"),
+        ] {
+            assert!(
+                contrast(fg, bg) >= 4.5,
+                "Roxy {label} contrast {:.2} is below AA",
+                contrast(fg, bg)
+            );
+        }
+
+        // Rendered disabled button uses muted text on pale surface, no DIM.
+        let mut disabled = ButtonState::new();
+        disabled.set_enabled(false);
+        let mut buf = Buffer::new(12, 1);
+        {
+            let mut view = buf.view();
+            disabled.render(&mut view, Rect::new(0, 0, 10, 1), "Disabled", &roxy.control);
+        }
+        let cell = buf.cell(0, 0);
+        assert_eq!(cell.style.fg, p.muted);
+        assert_eq!(cell.style.bg, p.panel_alt);
+        assert!(!cell.style.mods.contains(Mods::DIM));
+        assert!(contrast(cell.style.fg, cell.style.bg) >= 4.5);
+
+        // Roxy editor/syntax derive from the same palette and stay AA.
+        let ed = CodeEditorStyle::roxy();
+        assert_eq!(ed, CodeEditorStyle::from_theme(&Theme::roxy()));
+        assert_eq!(ed.syntax, SyntaxStyles::roxy());
+        assert_eq!(ed.syntax, SyntaxStyles::from_theme(&Theme::roxy()));
+        assert_eq!(ed.background.bg, p.background);
+        assert_eq!(ed.background.fg, p.text);
+        assert_eq!(ed.text.fg, p.text);
+        assert_eq!(ed.gutter.bg, p.panel);
+        assert_eq!(ed.gutter_text.fg, p.muted);
+        assert_eq!(ed.popup.bg, p.popup);
+        assert_eq!(ed.popup_selected.bg, p.primary);
+        assert_eq!(ed.popup_selected.fg, p.background);
+        assert_eq!(ed.popup_selected_detail.fg, p.panel_alt);
+        assert_eq!(ed.popup_selected_detail.bg, p.primary);
+        assert_ne!(ed.popup_selected_detail.fg, ed.popup_selected.fg);
+        assert_eq!(ed.selection.bg, p.selection_row);
+        assert_eq!(ed.search_match.bg, p.accent_bg);
+        assert_eq!(ed.search_match_current.bg, p.primary);
+        assert_eq!(ed.search_match_current.fg, p.background);
+        assert_eq!(ed.breakpoint.fg, p.error);
+        assert_eq!(ed.fold_marker.fg, p.muted);
+        assert_eq!(ed.issue_line.bg, p.error_bg);
+        assert_eq!(ed.diagnostic_error.fg, p.text);
+        assert_eq!(ed.diagnostic_error.bg, p.error_bg);
+
+        let editor_styles = [
+            ed.background,
+            ed.text,
+            ed.gutter,
+            ed.gutter_text,
+            ed.active_line,
+            ed.active_gutter,
+            ed.current_line_number,
+            ed.selection,
+            ed.cursor,
+            ed.debug_line,
+            ed.issue_line,
+            ed.breakpoint,
+            ed.fold_marker,
+            ed.fold_placeholder,
+            ed.search_match,
+            ed.search_match_current,
+            ed.popup,
+            ed.popup_selected,
+            ed.popup_selected_detail,
+            ed.popup_detail,
+            ed.signature,
+            ed.diagnostic_error,
+        ];
+        for style in editor_styles {
+            for color in [style.fg, style.bg] {
+                assert!(
+                    color.is_reset() || allowed.contains(&color),
+                    "Roxy editor style color {color:?} is outside the Roxy color set"
+                );
+            }
+            if !style.bg.is_reset() && !style.fg.is_reset() {
+                assert!(
+                    contrast(style.fg, style.bg) >= 4.5,
+                    "Roxy editor style contrast {:.2} is below AA",
+                    contrast(style.fg, style.bg)
+                );
+            }
+        }
+        for kind in [
+            SyntaxKind::Comment,
+            SyntaxKind::String,
+            SyntaxKind::Number,
+            SyntaxKind::Keyword,
+            SyntaxKind::Function,
+            SyntaxKind::Type,
+            SyntaxKind::Variable,
+            SyntaxKind::Operator,
+            SyntaxKind::Bracket,
+            SyntaxKind::Constant,
+            SyntaxKind::Attribute,
+        ] {
+            let style = ed.syntax.style(kind);
+            assert!(allowed.contains(&style.fg));
+            // Periwinkle accent does not meet AA on selection/tint backgrounds,
+            // so Roxy syntax falls back to readable Ink consistently.
+            assert_eq!(style.fg, p.text);
+            for bg in [
+                p.background,
+                p.panel,
+                p.panel_alt,
+                p.selection_row,
+                p.accent_bg,
+                p.error_bg,
+            ] {
+                assert!(
+                    contrast(style.fg, bg) >= 4.5,
+                    "Roxy syntax {kind:?} contrast on {bg:?} too low"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn editor_styles_derive_from_theme_palette() {
         use crate::editor::{CodeEditorStyle, SyntaxKind, SyntaxStyles};
 
         assert_eq!(
-            CodeEditorStyle::light(),
-            CodeEditorStyle::from_theme(&Theme::light())
+            CodeEditorStyle::orange(),
+            CodeEditorStyle::from_theme(&Theme::orange())
         );
         assert_eq!(
             CodeEditorStyle::dark(),
             CodeEditorStyle::from_theme(&Theme::dark())
         );
         assert_eq!(
-            SyntaxStyles::light(),
-            SyntaxStyles::from_theme(&Theme::light())
+            SyntaxStyles::orange(),
+            SyntaxStyles::from_theme(&Theme::orange())
+        );
+        assert_eq!(
+            CodeEditorStyle::roxy(),
+            CodeEditorStyle::from_theme(&Theme::roxy())
         );
         assert_eq!(
             SyntaxStyles::dark(),
             SyntaxStyles::from_theme(&Theme::dark())
         );
+        assert_eq!(
+            SyntaxStyles::roxy(),
+            SyntaxStyles::from_theme(&Theme::roxy())
+        );
 
-        for theme in [Theme::light(), Theme::dark()] {
+        for theme in [Theme::orange(), Theme::roxy(), Theme::dark()] {
             let p = theme.palette;
             let ed = CodeEditorStyle::from_theme(&theme);
             assert_eq!(ed, CodeEditorStyle::from_palette(&p));
@@ -1884,27 +2687,37 @@ mod tests {
             }
         }
 
-        // Primary is Ink in light and cyan in dark; in both cases the
-        // contrast helper picks the page background (Ivory/dark) as foreground
-        // (light syntax accent Clay falls back to readable Ink).
-        let light = CodeEditorStyle::light();
+        // Primary is Ink in Orange, deep navy in Roxy and cyan in dark; in
+        // every case the contrast helper picks the page background as light
+        // foreground. Orange Clay and Roxy periwinkle accent fall back to
+        // readable Ink for syntax on tinted/selection backgrounds.
+        let orange = CodeEditorStyle::orange();
+        let roxy = CodeEditorStyle::roxy();
         let dark = CodeEditorStyle::dark();
-        assert_eq!(light.cursor.fg, ThemePalette::light().background);
+        assert_eq!(orange.cursor.fg, ThemePalette::orange().background);
+        assert_eq!(roxy.cursor.fg, ThemePalette::roxy().background);
         assert_eq!(dark.cursor.fg, ThemePalette::dark().background);
-        assert_eq!(light.popup_selected.fg, ThemePalette::light().background);
+        assert_eq!(orange.popup_selected.fg, ThemePalette::orange().background);
+        assert_eq!(roxy.popup_selected.fg, ThemePalette::roxy().background);
         assert_eq!(dark.popup_selected.fg, ThemePalette::dark().background);
-        assert_eq!(light.background.bg, Color::hex(0xFAF9F5));
+        assert_eq!(orange.background.bg, Color::hex(0xFAF9F5));
+        assert_eq!(roxy.background.bg, Color::hex(0xF4F6FB));
         assert_eq!(dark.background.bg, ThemePalette::dark().background);
         assert_eq!(
-            light.syntax.comment.fg,
-            ThemePalette::light().text,
-            "light Clay accent is not readable as syntax text; Ink fallback is used"
+            orange.syntax.comment.fg,
+            ThemePalette::orange().text,
+            "Orange Clay accent is not readable as syntax text; Ink fallback is used"
+        );
+        assert_eq!(
+            roxy.syntax.comment.fg,
+            ThemePalette::roxy().text,
+            "Roxy periwinkle accent is not AA on all editor surfaces; Ink fallback is used"
         );
         assert_eq!(dark.syntax.comment.fg, ThemePalette::dark().accent);
 
         // Custom palette overrides propagate directly to every derived field,
         // proving the editor style is not hardcoded.
-        let mut custom = ThemePalette::light();
+        let mut custom = ThemePalette::orange();
         custom.background = Color::hex(0xFFFFFF);
         custom.panel = Color::hex(0xFAFAFA);
         custom.panel_alt = Color::hex(0xF0F0F0);

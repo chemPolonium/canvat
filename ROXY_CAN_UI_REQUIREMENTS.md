@@ -51,6 +51,19 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-26：浅色主题更名 Orange 并新增 Roxy 低饱和冷蓝主题（基于 v0.12.0）
+
+- **破坏性更名（alpha 无兼容别名）**：移除 `Theme::light()` / `ThemePalette::light()`，统一改名为 `Theme::orange()` / `ThemePalette::orange()`；编辑器便捷包装同步更名为 `CodeEditorStyle::orange()` / `SyntaxStyles::orange()`（原 `light()` 移除）；仓库内调用、示例、测试与文档全部更新。`Theme::default()` / `ThemePalette::default()` 仍为深色。
+- **新增 Roxy 主题**：`Theme::roxy()` / `ThemePalette::roxy()` 以角色 Roxy（柔和紫蓝发、灰蓝眼、白衬衫、冷色领口、深色缎带）为灵感，保持低饱和、克制的冷蓝 periwinkle 色系，不做高饱和科技蓝：
+  - 页面 `#F4F6FB` 雾蓝；状态栏/state_bg `#E9EDF6`；卡片/输入/弹窗/表格主行 `#FFFFFF`；panel_alt `#EDF0F7`；header/button/secondary `#DDE3F0`；表格交替行 `#F4F6FB`；选区 `#C9D2E5`；边框 `#B9C3D6`/`#D8DEEA`；表格网格 `#DCE1EC`。
+  - 正文 `#1B2233`，强调文字 `#121826`；可读 muted `#4E586C`（由建议 `#5B657A` 略调深，保证在 `#C9D2E5` 选区及语义浅底上仍 ≥4.5:1）；`#8A93A6` 仅作装饰/非关键；`state_neutral=#8A93A6`。
+  - 主按钮深海军蓝 `#1E2840` + 雾白 `#F4F6FB` 文字；hover `#4E5C93`、focus `#56649E` 均为克制 periwinkle 配雾白文字（AA）；禁用控件 `#EDF0F7` 底 + `#4E586C` 且不用 `DIM`，按钮/字段/弹窗禁用与 placeholder 全部保持 AA。
+  - 小 accent：periwinkle `#5D6BA8`（hover `#4E5C93`/focus `#56649E`/tint `#DCE2F3`），不填充主按钮；语义色 warning `#9A6A45`/`#F1DED1`、error `#A84E55`/`#F2D9DC`、success `#557D6E`/`#D5E5DF`、info `#5878A8`/`#D8E1F2` 保持柔和语义区分。
+  - 8 色 series：`#4C6FA8`/`#5C8874`/`#A07A45`/`#A8545B`/`#7A6CA8`/`#4F8996`/`#9A6289`/`#5A6477`，对 White 行均 ≥3:1 且 OKLab 最小间距 ≥0.05；state_series 使用柔和语义/冷色组合并保持互异与间距。
+- **Roxy 派生样式**：`Theme::roxy()` 的 control/table/tree/dialog/tooltip/field/popup/backdrop/markdown 全部由 Roxy palette 派生；dialog 标题、Markdown H1/H2、链接与 bullet 使用可读 periwinkle accent，表格/树选中行用 `#121826` 文本与 `#C9D2E5` 底，字段 cursor 使用 deep navy/pale，焦点 label 使用 `#4E5C93`，错误字段保持 `#A84E55` on White。
+- **编辑器派生**：`CodeEditorStyle::roxy()` / `SyntaxStyles::roxy()` 与 `from_theme(&Theme::roxy())` / `from_palette(&ThemePalette::roxy())` 自动派生：背景 `#F4F6FB`、gutter/popup/active line `#FFFFFF`、active gutter/debug line `#EDF0F7`、选区 `#C9D2E5`、搜索高亮 `#DCE2F3`、问题行 `#F2D9DC`、光标/当前匹配/选中弹层项 `#1E2840` 配 `#F4F6FB`、选中弹层 detail `#EDF0F7` on `#1E2840`（AA 12.85:1，与 label 层次不同）、断点 `#A84E55`；语法在 tint/选区上因 periwinkle accent 不足 AA 自动回退可读 Ink `#1B2233`。
+- **测试**：新增 `roxy_palette_is_restrained_periwinkle_blue_theme` 等覆盖精确 token、OKLab accent chroma 低饱和限制、允许色集合、正文/muted/禁用/placeholder/按钮/tooltip/弹窗/字段/Markdown/编辑器语法 AA 对比度、实际渲染禁用按钮单元格、无 `DIM`、主按钮非 accent 填充、语义色区分、series/state series 允许色/感知间距/对 White 行 ≥3:1；Orange 主题原有测试继续全通过；`CodeEditorStyle::from_theme` 验证 dark/Orange/Roxy 三套主题与自定义 palette 传播。
+
 ## 2026-12-25：SelectState / MultiSelectState 弹层整行背景修复
 
 - 修复 `SelectState::render_popup` 与 `MultiSelectState::render_popup` 只给文字/字形
@@ -73,7 +86,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   - 浅色：Parchment `#F0EEE6` on Ink `#141413`，对比度 15.87:1（label 为 Ivory `#FAF9F5` 17.5:1，形成层次）。
   - 深色：`#162234` on cyan `#60CAFF`，对比度 8.68:1（label 为 `#050910` 10.82:1）。
   - 未选中行：`popup_detail`（浅色 `#5E5D59` on White 6.59:1；深色 `#96A6BE` on `#101A2A` 7.06:1）仍可读。
-- 回归测试：离屏 `Buffer` 实际渲染 `CodeEditorState` 补全弹层（light + dark），断言选中行 detail 单元格 fg/bg 对比度 ≥4.5、fg 不等于 label fg、不等于旧错误 muted detail 颜色、不等于语义 error 颜色，且未选中行 detail 对比度 ≥4.5；同时更新 `CompletionPopupStyle` 构造测试、主题 palette 派生字段测试、README/CHANGELOG。
+- 回归测试：离屏 `Buffer` 实际渲染 `CodeEditorState` 补全弹层（Orange + Roxy + dark），断言选中行 detail 单元格 fg/bg 对比度 ≥4.5、fg 不等于 label fg、不等于旧错误 muted detail 颜色、不等于语义 error 颜色，且未选中行 detail 对比度 ≥4.5；同时更新 `CompletionPopupStyle` 构造测试、主题 palette 派生字段测试、README/CHANGELOG。
 
 ## 2026-12-25：可复用 `CompletionPopupState` 补全弹层（基于 v0.12.0）
 
@@ -125,7 +138,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   （共享绘制/导航/鼠标命中/hover/wheel）；其公开 API、样式字段、快捷键与既有测试保持
   兼容。此次为纯新增原语，无破坏性变更。
 
-## 2026-12-25：Theme::light() 采用实测 Claude/Anthropic 配色（基于 v0.12.0，重做）
+## 2026-12-25：Theme::orange() 采用实测 Claude/Anthropic 配色（基于 v0.12.0，重做）
 
 - 浅色配色以实际 Claude/Anthropic UI 实测颜色为准，替换此前错误的近似色（不再使用亮绿 `#3AA76D`、橙底主按钮或 `#B5A89C` 灰字）：
   - 核心中性色：Ink/Charcoal `#141413`（正文与主按钮底）、Ivory `#FAF9F5`（页面底/主按钮文字）、White `#FFFFFF`（抬升卡片/输入/弹窗/tooltip）、Cream `#F5F4ED`、Parchment `#F0EEE6`、Oat `#E8E6DC`、Sand `#DEDCD1`、边框 `#D1CFC5`/`#DEDCD1`、次要文字 `#5E5D59`、Graphite `#30302E`、subtle `#87867F`（仅装饰/非关键）、Mid Gray `#B0AEA5`。
@@ -138,7 +151,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
 - 调色板映射：`background #FAF9F5`、`status_bar/table_alt #F5F4ED`、`panel/input/popup/table_row #FFFFFF`、`panel_alt/state_bg #F0EEE6`、`header/button/secondary #E8E6DC`、`selection_row/border_soft/chart_grid #DEDCD1`、`border #D1CFC5`、`text/strong/primary #141413`、`muted #5E5D59`、`dim #87867F`、`accent #D97757`、`accent_hover #C6613F`、`accent_focus #C46849`、`accent_bg #EBC9B7`、`warning #C6613F`/`warning_bg #EBC9B7`、`error #BF4D43`/`error_bg #EBC9B7`、`success #788C5D`/`success_bg #BCD1CA`、`info #6A9BCC`/`info_bg #CBCADB`、`state_neutral #B0AEA5`、`state_label` Ink bold。`ThemePalette` 新增 `accent_hover`/`accent_focus`；`Theme::dark()` 调色板保持不变，`Theme::default()` 仍为深色。
 - 所有浅色派生样式（`control`、table、tree、dialog、tooltip、field、popup、markdown、Backdrop、滚动条、下拉/多选弹层）均按上述映射更新；Clay 不再作为链接/标题/选中文本等低对比文字色，改用 Ink/可读文字色并与下划线/粗体/高亮背景组合。
 - `CodeEditorStyle::from_theme` / `from_palette` 与 `SyntaxStyles::from_theme` / `from_palette` 自动跟随新浅色 palette：Ivory 背景、White gutter/当前行/popup、Parchment active gutter/debug line、Sand 选区、pastel `#EBC9B7` 搜索匹配/问题行、Ink 光标/当前匹配/选中弹层项（配 Ivory 前景）、Ink 语法文字（Clay 在浅色下对比度不足自动回退到 Readable Ink，深色仍用 cyan accent）、Error `#BF4D43` 仅作语义断点标记；深色主题保持原深色 palette 并继续从 palette 派生编辑器样式。
-- 测试更新：精确实测 Claude token 值校验、所有浅色 palette/editor/syntax 颜色属于实测 Claude 色集、正文/次要/禁用/placeholder/按钮/tooltip/弹窗/字段/Markdown/语法 AA 对比度、实际渲染的禁用按钮单元格颜色与无 `DIM` 校验、主按钮 Ink+Ivory 非 Clay 填充校验、muted Olive success 非亮绿校验、Claude 柔和面层的 surface separation、浅色 series/state series 允许色/感知间距/对 White 行 ≥3:1 对比度、以及 `from_theme(light/dark)` / 自定义 palette 传播测试。
+- 测试更新：精确实测 Claude token 值校验、所有浅色 palette/editor/syntax 颜色属于实测 Claude 色集、正文/次要/禁用/placeholder/按钮/tooltip/弹窗/字段/Markdown/语法 AA 对比度、实际渲染的禁用按钮单元格颜色与无 `DIM` 校验、主按钮 Ink+Ivory 非 Clay 填充校验、muted Olive success 非亮绿校验、Claude 柔和面层的 surface separation、浅色 series/state series 允许色/感知间距/对 White 行 ≥3:1 对比度、以及 `from_theme(dark/Orange/Roxy)` / 自定义 palette 传播测试。
 
 ## 2026-12-24：CodeEditorState 多光标 / 软换行 / 正则搜索（基于 v0.11.0）
 
@@ -361,7 +374,7 @@ pub struct TableStyle {
   为总开关，关闭所有表头/数据区竖线。
 - 横线/竖线仍使用边界规则层（`View::vline`），不占字符格、不改变列宽与
   文本位置，正确处理固定列、连续横向滚动裁剪、滚动条车道与 region 裁剪。
-- `Theme::dark()/light()` 默认 `vertical_lines: true`、
+- `Theme::dark()/orange()/roxy()` 默认 `vertical_lines: true`、
   `vertical_body_lines: false`、`vertical_line: Line::thin(border_soft)`。
 
 ## 2026-12-22：Table 列宽拖拽光标与恢复（基于 v0.10.6）
@@ -402,7 +415,7 @@ pub struct TableStyle {
 - 绘制范围：表格左/右边缘 + 每个可见列边界（含固定列与横向滚动裁剪后的
   可见边界），纵向覆盖表头与可见数据 body 行，不到纵向滚动条车道。
 - 颜色/粗细：`vertical_line: Line` 可配颜色与 1/2/3px 粗细；`Theme::dark()`
-  /`Theme::light()` 默认使用 `ThemePalette::border_soft` 的细线。
+  /`Theme::orange()` 默认使用 `ThemePalette::border_soft` 的细线。
 - 关闭：设置 `TableStyle::vertical_lines = false` 即不绘制任何竖线。
 
 ## 2026-12-22：原生选择文件夹对话框 `SelectFolderDialog`（基于 v0.10.4）
@@ -507,7 +520,7 @@ let menu = MenuState::new(vec![
 ## 2026-12-22：主题调色板 `ThemePalette`（基于 v0.10.0）
 
 `roxy-can` 原生界面不再需要维护自定义浅/深 hex `Palette`：直接使用
-`Theme::light()` / `Theme::dark()`，通过公开的 `theme.palette: ThemePalette`
+`Theme::orange()` / `Theme::dark()`，通过公开的 `theme.palette: ThemePalette`
 取原始 token 自绘面板、按钮、状态栏、弹窗与图表；框架内置的
 `control` / `table` / `dialog` / `tooltip` / `field` / `popup` /
 `backdrop` / `markdown` 均由同一套调色板派生。
@@ -515,7 +528,7 @@ let menu = MenuState::new(vec![
 ```rust
 use canvat::{Style, Theme};
 
-let theme = Theme::dark(); // 或 Theme::light()
+let theme = Theme::dark(); // 或 Theme::orange()
 let p = theme.palette;
 
 view.fill_bg(panel_rect, p.panel);
@@ -546,7 +559,7 @@ let state_label = p.state_label;
   `panel_style()`、`panel_alt_style()`、`header_style()`、`input_style()`、
   `popup_style()`、`table_row_style()`、`table_alt_style()`、
   `button_style()`、`selection_row_style()`。也可单独调用
-  `ThemePalette::dark()` / `ThemePalette::light()`。
+  `ThemePalette::dark()` / `ThemePalette::orange()`。
 - 浅色主题的按钮 normal 背景（`palette.button`）与面板/表格行有明确对比，
   不再白按钮融进白面板；危险按钮、错误字段、选中行等也统一使用语义 token。
 

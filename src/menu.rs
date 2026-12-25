@@ -1957,7 +1957,11 @@ mod tests {
         );
         assert!(menu.is_open());
 
-        for style in [Theme::dark().popup, Theme::light().popup] {
+        for style in [
+            Theme::dark().popup,
+            Theme::orange().popup,
+            Theme::roxy().popup,
+        ] {
             let mut buf = Buffer::new(28, 7);
             {
                 let mut v = buf.view();
