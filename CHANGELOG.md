@@ -15,7 +15,8 @@ are allowed and expected between releases.
   `set_items_open`, `with_items`, `close`); state owns selected index, scroll
   window, `max_rows` (default 8), `select`/`selected`/`selected_item`/
   `scroll_offset`, adaptive anchored `layout`/`popup_rect`/`hit` clamped to
-  bounds, `render` (background, selected row, detail, boundary rule border),
+  bounds, `render` (background, selected row, selected-row detail via
+  `selected_detail`, unselected detail, boundary rule border),
   `handle_key` (`Up/Down/PageUp/PageDown/Enter/Tab/Esc` ->
   `Ignored/Changed/Accept(index)/Close`) and `handle_mouse` (hover selection,
   left-click accept, wheel scrolling, hit testing). `CompletionItem` is
@@ -74,6 +75,25 @@ are allowed and expected between releases.
   Olive success (no neon green), surface separation suited to Claude's subtle
   neutrals, and dark/light editor derivation/custom palette propagation. The
   dark preset palette remains unchanged and `Theme::default()` stays dark.
+
+### Fixed
+- **Completion popup selected-row detail readability**: `CompletionPopupStyle`
+  gains a public `selected_detail: Style` field (default reversed + italic to
+  match the default reversed selected style), and `CompletionPopupState::render`
+  now uses it instead of the unselected `detail` style when drawing detail text
+  on the selected row. This fixes light-theme selected rows where Ink
+  `#141413` background + Ivory label previously rendered the detail in
+  `p.muted` `#5E5D59` (near-invisible on the dark selection background).
+  `CodeEditorStyle` gains a palette-derived `popup_selected_detail` field
+  (`Parchment #F0EEE6` on Ink in light, AA 15.87:1; dark navy `#162234` on
+  cyan in dark, AA 8.68:1) distinct from both the selected label foreground
+  and the unselected `popup_detail`, wired through
+  `editor_completion_popup_style`; unselected detail stays readable via
+  `popup_detail` on the popup surface. Added offscreen `Buffer` regression
+  tests asserting the selected-row detail cell contrast is >= 4.5, differs
+  from the label and old muted detail color, never uses the semantic error
+  color, and unselected detail remains readable in both themes. Updated all
+  `CompletionPopupStyle` constructors/tests and docs for the new field.
 
 ## v0.12.0
 

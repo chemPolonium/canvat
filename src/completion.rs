@@ -58,8 +58,11 @@ const WHEEL_STEP: usize = 3;
 ///
 /// The popup fills its resolved rectangle with [`background`](Self::background),
 /// highlights the selected row with [`selected`](Self::selected), draws detail
-/// text with [`detail`](Self::detail) and outlines the boundary with
-/// [`border`](Self::border) (boundary rules do not consume cells).
+/// text with [`detail`](Self::detail) on unselected rows and
+/// [`selected_detail`](Self::selected_detail) on the selected row, and outlines
+/// the boundary with [`border`](Self::border) (boundary rules do not consume
+/// cells). Callers should keep selected label/detail readable against the
+/// selected background (for example via theme-derived styles).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompletionPopupStyle {
     /// Base row style (foreground/background) for unselected rows. Filled over
@@ -69,7 +72,11 @@ pub struct CompletionPopupStyle {
     pub border: Line,
     /// Full-row style for the currently selected candidate.
     pub selected: Style,
-    /// Style for candidate detail text.
+    /// Style for candidate detail text on the selected row. Must stay
+    /// readable against [`selected`](Self::selected)'s background while
+    /// remaining visually subordinate to the selected label.
+    pub selected_detail: Style,
+    /// Style for candidate detail text on unselected rows.
     pub detail: Style,
 }
 
@@ -79,6 +86,7 @@ impl Default for CompletionPopupStyle {
             background: Style::DEFAULT,
             border: Line::thin(Color::Reset),
             selected: Style::new().reversed(),
+            selected_detail: Style::new().reversed().italic(),
             detail: Style::new().dim(),
         }
     }
@@ -393,12 +401,17 @@ impl CompletionPopupState {
                     .saturating_add(layout.label_width)
                     .saturating_add(2);
                 if detail_x < row_rect.right() {
+                    let detail_style = if idx == self.selected {
+                        style.selected_detail
+                    } else {
+                        style.detail
+                    };
                     view.print_clipped(
                         detail_x,
                         row_rect.y,
                         row_rect.right().saturating_sub(detail_x),
                         &item.detail,
-                        style.detail,
+                        detail_style,
                     );
                 }
             }
@@ -742,10 +755,12 @@ mod tests {
             .bg(Color::rgb(255, 210, 90))
             .bold();
         let detail = Style::new().fg(Color::rgb(120, 160, 190));
+        let selected_detail = Style::new().fg(Color::rgb(255, 240, 200)).italic();
         let style = CompletionPopupStyle {
             background: bg,
             border: Line::medium(Color::rgb(90, 170, 220)),
             selected,
+            selected_detail,
             detail,
         };
         let mut popup = CompletionPopupState::with_items(items(5)).with_max_rows(3);
@@ -779,9 +794,18 @@ mod tests {
             .collect();
         assert!(label.starts_with(" item01"));
         assert!(label.contains("detail1"));
-        // Detail text uses detail style fg.
+        // Selected-row detail uses selected_detail (not unselected detail),
+        // keeping the selected background and hierarchy/readability.
         let detail_x = layout.rect.x + layout.label_width + 2;
-        assert_eq!(buf.cell(detail_x, layout.rect.y + 1).style.fg, detail.fg);
+        let selected_detail_cell = buf.cell(detail_x, layout.rect.y + 1);
+        assert_eq!(selected_detail_cell.style.fg, selected_detail.fg);
+        assert_eq!(selected_detail_cell.style.bg, selected.bg);
+        assert!(selected_detail_cell.style.mods.contains(Mods::ITALIC));
+        assert_ne!(selected_detail_cell.style.fg, detail.fg);
+        // Unselected row detail still uses the normal detail style.
+        let top_detail_cell = buf.cell(detail_x, layout.rect.y);
+        assert_eq!(top_detail_cell.style.fg, detail.fg);
+        assert_eq!(top_detail_cell.style.bg, bg.bg);
         // Boundary outline rules surround the popup.
         assert_eq!(
             buf.horizontal_rule(layout.rect.x, layout.rect.y),

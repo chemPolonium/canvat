@@ -319,7 +319,10 @@ pub struct CodeEditorStyle {
     pub popup: Style,
     /// Selected completion item.
     pub popup_selected: Style,
-    /// Completion item detail text.
+    /// Completion item detail text on the selected row (readable hierarchy on
+    /// the selected background).
+    pub popup_selected_detail: Style,
+    /// Completion item detail text on unselected rows.
     pub popup_detail: Style,
     /// Signature hint text.
     pub signature: Style,
@@ -417,6 +420,10 @@ impl CodeEditorStyle {
             search_match_current: Style::new().fg(primary_fg).bg(p.primary).bold(),
             popup: Style::new().fg(p.text).bg(p.popup),
             popup_selected: Style::new().fg(primary_fg).bg(p.primary).bold(),
+            // Secondary tone on primary: Parchment #F0EEE6 on Ink (light,
+            // AA 15.87) / dark navy on cyan (dark, AA 8.68), distinct from the
+            // selected label fg while staying comfortably readable.
+            popup_selected_detail: Style::new().fg(p.panel_alt).bg(p.primary).italic(),
             popup_detail: Style::new().fg(p.muted),
             signature: Style::new().fg(p.text).bg(p.popup),
             diagnostic_error: Style::new().fg(p.text).bg(p.error_bg).bold().underline(),
@@ -4151,6 +4158,7 @@ fn editor_completion_popup_style(style: &CodeEditorStyle) -> CompletionPopupStyl
         background: style.popup,
         border: Line::thin(style.popup_detail.fg),
         selected: style.popup_selected,
+        selected_detail: style.popup_selected_detail,
         detail: style.popup_detail,
     }
 }
@@ -6708,6 +6716,84 @@ mod tests {
         editor.apply_snippet(snippet);
         assert!(editor.text().starts_with("on timer 100 {"));
         assert_eq!(editor.cursor(), LineCol::new(1, 1));
+    }
+
+    #[test]
+    fn completion_popup_selected_detail_is_aa_readable_in_both_themes() {
+        fn contrast(a: crate::color::Color, b: crate::color::Color) -> f64 {
+            let lum = |c: crate::color::Color| {
+                let (r, g, b) = c.resolve((0, 0, 0));
+                let linear = |v: u8| {
+                    let s = f64::from(v) / 255.0;
+                    if s <= 0.04045 {
+                        s / 12.92
+                    } else {
+                        ((s + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+            };
+            let (la, lb) = (lum(a), lum(b));
+            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+        }
+
+        let lang = TestLanguage;
+        let rect = Rect::new(0, 0, 40, 8);
+        for theme in [crate::Theme::light(), crate::Theme::dark()] {
+            let p = theme.palette;
+            let style = CodeEditorStyle::from_theme(&theme);
+            let mut editor = CodeEditorState::with_text("");
+            editor.handle_key(alt(Key::Char('/')), 0, &lang);
+            assert_eq!(editor.completion_selected(), Some(0));
+
+            let mut buf = Buffer::new(40, 8);
+            let metrics = {
+                let mut view = buf.view();
+                editor.render(&mut view, rect, &lang, &style, 1)
+            };
+            let anchor = metrics.cursor_rect;
+            let state = &editor.completion.as_ref().unwrap().state;
+            let layout = state.layout(anchor, rect).expect("completion popup layout");
+            let selected_row = layout.rect.y;
+            let detail_x = layout.rect.x + layout.label_width + 2;
+
+            // Selected row label/detail use explicit theme-derived styles with
+            // AA contrast; detail is visually distinct from both label and the
+            // unselected detail color, and never uses the semantic error color.
+            let label_cell = buf.cell(layout.rect.x + 1, selected_row);
+            let detail_cell = buf.cell(detail_x, selected_row);
+            assert_eq!(detail_cell.ch, 'b'); // "builtin" detail starts here
+            assert_eq!(
+                detail_cell.style.fg, style.popup_selected_detail.fg,
+                "selected detail should use popup_selected_detail"
+            );
+            assert_eq!(detail_cell.style.bg, p.primary);
+            assert_eq!(label_cell.style.bg, p.primary);
+            assert_ne!(detail_cell.style.fg, label_cell.style.fg);
+            assert_ne!(
+                detail_cell.style.fg, style.popup_detail.fg,
+                "selected detail must not reuse the unselected muted detail color"
+            );
+            assert_ne!(
+                detail_cell.style.fg, p.error,
+                "selected detail must not use the semantic error color"
+            );
+            assert!(
+                contrast(detail_cell.style.fg, detail_cell.style.bg) >= 4.5,
+                "selected detail contrast is below AA: {theme:?}"
+            );
+            assert!(
+                contrast(label_cell.style.fg, label_cell.style.bg) >= 4.5,
+                "selected label contrast is below AA: {theme:?}"
+            );
+
+            // Unselected row detail remains readable via the unselected color.
+            let unselected_detail = buf.cell(detail_x, selected_row + 1);
+            assert_eq!(unselected_detail.ch, 'b');
+            assert_eq!(unselected_detail.style.fg, style.popup_detail.fg);
+            assert_eq!(unselected_detail.style.bg, style.popup.bg);
+            assert!(contrast(unselected_detail.style.fg, unselected_detail.style.bg) >= 4.5);
+        }
     }
 
     #[test]

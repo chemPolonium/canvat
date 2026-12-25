@@ -154,8 +154,9 @@
 //!   independent of the code editor (for `TextInputState`, command palettes
 //!   and custom pickers): caller-owned filtering/candidates, selected index and
 //!   scroll window, adaptive anchored layout clamped to bounds, border/
-//!   background/selected-row rendering, Up/Down/PageUp/PageDown/Enter/Tab/Esc
-//!   keys and mouse hover/click/wheel handling.
+//!   background/selected-row rendering (with a readable `selected_detail`
+//!   style for detail text on the selected row), Up/Down/PageUp/PageDown/Enter/
+//!   Tab/Esc keys and mouse hover/click/wheel handling.
 //! * **Code editor** — [`CodeEditorState`] is a grid-first script editor with
 //!   line numbers/gutters, breakpoints, diagnostics/debug lines, folding,
 //!   syntax highlighting spans, search/replace, completion popups, signature

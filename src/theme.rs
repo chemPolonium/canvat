@@ -1627,6 +1627,7 @@ mod tests {
             ed.search_match_current,
             ed.popup,
             ed.popup_selected,
+            ed.popup_selected_detail,
             ed.popup_detail,
             ed.signature,
             ed.diagnostic_error,
@@ -1642,6 +1643,11 @@ mod tests {
                 assert!(contrast(style.fg, style.bg) >= 4.5);
             }
         }
+        assert_eq!(ed.popup_selected_detail.fg, p.panel_alt);
+        assert_eq!(ed.popup_selected_detail.bg, p.primary);
+        assert_ne!(ed.popup_selected_detail.fg, ed.popup_selected.fg);
+        assert_ne!(ed.popup_selected_detail.fg, p.muted);
+        assert_ne!(ed.popup_selected_detail.fg, p.error);
         for kind in [
             SyntaxKind::Comment,
             SyntaxKind::String,
@@ -1723,6 +1729,7 @@ mod tests {
                 ed.search_match_current,
                 ed.popup,
                 ed.popup_selected,
+                ed.popup_selected_detail,
                 ed.popup_detail,
                 ed.signature,
                 ed.diagnostic_error,
@@ -1789,6 +1796,9 @@ mod tests {
             assert_eq!(ed.popup.bg, p.popup);
             assert_eq!(ed.popup_selected.bg, p.primary);
             assert_eq!(ed.popup_selected.fg, on_primary);
+            assert_eq!(ed.popup_selected_detail.fg, p.panel_alt);
+            assert_eq!(ed.popup_selected_detail.bg, p.primary);
+            assert_ne!(ed.popup_selected_detail.fg, ed.popup_selected.fg);
             assert_eq!(ed.popup_detail.fg, p.muted);
             assert_eq!(ed.signature.fg, p.text);
             assert_eq!(ed.signature.bg, p.popup);
@@ -1832,6 +1842,7 @@ mod tests {
             assert!(contrast(ed.cursor.fg, ed.cursor.bg) >= 4.5);
             assert!(contrast(ed.popup.fg, ed.popup.bg) >= 4.5);
             assert!(contrast(ed.popup_selected.fg, ed.popup_selected.bg) >= 4.5);
+            assert!(contrast(ed.popup_selected_detail.fg, ed.popup_selected_detail.bg) >= 4.5);
             assert!(contrast(ed.popup_detail.fg, ed.popup.bg) >= 4.5);
             assert!(contrast(ed.signature.fg, ed.signature.bg) >= 4.5);
             assert!(contrast(ed.diagnostic_error.fg, ed.diagnostic_error.bg) >= 4.5);
@@ -1913,6 +1924,8 @@ mod tests {
         assert_eq!(ed.popup.bg, custom.popup);
         assert_eq!(ed.cursor.bg, custom.primary);
         assert_eq!(ed.popup_selected.bg, custom.primary);
+        assert_eq!(ed.popup_selected_detail.fg, custom.panel_alt);
+        assert_eq!(ed.popup_selected_detail.bg, custom.primary);
         assert_eq!(ed.selection.bg, custom.selection_row);
         assert_eq!(ed.search_match.bg, custom.accent_bg);
         assert_eq!(ed.diagnostic_error.bg, custom.error_bg);

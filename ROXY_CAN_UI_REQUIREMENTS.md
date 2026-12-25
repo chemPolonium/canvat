@@ -60,6 +60,15 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
 - 弹层边框、搜索行、滚动窗口与键盘/鼠标交互逻辑保持不变；新增离屏 `Buffer` 回归测试，
   断言选中行/悬停行/普通行从弹层左边到右边（含末尾空白格与复选框格）背景全部一致。
 
+## 2026-12-25：补全弹层选中行 detail 可读性修复（基于 v0.12.0）
+
+- 问题：`CompletionPopupState::render` 绘制选中行 detail 时仍套用未选中 `CompletionPopupStyle::detail`；浅色主题选中行为 Ink `#141413` 背景 + Ivory label，而 detail 仍用 `p.muted` `#5E5D59`，在近黑底上对比不足。
+- 修复：`CompletionPopupStyle` 新增公开字段 `selected_detail: Style`（默认 `reversed().italic()`）；`render` 在选中行使用 `style.selected_detail`，未选中行继续使用 `style.detail`。`CodeEditorStyle` 新增 palette 派生的 `popup_selected_detail`（`fg=p.panel_alt`, `bg=p.primary`, italic），`editor_completion_popup_style` 将其传入 `selected_detail`：
+  - 浅色：Parchment `#F0EEE6` on Ink `#141413`，对比度 15.87:1（label 为 Ivory `#FAF9F5` 17.5:1，形成层次）。
+  - 深色：`#162234` on cyan `#60CAFF`，对比度 8.68:1（label 为 `#050910` 10.82:1）。
+  - 未选中行：`popup_detail`（浅色 `#5E5D59` on White 6.59:1；深色 `#96A6BE` on `#101A2A` 7.06:1）仍可读。
+- 回归测试：离屏 `Buffer` 实际渲染 `CodeEditorState` 补全弹层（light + dark），断言选中行 detail 单元格 fg/bg 对比度 ≥4.5、fg 不等于 label fg、不等于旧错误 muted detail 颜色、不等于语义 error 颜色，且未选中行 detail 对比度 ≥4.5；同时更新 `CompletionPopupStyle` 构造测试、主题 palette 派生字段测试、README/CHANGELOG。
+
 ## 2026-12-25：可复用 `CompletionPopupState` 补全弹层（基于 v0.12.0）
 
 - 新增公开模块 `canvat::completion`（root 同时 re-export）：
@@ -84,7 +93,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   `render(view, anchor, bounds, &CompletionPopupStyle)` 填背景、绘制候选与 detail、
   整行选中高亮，并用 `View::outline` 在 cell 边界规则层绘制 `border`（不占候选格）；
   默认位于 anchor 下方，空间不足翻到上方并夹取在 bounds 内，宽度自适应并夹取到
-  bounds。`CompletionPopupStyle { background, border, selected, detail }` 自带默认值。
+  bounds。`CompletionPopupStyle { background, border, selected, selected_detail, detail }` 自带默认值；`selected_detail` 专门用于选中行 detail，默认 reversed+italic；`CodeEditorStyle::popup_selected_detail` 由 palette 派生（浅色 Parchment on Ink，深色 navy on cyan），未选中行 detail 继续用 `detail`。
 - Signal Picker（`TextInputState` + 自定义过滤）接入示例：
   ```rust
   let anchor = input.last_rect().map(|r| Rect::new(r.x, r.y, 1, 1)).unwrap_or_default();
