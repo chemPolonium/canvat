@@ -19,8 +19,8 @@
 //! Q / Esc quits. Clicking a term in the right-hand list selects it too.
 
 use canvat::{
-    Align, App, Color, Context, Event, Key, KeyEvent, Line, ListState, MouseButton, MouseKind,
-    Rect, Style, View, WrapOptions, text_width,
+    Align, App, Color, Context, Event, Fill, Key, KeyEvent, Line, ListState, MouseButton,
+    MouseKind, Rect, ScrollbarStyle, Style, View, WrapOptions, text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -533,8 +533,7 @@ fn draw_right_panel(
         app.list.draw_scrollbar(
             view,
             Rect::new(w.saturating_sub(1), list_y, 1, list_rows),
-            st(DIM),
-            st(CYAN),
+            &ScrollbarStyle::new(Fill::new(PANEL), Fill::new(DIM)).with_border(Fill::new(RULE)),
         );
     }
     y = list_y + list_rows;

@@ -51,6 +51,28 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-26：主题滚动条样式修复（基于 v0.12.0）
+
+- `ScrollbarStyle` 新增 `pub border: Option<Fill>`（默认 `None`）与 `bordered(track, thumb, border)` / `with_border(border)` / `without_border()`。`draw_vertical` / `draw_horizontal` 现在：
+  - 先将滚动条车道字符格清为 `track.color`（主题页面背景），避免旧内容/边框漏出；
+  - 在同一 `View::vector` 层内绘制轨道填满车道、滑块按 fractional-cell `start`/`size` 等宽长方形（几何与 `BarStyle::draw_thumb` 一致，拖拽/命中范围完全不变）；
+  - 如 `border = Some(Fill)`，用 1 设备像素描边外层车道矩形（颜色/透明度来自 border Fill），仅视觉、不缩小命中区域。
+- 主题 API：`ThemePalette::scrollbar_style() -> ScrollbarStyle` 与 `Theme::scrollbar_style() -> ScrollbarStyle`（const）：
+  - `track = Fill::new(p.background)`（页面背景，不再用 table_row/panel）；
+  - `thumb = Fill::new(p.scrollbar_thumb)`，新增公开 palette token `scrollbar_thumb` = 原 `scrollbar_track_style.fg`：Orange `#5E5D59`（muted）、Roxy `#4E586C`（muted）、Dark `#64738C`（dim），不再用很暗的正文/accent 作滑块；
+  - `border = Some(Fill::new(p.border))`（Orange/Roxy `#D1CFC5`/`#B9C3D6`，Dark `#6096CD`）。
+- `TableStyle` / `TreeStyle` 的旧 `scrollbar_track_style` / `scrollbar_thumb_style` 替换为 `pub scrollbar_style: ScrollbarStyle`；`TableState::render_scrollbars` / `TreeState::render_scrollbar` 直接使用它。`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 以及 `TableState`/`TreeState` 向量滚动条统一接收 `&ScrollbarStyle`；`*_chars` 回退也改为 `&ScrollbarStyle` 并用 `char_track_style()` / `char_thumb_style()` 衍生 `│`/`─`/`█` 配色。
+- 双轴滚动条（`ScrollAreaState::render_scrollbars` 与 `TableState::render_scrollbars`）在横+竖都显示时把两者共享的右下角格清为 `style.track.color`，消除角落残余内容；其他命中/拖拽/亚字符滑块精度不变。
+- **roxy-can 自定义滚动条应调用**：
+  ```rust
+  let theme = canvat::Theme::roxy(); // 或 Theme::orange() / Theme::dark()
+  let scrollbar = theme.scrollbar_style(); // 或 ThemePalette::roxy().scrollbar_style()
+  scroll.draw_scrollbar(view, scrollbar_rect, &scrollbar);
+  // 或直接使用 ScrollbarStyle：
+  scrollbar.draw_vertical(view, rect, start, size); // 横向用 draw_horizontal(...)
+  ```
+- 测试：验证 `track == Fill::new(p.background)`、`thumb == Fill::new(旧 track fg)`、`border == Some(Fill::new(p.border))`；离屏 `Buffer` 实际渲染 Orange/Roxy/Dark 三套主题的 `ScrollState`、`ListState`、`ScrollAreaState`（双轴+corner）、`TableState`（双轴+corner）与 `TreeState`，逐层检查 Fill/Stroke（轨道/滑块/1px 边框颜色）、车道格清为 `p.background`、corner 清为 `p.background`、无残留；`scrollbar.rs` 验证边框 stroke 路径/宽度/颜色与旧 fractional thumb 几何一致；原有拖拽命中/亚字符定位测试全部保留通过。
+
 ## 2026-12-26：浅色主题更名 Orange 并新增 Roxy 低饱和冷蓝主题（基于 v0.12.0）
 
 - **破坏性更名（alpha 无兼容别名）**：移除 `Theme::light()` / `ThemePalette::light()`，统一改名为 `Theme::orange()` / `ThemePalette::orange()`；编辑器便捷包装同步更名为 `CodeEditorStyle::orange()` / `SyntaxStyles::orange()`（原 `light()` 移除）；仓库内调用、示例、测试与文档全部更新。`Theme::default()` / `ThemePalette::default()` 仍为深色。

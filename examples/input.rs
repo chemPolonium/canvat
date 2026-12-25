@@ -23,8 +23,9 @@
 //! drag selects text, double-click selects a word, mouse click selects an item.
 
 use canvat::{
-    Align, App, Color, Context, CursorShape, Event, Key, Line, ListState, MouseButton, MouseKind,
-    PointerShape, Rect, Style, TextInputOptions, TextInputState, View, text_width,
+    Align, App, Color, Context, CursorShape, Event, Fill, Key, Line, ListState, MouseButton,
+    MouseKind, PointerShape, Rect, ScrollbarStyle, Style, TextInputOptions, TextInputState, View,
+    text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -508,7 +509,12 @@ fn draw_ui(app: &mut InputDemoApp, view: &mut View<'_>) {
                 1,
                 list_rect.h,
             );
-            app.list.draw_scrollbar(view, bar, st(DIM), st(CYAN));
+            app.list.draw_scrollbar(
+                view,
+                bar,
+                &ScrollbarStyle::new(Fill::new(PANEL_ALT), Fill::new(DIM))
+                    .with_border(Fill::new(HEADER_BG)),
+            );
         }
     }
 

@@ -204,7 +204,7 @@ pub struct TableLayout {
 }
 
 /// Visual styles used by built-in table helpers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TableStyle {
     /// Header background and normal header text.
     pub header_style: Style,
@@ -223,11 +223,12 @@ pub struct TableStyle {
     pub selected_row_style: Style,
     /// Style for the selected cell.
     pub selected_cell_style: Style,
-    /// Scrollbar track style (foreground color for the vector track;
-    /// background clears the scrollbar lane).
-    pub scrollbar_track_style: Style,
-    /// Scrollbar thumb style (foreground color for the vector thumb).
-    pub scrollbar_thumb_style: Style,
+    /// Themed vector scrollbar style: track fill clears/fills the lanes, thumb
+    /// fill draws the proportional thumb, and optional border strokes the
+    /// outer lane rectangle. Use [`Theme::scrollbar_style`](crate::Theme::scrollbar_style)
+    /// / [`ThemePalette::scrollbar_style`](crate::ThemePalette::scrollbar_style)
+    /// for the active theme.
+    pub scrollbar_style: ScrollbarStyle,
     /// Draw vertical column/border rules on cell boundaries in the table
     /// header (default `true`). Rules are drawn through the boundary-rule
     /// layer, never occupying cells or changing column widths/text positions.
@@ -254,8 +255,7 @@ impl Default for TableStyle {
             row_alt_style: Style::new(),
             selected_row_style: Style::new().reversed(),
             selected_cell_style: Style::new().bold().underline(),
-            scrollbar_track_style: Style::new().dim(),
-            scrollbar_thumb_style: Style::new().bold(),
+            scrollbar_style: ScrollbarStyle::default(),
             vertical_lines: true,
             vertical_body_lines: false,
             vertical_line: Line::thin(Color::Reset),
@@ -1568,19 +1568,19 @@ impl TableState {
     /// Render vertical and horizontal pixel-vector scrollbar lanes when
     /// content overflows.
     ///
-    /// The lanes are cleared to `scrollbar_track_style.bg` and traditional
-    /// rectangular track/thumb bars (thumb length proportional to
-    /// viewport/content) are drawn through [`View::vector`] (native window
-    /// backend); [`TableState::render_scrollbars_chars`] provides a
-    /// character-cell variant.
+    /// Both lanes use [`TableStyle::scrollbar_style`]: lane cells are cleared
+    /// to the track fill color (theme page background), the track/thumb are
+    /// drawn through [`View::vector`] with fractional thumb geometry, and the
+    /// optional lane border is stroked around each outer lane rectangle
+    /// (purely visual; hit/drag geometry is unchanged). When both scrollbars
+    /// are drawn, the shared bottom-right corner cell is cleared to the track
+    /// background as well. [`TableState::render_scrollbars_chars`] provides
+    /// the character-cell variant.
     pub fn render_scrollbars(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
-        if !layout.vbar.is_empty() && self.scroll.can_scroll() {
-            self.scroll.draw_scrollbar(
-                view,
-                layout.vbar,
-                style.scrollbar_track_style,
-                style.scrollbar_thumb_style,
-            );
+        let scrollbar = style.scrollbar_style;
+        let draw_v = !layout.vbar.is_empty() && self.scroll.can_scroll();
+        if draw_v {
+            self.scroll.draw_scrollbar(view, layout.vbar, &scrollbar);
         }
         if layout.hbar.is_empty() || !self.can_h_scroll() {
             return;
@@ -1600,13 +1600,14 @@ impl TableState {
         }
         let travel = (bar_w - thumb_w).max(0.0);
         let start = (self.h_offset as f64 / max_off).clamp(0.0, 1.0) * travel;
-        view.fill_char(
-            layout.hbar,
-            ' ',
-            Style::new().bg(style.scrollbar_track_style.bg),
-        );
-        ScrollbarStyle::from_styles(style.scrollbar_track_style, style.scrollbar_thumb_style)
-            .draw_horizontal(view, layout.hbar, start as f32, thumb_w as f32);
+        scrollbar.draw_horizontal(view, layout.hbar, start as f32, thumb_w as f32);
+        if draw_v && !layout.area.is_empty() {
+            view.fill_char(
+                Rect::new(layout.area.right() - 1, layout.area.bottom() - 1, 1, 1),
+                ' ',
+                Style::new().bg(scrollbar.track.color),
+            );
+        }
     }
 
     /// Character-cell variant of [`TableState::render_scrollbars`]: vertical
@@ -1617,13 +1618,11 @@ impl TableState {
         layout: &TableLayout,
         style: &TableStyle,
     ) {
-        if !layout.vbar.is_empty() && self.scroll.can_scroll() {
-            self.scroll.draw_scrollbar_chars(
-                view,
-                layout.vbar,
-                style.scrollbar_track_style,
-                style.scrollbar_thumb_style,
-            );
+        let scrollbar = style.scrollbar_style;
+        let draw_v = !layout.vbar.is_empty() && self.scroll.can_scroll();
+        if draw_v {
+            self.scroll
+                .draw_scrollbar_chars(view, layout.vbar, &scrollbar);
         }
         if layout.hbar.is_empty() || !self.can_h_scroll() {
             return;
@@ -1644,15 +1643,24 @@ impl TableState {
         let start = (self.h_offset as usize * travel) / max_off;
         let track = "─";
         let thumb = "█";
+        let track_style = scrollbar.char_track_style();
+        let thumb_style = scrollbar.char_thumb_style();
         let mut bar = view.region(layout.hbar);
         for x in 0..layout.hbar.w {
             let xi = x as usize;
             let (ch, st) = if xi >= start && xi < start + thumb_w {
-                (thumb, style.scrollbar_thumb_style)
+                (thumb, thumb_style)
             } else {
-                (track, style.scrollbar_track_style)
+                (track, track_style)
             };
             bar.print(x, 0, ch, st);
+        }
+        if draw_v && !layout.area.is_empty() {
+            view.fill_char(
+                Rect::new(layout.area.right() - 1, layout.area.bottom() - 1, 1, 1),
+                ' ',
+                Style::new().bg(scrollbar.track.color),
+            );
         }
     }
 

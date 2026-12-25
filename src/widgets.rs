@@ -227,33 +227,33 @@ impl ScrollState {
     }
 
     /// Draw a traditional rectangular pixel-vector vertical scrollbar into
-    /// `rect` (normally one cell wide, with `rect.h` rows). The lane cells are
-    /// cleared to `track.bg`; the track fills the lane rectangle and the thumb
-    /// is a rectangle whose height is proportional to `viewport / len`. The
-    /// native window backend renders them anti-aliased; call
-    /// [`ScrollState::draw_scrollbar_chars`] when character-cell scrollbars are
-    /// desired.
-    pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
+    /// `rect` (normally one cell wide, with `rect.h` rows).
+    ///
+    /// `style` controls the lane track/thumb fills and optional outer border
+    /// ([`ScrollbarStyle`]); lane cells are cleared to the track background and
+    /// the thumb height is proportional to `viewport / len`. Use
+    /// [`Theme::scrollbar_style`](crate::Theme::scrollbar_style) /
+    /// [`ThemePalette::scrollbar_style`](crate::ThemePalette::scrollbar_style)
+    /// for the active theme. The native window backend renders the vector
+    /// layers anti-aliased; call [`ScrollState::draw_scrollbar_chars`] when
+    /// character-cell scrollbars are desired.
+    pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
         if rect.is_empty() || rect.w == 0 {
             return;
         }
-        view.fill_char(rect, ' ', Style::new().bg(track.bg));
         let (start, size) = self.scrollbar_geometry_frac(rect);
-        ScrollbarStyle::from_styles(track, thumb).draw_vertical(view, rect, start, size);
+        style.draw_vertical(view, rect, start, size);
     }
 
     /// Character-cell variant of [`ScrollState::draw_scrollbar`]: the track
-    /// uses `│` in `track` style and the thumb uses `█` in `thumb` style.
-    pub fn draw_scrollbar_chars(
-        &self,
-        view: &mut View<'_>,
-        rect: Rect,
-        track: Style,
-        thumb: Style,
-    ) {
+    /// uses `│` and the thumb uses `█`, derived from the
+    /// [`ScrollbarStyle`]'s thumb/track colors.
+    pub fn draw_scrollbar_chars(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
         if rect.is_empty() || rect.w == 0 {
             return;
         }
+        let track = style.char_track_style();
+        let thumb = style.char_thumb_style();
         let h = rect.h as usize;
         let thumb_geom = if self.len > h {
             let thumb_h = ((h * h) / self.len).max(1).min(h);
@@ -639,16 +639,15 @@ impl ScrollAreaState {
     }
 
     /// Draw the traditional rectangular vertical pixel-vector scrollbar into
-    /// `rect` (normally one column wide). The lane cells are cleared to
-    /// `track.bg`; the track fills the lane and the thumb length is
-    /// proportional to `viewport / content`. The native window backend draws
-    /// it through [`View::vector`]; use
+    /// `rect` (normally one column wide). `style` controls the track/thumb fills
+    /// and optional lane border ([`ScrollbarStyle`]); lane cells are cleared to
+    /// the track background, and thumb length is proportional to
+    /// `viewport / content`. Use
     /// [`ScrollAreaState::draw_v_scrollbar_chars`] for a character-cell variant.
-    pub fn draw_v_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
+    pub fn draw_v_scrollbar(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
         if rect.is_empty() || rect.w == 0 {
             return;
         }
-        view.fill_char(rect, ' ', Style::new().bg(track.bg));
         let geom = scroll_thumb_frac(
             self.content_h,
             self.viewport_h,
@@ -656,20 +655,19 @@ impl ScrollAreaState {
             rect.h as usize,
         );
         let (start, size) = geom.unwrap_or((0.0, 0.0));
-        ScrollbarStyle::from_styles(track, thumb).draw_vertical(view, rect, start, size);
+        style.draw_vertical(view, rect, start, size);
     }
 
     /// Draw the traditional rectangular horizontal pixel-vector scrollbar into
-    /// `rect` (normally one row high). The lane cells are cleared to
-    /// `track.bg`; the track fills the lane and the thumb width is
-    /// proportional to `viewport / content`. The native window backend draws
-    /// it through [`View::vector`]; use
+    /// `rect` (normally one row high). `style` controls the track/thumb fills
+    /// and optional lane border ([`ScrollbarStyle`]); lane cells are cleared to
+    /// the track background, and thumb width is proportional to
+    /// `viewport / content`. Use
     /// [`ScrollAreaState::draw_h_scrollbar_chars`] for a character-cell variant.
-    pub fn draw_h_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
+    pub fn draw_h_scrollbar(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
         if rect.is_empty() || rect.h == 0 {
             return;
         }
-        view.fill_char(rect, ' ', Style::new().bg(track.bg));
         let geom = scroll_thumb_frac(
             self.content_w,
             self.viewport_w,
@@ -677,21 +675,17 @@ impl ScrollAreaState {
             rect.w as usize,
         );
         let (start, size) = geom.unwrap_or((0.0, 0.0));
-        ScrollbarStyle::from_styles(track, thumb).draw_horizontal(view, rect, start, size);
+        style.draw_horizontal(view, rect, start, size);
     }
 
     /// Character fallback for [`ScrollAreaState::draw_v_scrollbar`]: track
     /// cells use `│`, thumb cells use `█`.
-    pub fn draw_v_scrollbar_chars(
-        &self,
-        view: &mut View<'_>,
-        rect: Rect,
-        track: Style,
-        thumb: Style,
-    ) {
+    pub fn draw_v_scrollbar_chars(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
         if rect.is_empty() || rect.w == 0 {
             return;
         }
+        let track = style.char_track_style();
+        let thumb = style.char_thumb_style();
         let len = rect.h as usize;
         let geom = scroll_thumb(self.content_h, self.viewport_h, self.offset_y, len);
         for row in 0..len {
@@ -707,16 +701,12 @@ impl ScrollAreaState {
 
     /// Character fallback for [`ScrollAreaState::draw_h_scrollbar`]: track
     /// cells use `─`, thumb cells use `█`.
-    pub fn draw_h_scrollbar_chars(
-        &self,
-        view: &mut View<'_>,
-        rect: Rect,
-        track: Style,
-        thumb: Style,
-    ) {
+    pub fn draw_h_scrollbar_chars(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
         if rect.is_empty() || rect.h == 0 {
             return;
         }
+        let track = style.char_track_style();
+        let thumb = style.char_thumb_style();
         let len = rect.w as usize;
         let geom = scroll_thumb(self.content_w, self.viewport_w, self.offset_x, len);
         for col in 0..len {
@@ -730,29 +720,47 @@ impl ScrollAreaState {
         }
     }
 
-    /// Draw both pixel-vector scrollbars for `area` when needed.
-    pub fn render_scrollbars(&self, view: &mut View<'_>, area: Rect, track: Style, thumb: Style) {
-        if self.can_scroll_y() {
-            self.draw_v_scrollbar(view, self.v_scrollbar_rect(area), track, thumb);
+    /// Draw both pixel-vector scrollbars for `area` when needed using one
+    /// shared [`ScrollbarStyle`]. Lane cells are cleared to the track
+    /// background; when both axes are active the remaining bottom-right corner
+    /// cell (excluded from both lanes) is cleared to the track background too
+    /// so horizontal/vertical scrollbars never leave stale content there.
+    /// Drag/hit geometry is unchanged by the purely visual lane border.
+    pub fn render_scrollbars(&self, view: &mut View<'_>, area: Rect, style: &ScrollbarStyle) {
+        let draw_v = self.can_scroll_y();
+        let draw_h = self.can_scroll_x();
+        if draw_v {
+            self.draw_v_scrollbar(view, self.v_scrollbar_rect(area), style);
         }
-        if self.can_scroll_x() {
-            self.draw_h_scrollbar(view, self.h_scrollbar_rect(area), track, thumb);
+        if draw_h {
+            self.draw_h_scrollbar(view, self.h_scrollbar_rect(area), style);
+        }
+        if draw_v && draw_h && !area.is_empty() {
+            view.fill_char(
+                Rect::new(area.right() - 1, area.bottom() - 1, 1, 1),
+                ' ',
+                Style::new().bg(style.track.color),
+            );
         }
     }
 
-    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`).
-    pub fn render_scrollbars_chars(
-        &self,
-        view: &mut View<'_>,
-        area: Rect,
-        track: Style,
-        thumb: Style,
-    ) {
-        if self.can_scroll_y() {
-            self.draw_v_scrollbar_chars(view, self.v_scrollbar_rect(area), track, thumb);
+    /// Draw both scrollbars using character glyphs (`│`/`─`/`█`) derived from
+    /// [`ScrollbarStyle`].
+    pub fn render_scrollbars_chars(&self, view: &mut View<'_>, area: Rect, style: &ScrollbarStyle) {
+        let draw_v = self.can_scroll_y();
+        let draw_h = self.can_scroll_x();
+        if draw_v {
+            self.draw_v_scrollbar_chars(view, self.v_scrollbar_rect(area), style);
         }
-        if self.can_scroll_x() {
-            self.draw_h_scrollbar_chars(view, self.h_scrollbar_rect(area), track, thumb);
+        if draw_h {
+            self.draw_h_scrollbar_chars(view, self.h_scrollbar_rect(area), style);
+        }
+        if draw_v && draw_h && !area.is_empty() {
+            view.fill_char(
+                Rect::new(area.right() - 1, area.bottom() - 1, 1, 1),
+                ' ',
+                Style::new().bg(style.track.color),
+            );
         }
     }
 
@@ -1185,20 +1193,16 @@ impl ListState {
         self.scroll.scrollbar_thumb()
     }
 
-    /// Draw the list's vertical pixel-vector scrollbar into `rect`.
-    pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, track: Style, thumb: Style) {
-        self.scroll.draw_scrollbar(view, rect, track, thumb);
+    /// Draw the list's vertical pixel-vector scrollbar into `rect` with a
+    /// [`ScrollbarStyle`] (track background, thumb, optional lane border).
+    pub fn draw_scrollbar(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
+        self.scroll.draw_scrollbar(view, rect, style);
     }
 
-    /// Draw the list's vertical scrollbar using character glyphs (`│`/`█`).
-    pub fn draw_scrollbar_chars(
-        &self,
-        view: &mut View<'_>,
-        rect: Rect,
-        track: Style,
-        thumb: Style,
-    ) {
-        self.scroll.draw_scrollbar_chars(view, rect, track, thumb);
+    /// Draw the list's vertical scrollbar using character glyphs (`│`/`█`)
+    /// derived from [`ScrollbarStyle`].
+    pub fn draw_scrollbar_chars(&self, view: &mut View<'_>, rect: Rect, style: &ScrollbarStyle) {
+        self.scroll.draw_scrollbar_chars(view, rect, style);
     }
 
     /// Access the underlying scroll state.
@@ -2811,15 +2815,11 @@ mod tests {
         assert_eq!(list.hit(rect, 3, 5), None);
         assert_eq!(list.hit(Rect::new(0, 0, 1, 4), 5, 0), None);
 
+        let style = ScrollbarStyle::default();
         let mut buf = Buffer::new(4, 4);
         {
             let mut v = buf.view();
-            list.draw_scrollbar(
-                &mut v,
-                Rect::new(0, 0, 1, 4),
-                Style::new(),
-                Style::new().bold(),
-            );
+            list.draw_scrollbar(&mut v, Rect::new(0, 0, 1, 4), &style);
         }
         // Default drawing is a pixel-vector layer; the lane cells stay blank.
         assert_eq!(buf.vectors().len(), 1);
@@ -2829,12 +2829,7 @@ mod tests {
         let mut buf = Buffer::new(4, 4);
         {
             let mut v = buf.view();
-            list.draw_scrollbar_chars(
-                &mut v,
-                Rect::new(0, 0, 1, 4),
-                Style::new(),
-                Style::new().bold(),
-            );
+            list.draw_scrollbar_chars(&mut v, Rect::new(0, 0, 1, 4), &style);
         }
         assert_eq!(buf.cell(0, 0).ch, '│');
         assert_eq!(buf.cell(0, 2).ch, '█');
@@ -3278,12 +3273,11 @@ mod tests {
         assert!((h_start - 7.5).abs() < 1e-5);
         assert!((h_size - 5.0).abs() < 1e-5);
         s.scroll_to(30, 10);
-        let track = Style::new();
-        let thumb = Style::new();
+        let style = ScrollbarStyle::default();
         let mut buf = Buffer::new(20, 5);
         {
             let mut view = buf.view();
-            s.render_scrollbars(&mut view, area, track, thumb);
+            s.render_scrollbars(&mut view, area, &style);
         }
         // Both scrollbars are pixel-vector layers; lane cells are cleared.
         assert_eq!(buf.vectors().len(), 2);
@@ -3291,7 +3285,7 @@ mod tests {
         assert_eq!(buf.cell(0, 4).ch, ' ');
         {
             let mut view = buf.view();
-            s.render_scrollbars_chars(&mut view, area, track, thumb);
+            s.render_scrollbars_chars(&mut view, area, &style);
         }
         assert!(matches!(buf.cell(19, 1).ch, '│' | '█'));
         assert!(matches!(buf.cell(5, 4).ch, '─' | '█'));

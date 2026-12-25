@@ -83,6 +83,29 @@ are allowed and expected between releases.
   multi-cursor fallback.
 
 ### Changed
+- **Themed scrollbar track/thumb/border and lane clearing (breaking, alpha)**:
+  `ScrollbarStyle` gains public `border: Option<Fill>` with
+  `bordered(track, thumb, border)`, `with_border(border)` and
+  `without_border()`; `draw_vertical` / `draw_horizontal` now clear lane cells
+  to the track color, draw the track + fractional-cell thumb in one vector
+  layer, and stroke the outer lane rectangle with a 1 px border when set (purely
+  visual; hit/drag geometry unchanged). New `ThemePalette::scrollbar_style()` /
+  `Theme::scrollbar_style()` return track = page `background`, thumb = previous
+  readable track color (`ThemePalette::scrollbar_thumb`: Orange/Roxy `muted`,
+  dark `dim`), border = theme `border`. `TableStyle` / `TreeStyle` replace
+  `scrollbar_track_style` / `scrollbar_thumb_style` with
+  `scrollbar_style: ScrollbarStyle`; `ScrollState`, `ListState`,
+  `ScrollAreaState` (vector + `*_chars`) and `TableState` / `TreeState` scroll
+  methods now take `&ScrollbarStyle` (no legacy style-pair signatures). The
+  vector/chars helpers share the new style, clearing lanes to the track
+  background and (for two-axis `ScrollAreaState` / `TableState`) the shared
+  bottom-right corner cell; custom scrollbars call
+  `let sb = theme.scrollbar_style(); scroll.draw_scrollbar(view, rect, &sb);`
+  or `sb.draw_vertical` / `sb.draw_horizontal`. Updated examples, README and
+  ROXY requirements; added tests for border stroke path/width/color, lane cell
+  clearing, track = `p.background`, thumb = previous track color, border =
+  `p.border`, fractional thumb geometry, corner clearing and rendered
+  cells/vector layers across Orange, Roxy and dark.
 - **Light theme renamed to Orange (breaking, alpha)**: removed
   `Theme::light()` / `ThemePalette::light()` and the matching
   `CodeEditorStyle::light()` / `SyntaxStyles::light()` wrappers with no

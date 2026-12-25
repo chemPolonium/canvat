@@ -30,9 +30,9 @@
 
 use canvat::{
     Align, App, ButtonState, Color, Context, ControlStyle, DropdownButton, DropdownOutcome, Event,
-    Key, Line, MenuItem, MouseButton, MouseEvent, MouseKind, PointerShape, PopupPlacement,
-    PopupStyle, Rect, SplitEvent, SplitLayout, SplitState, SplitStyle, Style, TableColumn,
-    TableEvent, TableLayout, TableState, TableStyle, TabsState, View, text_width,
+    Fill, Key, Line, MenuItem, MouseButton, MouseEvent, MouseKind, PointerShape, PopupPlacement,
+    PopupStyle, Rect, ScrollbarStyle, SplitEvent, SplitLayout, SplitState, SplitStyle, Style,
+    TableColumn, TableEvent, TableLayout, TableState, TableStyle, TabsState, View, text_width,
 };
 
 // ---------------------------------------------------------------------------
@@ -639,8 +639,8 @@ fn table_style() -> TableStyle {
         row_alt_style: Style::new().bg(PANEL_ALT),
         selected_row_style: Style::new().fg(BRIGHT).bg(SELECT_BG).bold(),
         selected_cell_style: st(AMBER).bold(),
-        scrollbar_track_style: st(DIM).bg(PANEL),
-        scrollbar_thumb_style: st(CYAN).bg(PANEL).bold(),
+        scrollbar_style: ScrollbarStyle::new(Fill::new(PANEL), Fill::new(DIM))
+            .with_border(Fill::new(BORDER)),
         vertical_lines: true,
         vertical_body_lines: false,
         vertical_line: Line::thin(BORDER),

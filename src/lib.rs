@@ -27,15 +27,21 @@
 //!   horizontal wheel, scrollbar dragging and rendering on both axes). Built-in scrollbar
 //!   rendering uses traditional rectangular pixel-vector scrollbars
 //!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
-//!   viewport/content on the native window backend; `*_chars` helpers draw
-//!   optional character-cell scrollbars.
+//!   viewport/content on the native window backend; the lane is cleared to the
+//!   track background fill, the thumb uses the readable secondary color, and an
+//!   optional themed border strokes the outer lane rectangle. Themes expose
+//!   [`Theme::scrollbar_style`] / [`ThemePalette::scrollbar_style`] with
+//!   `track = page background`, `thumb = previous readable track color` and
+//!   `border = theme border`; `*_chars` helpers derive optional character-cell
+//!   scrollbars from the same style.
 //! * **Bar control** — [`BarStyle`] / [`BarOrientation`] / [`BarSegment`] draw
 //!   square pixel-vector bars (track + fractional-cell fill/thumb segments)
 //!   through [`View::vector`]: horizontal or vertical progress meters
 //!   (`draw_progress`, `draw_progress_value`, [`progress_ratio`]),
 //!   scrollbar-style thumbs (`draw_thumb`) and multi-segment bars
 //!   (`draw_segments`), with optional cross-axis `inset` and main-axis
-//!   `end_padding`. [`ScrollbarStyle`] delegates to this primitive. Bars are
+//!   `end_padding`. [`ScrollbarStyle`] shares the same fractional-cell geometry
+//!   and additionally supports a lane outline and cell clearing. Bars are
 //!   vector-only; use character-cell helpers such as
 //!   `ScrollState::draw_scrollbar_chars` or [`ProgressState::render`] when
 //!   character-grid rendering is desired.

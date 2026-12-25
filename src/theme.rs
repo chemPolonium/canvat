@@ -38,10 +38,12 @@ use crate::field::FieldStyle;
 use crate::lines::Line;
 use crate::markdown::MarkdownStyle;
 use crate::overlay::Backdrop;
+use crate::scrollbar::ScrollbarStyle;
 use crate::style::Style;
 use crate::table::TableStyle;
 use crate::tooltip::TooltipStyle;
 use crate::tree::TreeStyle;
+use crate::vector::Fill;
 use crate::widgets::ControlStyle;
 
 /// Raw color tokens shared by [`Theme`] presets and application-drawn UI.
@@ -56,7 +58,10 @@ use crate::widgets::ControlStyle;
 ///
 /// Use the `*_style` helpers (for example [`ThemePalette::panel_style`],
 /// [`ThemePalette::button_style`], [`ThemePalette::table_row_style`]) for
-/// ready-made `fg = text, bg = surface` styles.
+/// ready-made `fg = text, bg = surface` styles, and
+/// [`ThemePalette::scrollbar_style`] / [`Theme::scrollbar_style`] for themed
+/// pixel-vector scrollbars (page-background track, readable muted/dim thumb,
+/// thin outer lane border).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemePalette {
     /// Application/window background.
@@ -137,6 +142,9 @@ pub struct ThemePalette {
     pub state_bg: Color,
     /// Neutral/idle state color.
     pub state_neutral: Color,
+    /// Scrollbar thumb fill color (the previous readable track color: muted in
+    /// Orange/Roxy, dim in dark).
+    pub scrollbar_thumb: Color,
     /// State label style (foreground and emphasis).
     pub state_label: Style,
 }
@@ -205,6 +213,7 @@ impl ThemePalette {
             ],
             state_bg: Color::rgb(22, 34, 52),
             state_neutral: Color::rgb(100, 115, 140),
+            scrollbar_thumb: Color::rgb(100, 115, 140), // previous track color (dim)
             state_label: Style::new().fg(Color::rgb(245, 249, 255)).bold(),
         }
     }
@@ -278,6 +287,7 @@ impl ThemePalette {
             ],
             state_bg: Color::rgb(240, 238, 230), // #F0EEE6 Parchment
             state_neutral: Color::rgb(176, 174, 165), // #B0AEA5 Mid Gray
+            scrollbar_thumb: Color::rgb(94, 93, 89), // #5E5D59 previous track color (muted)
             state_label: Style::new().fg(Color::rgb(20, 20, 19)).bold(), // Ink
         }
     }
@@ -352,8 +362,20 @@ impl ThemePalette {
             ],
             state_bg: Color::rgb(233, 237, 246), // #E9EDF6 cool state lane
             state_neutral: Color::rgb(138, 147, 166), // #8A93A6 neutral
+            scrollbar_thumb: Color::rgb(78, 88, 108), // #4E586C previous track color (muted)
             state_label: Style::new().fg(Color::rgb(27, 34, 51)).bold(), // #1B2233 ink
         }
+    }
+
+    /// Themed pixel-vector scrollbar style: page-background track fill, the
+    /// previous readable track color (`muted` in Orange/Roxy, `dim` in dark) as
+    /// the thumb fill, and a thin `border` outline around the whole lane.
+    /// Lane cells are cleared to the track color by [`ScrollbarStyle`]'s draw
+    /// methods; the border is purely visual and does not affect hit/drag
+    /// geometry.
+    pub const fn scrollbar_style(&self) -> ScrollbarStyle {
+        ScrollbarStyle::new(Fill::new(self.background), Fill::new(self.scrollbar_thumb))
+            .with_border(Fill::new(self.border))
     }
 
     /// Text style on an arbitrary background color.
@@ -546,6 +568,16 @@ const fn soft_danger_from_palette(p: &ThemePalette) -> ControlStyle {
 }
 
 impl Theme {
+    /// Themed vector scrollbar style (see [`ThemePalette::scrollbar_style`]):
+    /// track = page background, thumb = previous track color, optional border
+    /// = theme border. Pass this to `ScrollState` / `ListState` /
+    /// `ScrollAreaState` scrollbar draw methods or to
+    /// `ScrollbarStyle::draw_vertical` / `draw_horizontal` for custom
+    /// scrollbars.
+    pub const fn scrollbar_style(&self) -> ScrollbarStyle {
+        self.palette.scrollbar_style()
+    }
+
     /// High-contrast dark theme preset.
     pub const fn dark() -> Self {
         let p = ThemePalette::dark();
@@ -565,8 +597,7 @@ impl Theme {
                     .bg(p.selection_row)
                     .bold()
                     .underline(),
-                scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
-                scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
+                scrollbar_style: p.scrollbar_style(),
                 vertical_lines: true,
                 vertical_body_lines: false,
                 vertical_line: Line::thin(p.border_soft),
@@ -581,8 +612,7 @@ impl Theme {
                 drop_valid_line: Line::thick(p.accent),
                 drop_invalid_style: Style::new().fg(p.error).bg(p.error_bg).bold().underline(),
                 drop_invalid_line: Line::thick(p.error),
-                scrollbar_track_style: Style::new().fg(p.dim).bg(p.table_row),
-                scrollbar_thumb_style: Style::new().fg(p.accent).bg(p.table_row).bold(),
+                scrollbar_style: p.scrollbar_style(),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -677,8 +707,7 @@ impl Theme {
                     .bg(p.selection_row)
                     .bold()
                     .underline(),
-                scrollbar_track_style: Style::new().fg(p.muted).bg(p.table_row),
-                scrollbar_thumb_style: Style::new().fg(p.text).bg(p.table_row).bold(),
+                scrollbar_style: p.scrollbar_style(),
                 vertical_lines: true,
                 vertical_body_lines: false,
                 vertical_line: Line::thin(p.border_soft),
@@ -693,8 +722,7 @@ impl Theme {
                 drop_valid_line: Line::thick(p.accent),
                 drop_invalid_style: Style::new().fg(p.text).bg(p.error_bg).bold().underline(),
                 drop_invalid_line: Line::thick(p.error),
-                scrollbar_track_style: Style::new().fg(p.muted).bg(p.table_row),
-                scrollbar_thumb_style: Style::new().fg(p.text).bg(p.table_row).bold(),
+                scrollbar_style: p.scrollbar_style(),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -793,8 +821,7 @@ impl Theme {
                     .bg(p.selection_row)
                     .bold()
                     .underline(),
-                scrollbar_track_style: Style::new().fg(p.muted).bg(p.table_row),
-                scrollbar_thumb_style: Style::new().fg(p.text).bg(p.table_row).bold(),
+                scrollbar_style: p.scrollbar_style(),
                 vertical_lines: true,
                 vertical_body_lines: false,
                 vertical_line: Line::thin(p.border_soft),
@@ -809,8 +836,7 @@ impl Theme {
                 drop_valid_line: Line::thick(p.accent),
                 drop_invalid_style: Style::new().fg(p.text).bg(p.error_bg).bold().underline(),
                 drop_invalid_line: Line::thick(p.error),
-                scrollbar_track_style: Style::new().fg(p.muted).bg(p.table_row),
-                scrollbar_thumb_style: Style::new().fg(p.text).bg(p.table_row).bold(),
+                scrollbar_style: p.scrollbar_style(),
             },
             dialog: DialogStyle {
                 background: Style::new().fg(p.text).bg(p.panel),
@@ -1003,7 +1029,7 @@ mod tests {
         ]
     }
 
-    fn palette_colors(p: &ThemePalette) -> [Color; 38] {
+    fn palette_colors(p: &ThemePalette) -> [Color; 39] {
         [
             p.background,
             p.status_bar,
@@ -1042,6 +1068,7 @@ mod tests {
             p.series[2],
             p.state_bg,
             p.state_neutral,
+            p.scrollbar_thumb,
             p.state_label.fg,
         ]
     }
@@ -1118,10 +1145,16 @@ mod tests {
         assert_eq!(theme.table.row_style.fg, p.text);
         assert_eq!(theme.table.selected_row_style.bg, p.selection_row);
         assert_eq!(theme.table.selected_cell_style.bg, p.selection_row);
-        assert_eq!(theme.table.scrollbar_track_style.bg, p.table_row);
-        assert_eq!(theme.table.scrollbar_track_style.fg, p.dim);
-        assert_eq!(theme.table.scrollbar_thumb_style.fg, p.accent);
-        assert_eq!(theme.table.scrollbar_thumb_style.bg, p.table_row);
+        assert_eq!(theme.table.scrollbar_style, p.scrollbar_style());
+        assert_eq!(theme.table.scrollbar_style.track, Fill::new(p.background));
+        assert_eq!(
+            theme.table.scrollbar_style.thumb,
+            Fill::new(p.scrollbar_thumb)
+        );
+        assert_eq!(
+            theme.table.scrollbar_style.border,
+            Some(Fill::new(p.border))
+        );
         assert!(theme.table.vertical_lines);
         assert!(!theme.table.vertical_body_lines);
         assert_eq!(theme.table.vertical_line, Line::thin(p.border_soft));
@@ -1139,8 +1172,11 @@ mod tests {
         assert_eq!(theme.tree.drop_invalid_style.bg, p.error_bg);
         assert_eq!(theme.tree.drop_invalid_style.fg, p.error);
         assert_eq!(theme.tree.drop_invalid_line, Line::thick(p.error));
-        assert_eq!(theme.tree.scrollbar_track_style.bg, p.table_row);
-        assert_eq!(theme.tree.scrollbar_thumb_style.fg, p.accent);
+        assert_eq!(theme.tree.scrollbar_style, theme.scrollbar_style());
+        assert_eq!(
+            theme.tree.scrollbar_style.thumb,
+            Fill::new(p.scrollbar_thumb)
+        );
 
         // Dialog and danger buttons.
         assert_eq!(theme.dialog.background.bg, p.panel);
@@ -1232,8 +1268,13 @@ mod tests {
         assert_eq!(theme.table.selected_row_style.fg, p.text);
         assert_eq!(theme.table.selected_cell_style.bg, p.selection_row);
         assert_eq!(theme.table.selected_cell_style.fg, p.text);
-        assert_eq!(theme.table.scrollbar_track_style.fg, p.muted);
-        assert_eq!(theme.table.scrollbar_thumb_style.fg, p.text);
+        assert_eq!(theme.table.scrollbar_style, theme.scrollbar_style());
+        assert_eq!(theme.table.scrollbar_style.track, Fill::new(p.background));
+        assert_eq!(theme.table.scrollbar_style.thumb, Fill::new(p.muted));
+        assert_eq!(
+            theme.table.scrollbar_style.border,
+            Some(Fill::new(p.border))
+        );
         assert_eq!(theme.table.vertical_line, Line::thin(p.border_soft));
 
         assert_eq!(theme.tree.row_style.bg, p.table_row);
@@ -1342,8 +1383,13 @@ mod tests {
         assert_eq!(theme.table.selected_row_style.fg, p.strong);
         assert_eq!(theme.table.selected_cell_style.bg, p.selection_row);
         assert_eq!(theme.table.selected_cell_style.fg, p.strong);
-        assert_eq!(theme.table.scrollbar_track_style.fg, p.muted);
-        assert_eq!(theme.table.scrollbar_thumb_style.fg, p.text);
+        assert_eq!(theme.table.scrollbar_style, theme.scrollbar_style());
+        assert_eq!(theme.table.scrollbar_style.track, Fill::new(p.background));
+        assert_eq!(theme.table.scrollbar_style.thumb, Fill::new(p.muted));
+        assert_eq!(
+            theme.table.scrollbar_style.border,
+            Some(Fill::new(p.border))
+        );
         assert_eq!(theme.table.vertical_line, Line::thin(p.border_soft));
 
         assert_eq!(theme.tree.row_style.bg, p.table_row);
@@ -1681,6 +1727,7 @@ mod tests {
         assert_eq!(p.chart_grid, Color::hex(0xDEDCD1));
         assert_eq!(p.state_bg, Color::hex(0xF0EEE6));
         assert_eq!(p.state_neutral, Color::hex(0xB0AEA5));
+        assert_eq!(p.scrollbar_thumb, Color::hex(0x5E5D59));
         assert_eq!(p.state_label.fg, Color::hex(0x141413));
         // Explicitly reject the old neon-green success and orange button fill.
         assert_ne!(p.success, Color::hex(0x3AA76D));
@@ -1828,16 +1875,6 @@ mod tests {
         }
         // fg-only styles checked against their containing surfaces.
         for (fg, bg, label) in [
-            (
-                orange.table.scrollbar_track_style.fg,
-                p.table_row,
-                "scrollbar track",
-            ),
-            (
-                orange.table.scrollbar_thumb_style.fg,
-                p.table_row,
-                "scrollbar thumb",
-            ),
             (orange.tree.prefix_style.fg, p.table_row, "tree prefix"),
             (
                 orange.tree.prefix_style.fg,
@@ -2110,6 +2147,7 @@ mod tests {
         assert_eq!(p.chart_grid, Color::hex(0xDCE1EC));
         assert_eq!(p.state_bg, Color::hex(0xE9EDF6));
         assert_eq!(p.state_neutral, Color::hex(0x8A93A6));
+        assert_eq!(p.scrollbar_thumb, Color::hex(0x4E586C));
         assert_eq!(p.state_label.fg, Color::hex(0x1B2233));
         assert_eq!(
             p.series,
@@ -2254,16 +2292,6 @@ mod tests {
             );
         }
         for (fg, bg, label) in [
-            (
-                roxy.table.scrollbar_track_style.fg,
-                p.table_row,
-                "scrollbar track",
-            ),
-            (
-                roxy.table.scrollbar_thumb_style.fg,
-                p.table_row,
-                "scrollbar thumb",
-            ),
             (roxy.tree.prefix_style.fg, p.table_row, "tree prefix"),
             (roxy.tree.prefix_style.fg, p.table_alt, "tree alt prefix"),
             (
@@ -2471,6 +2499,182 @@ mod tests {
                     "Roxy syntax {kind:?} contrast on {bg:?} too low"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn themed_scrollbars_use_background_thumb_and_border() {
+        use crate::buffer::Buffer;
+        use crate::rect::Rect;
+        use crate::table::{TableColumn, TableState};
+        use crate::tree::{TreeNode, TreeState};
+        use crate::vector::{VectorLayer, VectorOp};
+        use crate::widgets::{ListState, ScrollAreaState, ScrollState};
+
+        fn assert_scrollbar_layer(
+            layer: &VectorLayer,
+            expected_rect: Rect,
+            p: &ThemePalette,
+            label: &str,
+        ) {
+            assert_eq!(layer.rect(), expected_rect, "{label}: layer rect");
+            assert_eq!(layer.op_count(), 3, "{label}: track+thumb+border ops");
+            let mut fills = Vec::new();
+            let mut strokes = Vec::new();
+            for op in &layer.ops {
+                match op {
+                    VectorOp::Fill { fill, .. } => fills.push(*fill),
+                    VectorOp::Stroke { stroke, .. } => strokes.push(*stroke),
+                }
+            }
+            assert_eq!(
+                fills,
+                vec![Fill::new(p.background), Fill::new(p.scrollbar_thumb)],
+                "{label}: track=page background, thumb=previous track color"
+            );
+            assert_eq!(strokes.len(), 1, "{label}: one lane border stroke");
+            assert_eq!(strokes[0].color, p.border, "{label}: border color");
+            assert_eq!(strokes[0].width, 1.0, "{label}: border width");
+            assert_eq!(strokes[0].alpha, 1.0, "{label}: border opacity");
+        }
+
+        for (theme, expected_thumb) in [
+            (Theme::dark(), Color::hex(0x64738C)),   // old track fg = dim
+            (Theme::orange(), Color::hex(0x5E5D59)), // old track fg = muted
+            (Theme::roxy(), Color::hex(0x4E586C)),   // old track fg = muted
+        ] {
+            let p = theme.palette;
+            let style = theme.scrollbar_style();
+            assert_eq!(style, p.scrollbar_style());
+            assert_eq!(p.scrollbar_thumb, expected_thumb);
+            assert_eq!(style.track, Fill::new(p.background));
+            assert_eq!(style.thumb, Fill::new(expected_thumb));
+            assert_eq!(style.border, Some(Fill::new(p.border)));
+            assert_eq!(theme.table.scrollbar_style, style);
+            assert_eq!(theme.tree.scrollbar_style, style);
+
+            // ScrollState (also the custom roxy-can scrollbar path).
+            let mut scroll = ScrollState::with_len(20);
+            scroll.set_viewport(4);
+            assert!(scroll.scroll_to(10));
+            let lane = Rect::new(0, 0, 1, 4);
+            let mut buf = Buffer::new(4, 4);
+            {
+                let mut view = buf.view();
+                view.fill_char(lane, 'S', Style::new().bg(Color::rgb(12, 34, 56)));
+                scroll.draw_scrollbar(&mut view, lane, &style);
+            }
+            for y in 0..4 {
+                let cell = buf.cell(0, y);
+                assert_eq!(cell.ch, ' ', "{theme:?}: stale lane glyph cleared");
+                assert_eq!(cell.style.bg, p.background, "{theme:?}: lane track cell");
+            }
+            assert_eq!(buf.vectors().len(), 1);
+            assert_scrollbar_layer(&buf.vectors()[0], lane, &p, "ScrollState");
+
+            // ListState delegates to the same themed scrollbar style.
+            let mut list = ListState::new(20);
+            list.set_viewport(4);
+            let _ = list.scroll_to(8);
+            let mut buf = Buffer::new(4, 4);
+            {
+                let mut view = buf.view();
+                view.fill_char(lane, 'L', Style::new().bg(Color::rgb(22, 33, 44)));
+                list.draw_scrollbar(&mut view, lane, &style);
+            }
+            for y in 0..4 {
+                let cell = buf.cell(0, y);
+                assert_eq!(cell.ch, ' ');
+                assert_eq!(cell.style.bg, p.background);
+            }
+            assert_eq!(buf.vectors().len(), 1);
+            assert_scrollbar_layer(&buf.vectors()[0], lane, &p, "ListState");
+
+            // ScrollAreaState: both lanes framed and the shared corner cleared.
+            let mut area_state = ScrollAreaState::with_content(40, 20);
+            area_state.set_viewport(10, 5);
+            area_state.scroll_to(12, 8);
+            let area = Rect::new(0, 0, 10, 5);
+            let vbar = area_state.v_scrollbar_rect(area);
+            let hbar = area_state.h_scrollbar_rect(area);
+            let mut buf = Buffer::new(10, 5);
+            {
+                let mut view = buf.view();
+                view.fill_char(area, 'X', Style::new().bg(Color::rgb(9, 8, 7)));
+                area_state.render_scrollbars(&mut view, area, &style);
+            }
+            for y in vbar.y..vbar.bottom() {
+                let cell = buf.cell(vbar.x, y);
+                assert_eq!(cell.ch, ' ');
+                assert_eq!(cell.style.bg, p.background);
+            }
+            for x in hbar.x..hbar.right() {
+                let cell = buf.cell(x, hbar.y);
+                assert_eq!(cell.ch, ' ');
+                assert_eq!(cell.style.bg, p.background);
+            }
+            let corner = buf.cell(area.right() - 1, area.bottom() - 1);
+            assert_eq!(corner.ch, ' ', "{theme:?}: scrollbar corner cleared");
+            assert_eq!(
+                corner.style.bg, p.background,
+                "{theme:?}: corner uses track background"
+            );
+            assert_eq!(buf.vectors().len(), 2);
+            assert_scrollbar_layer(&buf.vectors()[0], vbar, &p, "ScrollArea vertical");
+            assert_scrollbar_layer(&buf.vectors()[1], hbar, &p, "ScrollArea horizontal");
+
+            // TableState: both lanes use theme.scrollbar_style and clear corner.
+            let columns = (0..4)
+                .map(|i| TableColumn::new(format!("C{i}"), 10))
+                .collect();
+            let mut table = TableState::new(columns);
+            table.set_row_count(30);
+            let table_area = Rect::new(0, 0, 20, 7);
+            let layout = table.layout(table_area);
+            assert!(!layout.vbar.is_empty());
+            assert!(!layout.hbar.is_empty());
+            let mut buf = Buffer::new(20, 7);
+            {
+                let mut view = buf.view();
+                view.fill_char(table_area, 'T', Style::new().bg(Color::rgb(7, 6, 5)));
+                table.render_scrollbars(&mut view, &layout, &theme.table);
+            }
+            for y in layout.vbar.y..layout.vbar.bottom() {
+                let cell = buf.cell(layout.vbar.x, y);
+                assert_eq!(cell.ch, ' ');
+                assert_eq!(cell.style.bg, p.background);
+            }
+            for x in layout.hbar.x..layout.hbar.right() {
+                let cell = buf.cell(x, layout.hbar.y);
+                assert_eq!(cell.ch, ' ');
+                assert_eq!(cell.style.bg, p.background);
+            }
+            let corner = buf.cell(table_area.right() - 1, table_area.bottom() - 1);
+            assert_eq!(corner.ch, ' ', "{theme:?}: table corner cleared");
+            assert_eq!(corner.style.bg, p.background);
+            assert_eq!(buf.vectors().len(), 2);
+            assert_scrollbar_layer(&buf.vectors()[0], layout.vbar, &p, "Table vertical");
+            assert_scrollbar_layer(&buf.vectors()[1], layout.hbar, &p, "Table horizontal");
+
+            // TreeState: vertical lane uses the same themed scrollbar style.
+            let mut tree = TreeState::new();
+            tree.set_nodes((1..=20).map(TreeNode::new));
+            let tree_area = Rect::new(0, 0, 12, 4);
+            let layout = tree.layout(tree_area);
+            assert!(!layout.vbar.is_empty());
+            let mut buf = Buffer::new(12, 4);
+            {
+                let mut view = buf.view();
+                view.fill_char(tree_area, 'R', Style::new().bg(Color::rgb(3, 4, 5)));
+                tree.render_scrollbar(&mut view, &layout, &theme.tree);
+            }
+            for y in layout.vbar.y..layout.vbar.bottom() {
+                let cell = buf.cell(layout.vbar.x, y);
+                assert_eq!(cell.ch, ' ');
+                assert_eq!(cell.style.bg, p.background);
+            }
+            assert_eq!(buf.vectors().len(), 1);
+            assert_scrollbar_layer(&buf.vectors()[0], layout.vbar, &p, "Tree");
         }
     }
 

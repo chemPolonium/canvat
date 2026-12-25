@@ -30,8 +30,10 @@
 //! can use the character-cell helpers (for example
 //! `ScrollState::draw_scrollbar_chars` or the older
 //! [`ProgressState`](crate::ProgressState) cell renderer). The default [`BarStyle`] colors match
-//! [`ScrollbarStyle::default`](crate::ScrollbarStyle::default); use
-//! [`BarStyle::from_styles`] to derive fills from foreground [`Style`] values.
+//! [`ScrollbarStyle::default`](crate::ScrollbarStyle::default) track/thumb
+//! fills; use [`BarStyle::from_styles`] to derive fills from foreground
+//! [`Style`] values. Scrollbar-specific cell clearing and the optional outer
+//! lane border live on [`ScrollbarStyle`](crate::ScrollbarStyle).
 //!
 //! ```
 //! use canvat::{BarOrientation, BarStyle, Buffer, Fill, Color, Rect};
@@ -302,10 +304,11 @@ impl BarStyle {
     /// `start` is clamped so the thumb stays inside the inner lane, and `len`
     /// is clamped to the inner lane length; non-finite values are sanitized
     /// (`len` becomes `0.0`, `start` becomes `0.0`). `len <= 0.0` draws only
-    /// the track. This is the primitive behind
-    /// [`ScrollbarStyle::draw_vertical`](crate::ScrollbarStyle::draw_vertical)
+    /// the track. [`ScrollbarStyle::draw_vertical`](crate::ScrollbarStyle::draw_vertical)
     /// and
-    /// [`ScrollbarStyle::draw_horizontal`](crate::ScrollbarStyle::draw_horizontal).
+    /// [`ScrollbarStyle::draw_horizontal`](crate::ScrollbarStyle::draw_horizontal)
+    /// use the same fractional geometry and add lane-cell clearing plus an
+    /// optional outer border.
     pub fn draw_thumb(
         &self,
         view: &mut View<'_>,

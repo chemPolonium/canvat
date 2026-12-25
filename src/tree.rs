@@ -57,6 +57,7 @@ use crate::buffer::View;
 use crate::color::Color;
 use crate::lines::Line;
 use crate::rect::Rect;
+use crate::scrollbar::ScrollbarStyle;
 use crate::style::Style;
 use crate::widgets::{ScrollState, WHEEL_STEP};
 
@@ -314,7 +315,7 @@ pub struct TreeDrop {
 ///
 /// Field colors are generic [`Style`] / [`Line`] values (no application-
 /// specific colors). [`Theme`](crate::Theme) provides ready-made presets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeStyle {
     /// Normal row style (`Style::DEFAULT` leaves the background untouched).
     pub row_style: Style,
@@ -334,10 +335,12 @@ pub struct TreeStyle {
     pub drop_invalid_style: Style,
     /// Blocked/invalid drop-target outline rule (for example error color).
     pub drop_invalid_line: Line,
-    /// Scrollbar track style (foreground color; background clears the lane).
-    pub scrollbar_track_style: Style,
-    /// Scrollbar thumb style (foreground color).
-    pub scrollbar_thumb_style: Style,
+    /// Themed vector scrollbar style: track fill clears/fills the lane, thumb
+    /// fill draws the proportional thumb, and optional border strokes the
+    /// outer lane rectangle. Use [`Theme::scrollbar_style`](crate::Theme::scrollbar_style)
+    /// / [`ThemePalette::scrollbar_style`](crate::ThemePalette::scrollbar_style)
+    /// for the active theme.
+    pub scrollbar_style: ScrollbarStyle,
 }
 
 impl Default for TreeStyle {
@@ -352,8 +355,7 @@ impl Default for TreeStyle {
             drop_valid_line: Line::thick(Color::Reset),
             drop_invalid_style: Style::new().reversed().bold(),
             drop_invalid_line: Line::thick(Color::Reset),
-            scrollbar_track_style: Style::new().dim(),
-            scrollbar_thumb_style: Style::new().bold(),
+            scrollbar_style: ScrollbarStyle::default(),
         }
     }
 }
@@ -1432,12 +1434,8 @@ impl TreeState {
     /// character-cell variant.
     pub fn render_scrollbar(&self, view: &mut View<'_>, layout: &TreeLayout, style: &TreeStyle) {
         if !layout.vbar.is_empty() && self.scroll.can_scroll() {
-            self.scroll.draw_scrollbar(
-                view,
-                layout.vbar,
-                style.scrollbar_track_style,
-                style.scrollbar_thumb_style,
-            );
+            self.scroll
+                .draw_scrollbar(view, layout.vbar, &style.scrollbar_style);
         }
     }
 
@@ -1450,12 +1448,8 @@ impl TreeState {
         style: &TreeStyle,
     ) {
         if !layout.vbar.is_empty() && self.scroll.can_scroll() {
-            self.scroll.draw_scrollbar_chars(
-                view,
-                layout.vbar,
-                style.scrollbar_track_style,
-                style.scrollbar_thumb_style,
-            );
+            self.scroll
+                .draw_scrollbar_chars(view, layout.vbar, &style.scrollbar_style);
         }
     }
 
@@ -1661,6 +1655,7 @@ mod tests {
     use crate::buffer::Buffer;
     use crate::lines::LineWeight;
     use crate::style::Mods;
+    use crate::vector::Fill;
 
     fn mouse(kind: MouseKind, x: u16, y: u16) -> MouseEvent {
         MouseEvent {
@@ -2230,8 +2225,10 @@ mod tests {
                 .fg(Color::rgb(140, 150, 160))
                 .bg(Color::rgb(170, 180, 190)),
             drop_invalid_line: Line::thick(Color::rgb(220, 40, 40)),
-            scrollbar_track_style: Style::new().fg(Color::rgb(90, 90, 90)),
-            scrollbar_thumb_style: Style::new().fg(Color::rgb(200, 200, 200)),
+            scrollbar_style: ScrollbarStyle::new(
+                Fill::new(Color::rgb(90, 90, 90)),
+                Fill::new(Color::rgb(200, 200, 200)),
+            ),
         };
         tree.select_key(2);
         {
