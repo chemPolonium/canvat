@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.13.0
 
 ### Added
 - **Documentation & docs.rs metadata**: `Cargo.toml` now declares
