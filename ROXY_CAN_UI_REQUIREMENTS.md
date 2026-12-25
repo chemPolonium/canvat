@@ -60,6 +60,12 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
 - 弹层边框、搜索行、滚动窗口与键盘/鼠标交互逻辑保持不变；新增离屏 `Buffer` 回归测试，
   断言选中行/悬停行/普通行从弹层左边到右边（含末尾空白格与复选框格）背景全部一致。
 
+## 2026-12-25：语言驱动的 Enter/newline 钩子（基于 v0.12.0）
+
+- canvat `CodeLanguage` 新增可选 `newline_edit(&self, text: &str, caret: usize, tab_width: u16) -> Option<NewlineEdit>`（默认 `None`）；公开 `NewlineEdit { start, end, insert, caret }`（`start..end` 为待替换的字符索引范围，`insert` 为插入文本，`caret` 为相对 `start` 的光标字符偏移）及 `NewlineEdit::insert` / `NewlineEdit::replace` 构造。
+- `CodeEditorState` 的 Enter 在单光标下优先调用当前语言钩子并应用返回的替换范围/文本/光标（可替换选区/任意范围）；钩子返回 `None` 或多光标时保持现有通用换行、自动缩进、选区替换逻辑不变。canvat 不内置任何 `{}`/`()`/`[]` 语言专属 Enter 展开规则，也不在编辑器里硬编码 rxcan 花括号行为；`on message BrakeInfo {|}` 按 Enter 展开由 roxy-can 的 `RxcanLanguage` 实现 `newline_edit` 返回 `NewlineEdit` 完成。
+- 单元测试：测试语言实现钩子验证插入文本、光标相对定位与范围替换（含选区）；未提供钩子时验证默认 Enter（含选区/多光标）行为不变且括号间 Enter 不展开。
+
 ## 2026-12-25：补全弹层选中行 detail 可读性修复（基于 v0.12.0）
 
 - 问题：`CompletionPopupState::render` 绘制选中行 detail 时仍套用未选中 `CompletionPopupStyle::detail`；浅色主题选中行为 Ink `#141413` 背景 + Ivory label，而 detail 仍用 `p.muted` `#5E5D59`，在近黑底上对比不足。

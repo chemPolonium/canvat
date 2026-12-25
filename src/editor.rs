@@ -12,7 +12,11 @@
 //! editor never hardcodes a script language: applications supply a language
 //! adapter (for example roxy-can's `.rxcan` lexer/catalog) or use
 //! [`SimpleLanguage`] for C-like scripts with comments, strings, numbers,
-//! keywords and brace folding.
+//! keywords and brace folding. Enter/newline rules are language-driven too via
+//! the optional [`CodeLanguage::newline_edit`] hook returning a generic
+//! [`NewlineEdit`] replacement range/text/caret; when it returns `None`, the
+//! editor falls back to its generic auto-indent and selection/multi-cursor
+//! newline behavior.
 //!
 //! Editor styling is theme-derived: [`CodeEditorStyle::from_theme`] and
 //! [`CodeEditorStyle::from_palette`] map every surface, overlay, popup and
@@ -80,6 +84,44 @@ impl LineCol {
     /// Construct a 1-based line/column position.
     pub const fn new(line: u32, col: u32) -> Self {
         Self { line, col }
+    }
+}
+
+/// Generic replacement edit returned by [`CodeLanguage::newline_edit`] for
+/// Enter.
+///
+/// Indices are Unicode scalar (`char`) offsets matching cursor/selection APIs.
+/// `start..end` is the replaced document range (clamped by the editor), and
+/// `caret` is the cursor position relative to `start`, as a char offset inside
+/// `insert`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewlineEdit {
+    /// Inclusive start char index of the replaced range.
+    pub start: usize,
+    /// Exclusive end char index of the replaced range.
+    pub end: usize,
+    /// Replacement text inserted for `start..end`.
+    pub insert: String,
+    /// Cursor position relative to `start`, in chars within `insert`.
+    pub caret: usize,
+}
+
+impl NewlineEdit {
+    /// Replace `start..end` with `insert`, placing the caret `caret` chars
+    /// after `start` inside the inserted text.
+    pub fn replace(start: usize, end: usize, insert: impl Into<String>, caret: usize) -> Self {
+        Self {
+            start,
+            end,
+            insert: insert.into(),
+            caret,
+        }
+    }
+
+    /// Insert `insert` at char index `at` without deleting existing text,
+    /// placing the caret `caret` chars after `at` inside the inserted text.
+    pub fn insert(at: usize, insert: impl Into<String>, caret: usize) -> Self {
+        Self::replace(at, at, insert, caret)
     }
 }
 
@@ -848,6 +890,20 @@ pub trait CodeLanguage {
 
     /// Optional custom indentation width (spaces) for a new line after Enter.
     fn indent_for(&self, _text: &str, _line: u32, _col: u32) -> Option<u32> {
+        None
+    }
+
+    /// Optional language-specific Enter/newline edit.
+    ///
+    /// Called for a single-cursor Enter (including when a selection exists)
+    /// with the current document text, primary caret char index and editor
+    /// tab width. Returning `Some` with a [`NewlineEdit`] replaces the
+    /// returned char range with its text and places the caret relative to the
+    /// inserted text; returning `None` falls back to the editor's generic newline,
+    /// auto-indent and selection/multi-cursor behavior. This hook is the
+    /// extension point for language-specific Enter rules (for example custom
+    /// block expansion) without hardcoding any language syntax in the editor.
+    fn newline_edit(&self, _text: &str, _caret: usize, _tab_width: u16) -> Option<NewlineEdit> {
         None
     }
 
@@ -4652,8 +4708,36 @@ impl CodeEditorState {
 
     fn insert_newline(&mut self, lang: &dyn CodeLanguage) -> bool {
         let before = self.marker();
-        let states = self.cursor_states_ordered();
-        let specs: Vec<CursorEditSpec> = states
+        let specs: Vec<CursorEditSpec> = if self.extra_cursors.is_empty() {
+            if let Some(edit) = lang.newline_edit(&self.text, self.cursor, self.options.tab_width) {
+                let char_len = self.char_len;
+                let mut start = edit.start.min(char_len);
+                let mut end = edit.end.min(char_len);
+                if start > end {
+                    std::mem::swap(&mut start, &mut end);
+                }
+                vec![CursorEditSpec {
+                    owner: 0,
+                    start,
+                    end,
+                    insert: edit.insert,
+                    caret_offset: edit.caret,
+                }]
+            } else {
+                self.default_newline_specs(lang)
+            }
+        } else {
+            self.default_newline_specs(lang)
+        };
+        let changed = self.apply_cursor_edit_specs(specs, EditKind::Other);
+        if changed {
+            self.emit_diff(before);
+        }
+        changed
+    }
+
+    fn default_newline_specs(&self, lang: &dyn CodeLanguage) -> Vec<CursorEditSpec> {
+        self.cursor_states_ordered()
             .into_iter()
             .enumerate()
             .map(|(owner, c)| {
@@ -4668,12 +4752,7 @@ impl CodeEditorState {
                     caret_offset: caret,
                 }
             })
-            .collect();
-        let changed = self.apply_cursor_edit_specs(specs, EditKind::Other);
-        if changed {
-            self.emit_diff(before);
-        }
-        changed
+            .collect()
     }
 
     fn handle_char(&mut self, ch: char, lang: &dyn CodeLanguage) -> bool {
@@ -6390,6 +6469,33 @@ mod tests {
         out.trim_end().to_string()
     }
 
+    struct NewlineInsertLanguage;
+
+    impl CodeLanguage for NewlineInsertLanguage {
+        fn name(&self) -> &str {
+            "newline-insert"
+        }
+
+        fn newline_edit(&self, _text: &str, caret: usize, tab_width: u16) -> Option<NewlineEdit> {
+            let insert = format!("\n{}", " ".repeat(tab_width as usize));
+            let caret_offset = insert.chars().count();
+            Some(NewlineEdit::insert(caret, insert, caret_offset))
+        }
+    }
+
+    struct NewlineReplaceLanguage;
+
+    impl CodeLanguage for NewlineReplaceLanguage {
+        fn name(&self) -> &str {
+            "newline-replace"
+        }
+
+        fn newline_edit(&self, text: &str, _caret: usize, _tab_width: u16) -> Option<NewlineEdit> {
+            text.starts_with("old")
+                .then(|| NewlineEdit::replace(0, 3, "new\n  ", 6))
+        }
+    }
+
     struct TestLanguage;
 
     impl CodeLanguage for TestLanguage {
@@ -6589,6 +6695,61 @@ mod tests {
         };
         editor.handle_key(dup, 2, &lang);
         assert_eq!(editor.text(), "one\none\ntwo\nthree");
+    }
+
+    #[test]
+    fn newline_edit_hook_applies_language_insert_cursor_and_replacement() {
+        // Language hook inserts custom text at the primary caret and places
+        // the cursor at a relative char offset inside the inserted text.
+        let lang = NewlineInsertLanguage;
+        let mut editor = CodeEditorState::with_text("foo");
+        editor.set_options(CodeEditorOptions {
+            tab_width: 2,
+            ..CodeEditorOptions::default()
+        });
+        editor.set_cursor_index(2);
+        editor.handle_key(key(Key::Enter), 0, &lang);
+        assert_eq!(editor.text(), "fo\n  o");
+        assert_eq!(editor.cursor(), LineCol::new(2, 3));
+
+        // Returned replacement range can replace a selection range; the
+        // selection is cleared and the caret follows the relative offset.
+        let lang = NewlineReplaceLanguage;
+        let mut editor = CodeEditorState::with_text("oldtext");
+        editor.select_range(0, 3);
+        assert_eq!(editor.selected_text(), Some("old"));
+        editor.handle_key(key(Key::Enter), 0, &lang);
+        assert_eq!(editor.text(), "new\n  text");
+        assert_eq!(editor.cursor(), LineCol::new(2, 3));
+        assert!(editor.selection().is_none());
+
+        // Hook returning None falls back to default newline behavior, including
+        // selection replacement.
+        let lang = SimpleLanguage::default();
+        let mut editor = CodeEditorState::with_text("abc");
+        editor.select_range(0, 3);
+        editor.handle_key(key(Key::Enter), 0, &lang);
+        assert_eq!(editor.text(), "\n");
+        assert_eq!(editor.cursor(), LineCol::new(2, 1));
+
+        // Default Enter behavior has no built-in bracket-pair expansion and
+        // keeps multi-cursor newline insertion intact.
+        let mut editor = CodeEditorState::with_text("on message BrakeInfo {}");
+        let between = editor
+            .text()
+            .chars()
+            .position(|c| c == '}')
+            .expect("closing brace");
+        editor.set_cursor_index(between);
+        editor.handle_key(key(Key::Enter), 0, &lang);
+        assert_eq!(editor.text(), "on message BrakeInfo {\n    }");
+        assert_eq!(editor.cursor(), LineCol::new(2, 5));
+
+        let mut editor = CodeEditorState::with_text("a\nb");
+        editor.set_cursors(&[EditorCursor::new(0), EditorCursor::new(2)]);
+        editor.handle_key(key(Key::Enter), 0, &lang);
+        assert_eq!(editor.text(), "\na\n\nb");
+        assert_eq!(editor.cursor_count(), 2);
     }
 
     #[test]

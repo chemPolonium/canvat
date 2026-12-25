@@ -294,9 +294,9 @@ pub use dialog::{ConfirmDialog, DialogLayout, DialogOutcome, DialogStyle};
 pub use editor::{
     CodeEditorOptions, CodeEditorState, CodeEditorStyle, CodeLanguage, CommentTokens,
     CompletionContext, CompletionItem, CompletionResult, Diagnostic, DiagnosticSeverity,
-    EditorCursor, EditorEvent, EditorMetrics, EditorOutcome, LineCol, OutlineItem, OutlineKind,
-    SearchMatch, SearchOptions, SignatureContext, SignatureHelp, SimpleLanguage, Snippet,
-    SyntaxKind, SyntaxSpan, SyntaxStyles, brace_fold_range,
+    EditorCursor, EditorEvent, EditorMetrics, EditorOutcome, LineCol, NewlineEdit, OutlineItem,
+    OutlineKind, SearchMatch, SearchOptions, SignatureContext, SignatureHelp, SimpleLanguage,
+    Snippet, SyntaxKind, SyntaxSpan, SyntaxStyles, brace_fold_range,
 };
 pub use error::{Error, Result};
 pub use field::{FieldLayout, FieldStyle, NumericError, NumericFieldState, TextFieldState};

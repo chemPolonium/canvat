@@ -40,6 +40,24 @@ are allowed and expected between releases.
   accent is a small non-text accent, so light syntax uses Ink). Error/popup/
   selection/syntax tokens follow the same semantic rules as the theme.
 
+- **Language-driven Enter/newline hook**: `CodeLanguage` gains an optional
+  `newline_edit(&self, text: &str, caret: usize, tab_width: u16) ->
+  Option<NewlineEdit>` method (default `None`), and `NewlineEdit` is exported
+  with public `start`/`end`/`insert`/`caret` fields plus `insert(...)` and
+  `replace(...)` constructors; `start..end` is a char-index replacement range
+  and `caret` is the cursor offset relative to `start` inside `insert`.
+  `CodeEditorState`'s Enter handler consults the active language hook for
+  single-cursor edits before the generic newline path, applying the returned
+  replacement range/text/caret (including selection replacement); when the
+  hook returns `None` (or with multiple cursors), existing generic newline,
+  auto-indent, selection and multi-cursor behavior is unchanged. The editor
+  contains no hardcoded brace/bracket Enter expansion — language-specific
+  rules such as roxy-can's `on message BrakeInfo {|}` expansion belong in the
+  application's `CodeLanguage` adapter. Added unit tests with test languages
+  covering hook insertion/caret placement, replacement range over a selection,
+  default fallback without a hook, no built-in bracket expansion, and
+  multi-cursor fallback.
+
 ### Changed
 - **Actual Claude/Anthropic `Theme::light()` / `ThemePalette::light()`**
   (reworked from the earlier off-palette approximation): the light preset now
