@@ -146,6 +146,14 @@
 //!   ([`TextInputOptions`], [`CursorShape`], [`InputMetrics`]); the render
 //!   helper draws preedit inline at the caret and reports its anchor via
 //!   [`View::set_ime_position`] so IME candidate windows follow it.
+//! * **Reusable completion popup** — [`CompletionPopupState`] /
+//!   [`CompletionPopupStyle`] / [`CompletionPopupLayout`] /
+//!   [`CompletionOutcome`] provide an IDE-style single-line completion popup
+//!   independent of the code editor (for `TextInputState`, command palettes
+//!   and custom pickers): caller-owned filtering/candidates, selected index and
+//!   scroll window, adaptive anchored layout clamped to bounds, border/
+//!   background/selected-row rendering, Up/Down/PageUp/PageDown/Enter/Tab/Esc
+//!   keys and mouse hover/click/wheel handling.
 //! * **Code editor** — [`CodeEditorState`] is a grid-first script editor with
 //!   line numbers/gutters, breakpoints, diagnostics/debug lines, folding,
 //!   syntax highlighting spans, search/replace, completion popups, signature
@@ -236,6 +244,7 @@ pub mod big_text;
 pub mod braille;
 pub mod buffer;
 pub mod color;
+pub mod completion;
 pub mod controls;
 pub mod dialog;
 pub mod editor;
@@ -273,6 +282,10 @@ pub use big_text::{BigTextFit, BigTextLayer, BigTextOptions};
 pub use braille::BrailleCanvas;
 pub use buffer::{Buffer, Cell, View, char_width, text_width};
 pub use color::Color;
+pub use completion::{
+    COMPLETION_MAX_ROWS, COMPLETION_MIN_WIDTH, CompletionOutcome, CompletionPopupLayout,
+    CompletionPopupState, CompletionPopupStyle,
+};
 pub use controls::{MultiSelectState, PopupStyle, SelectPopupLayout, SelectState};
 pub use dialog::{ConfirmDialog, DialogLayout, DialogOutcome, DialogStyle};
 pub use editor::{

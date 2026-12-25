@@ -13,6 +13,7 @@
 - **自动换行与文本测量**：`print_wrapped` / `print_wrapped_spans` 支持中文按字换行、英文按词换行、CJK 禁则标点、`TextSpan` 多样式片段、最大行数与省略号截断（可指定样式）、空白策略（保留/折叠/忽略）、可配置制表位、零宽组合字符与 ZWJ 序列保持成簇；提供 `wrap_text` / `wrap_text_with` / `wrap_line_count` / `wrap_spans_line_count` 等测量函数。
 - **轻量状态原语与输入**：`ScrollState` / `ListState` 提供滚动偏移、选择移动（支持环绕）、可见窗口、鼠标命中、滚动条绘制，`ScrollAreaState` 提供横向/纵向二维滚动（`Shift+滚轮`、双轴滚动条绘制与拖拽、`ensure_visible`）；内置滚动条通过 `ScrollbarStyle`（委托通用 `BarStyle` 像素矢量条原语）+ `View::vector` 绘制传统矩形滚动条（整个轨道是一个长方形、滑块也是等宽长方形，滑块长度严格按视口/列表总长比例；原生窗口 Direct2D 像素渲染），同时保留 `*_chars` 字符滚动条辅助；`SplitState` 提供可拖拽分栏/分隔条（双击重置、键盘调整、折叠/展开、尺寸持久化；`.overlay_divider(true)` 零厚度覆盖分隔条，让面板无缝铺满并用细矢量线沿边界绘制，`.resize_grip(true)` 在固定右上角提供 1×1 格单字符 `█` 把手（固定高对比前景/底色），可配 `.grip_menu(...)` 右键菜单与 `grip_pointer_shape` 光标 helper）；`TextFieldState` / `NumericFieldState` 在 `TextInputState` 上封装标签、placeholder、help/error 行、禁用/焦点样式、数值过滤/范围/步长/实时校验；`TextInputState` 提供单行/多行编辑、Unicode 簇光标移动、选区、复制/剪切/粘贴、IME 组合文本（preedit）、软换行、视口滚动、光标闪烁与鼠标选择交互（`handle_mouse` / `handle_mouse_rendered` 单击定位、拖动选区、双击选词、三击全选，`last_rect` 记录最近渲染矩形，`index_at_point` / `index_at` / `index_at_mouse` 将坐标映射到簇边界，`is_mouse_dragging` 查询拖选状态）；`TextInputState::render` + `TextInputOptions` 提供开箱即用的输入框绘制（选区、placeholder、密码掩码、光标形状、背景清除、可选隐藏光标，以及与应用相同字体绘制的内联 IME 组合文本）。
 - **代码编辑器**：`CodeEditorState` 提供字符网格优先的多行代码编辑：行号/断点/折叠 gutter、当前行、调试行/诊断行、语法高亮 span、多光标（`Alt+Click` 切换光标、`Ctrl+D` 选下一个相同词、`Ctrl+Alt+↑/↓` 上/下加行同列光标、所有光标同步插入/删除/替换选区且单次编辑为一个 undo 组；`EditorCursor` / `cursors()` / `extra_cursors()` / `set_cursors()` / `add_cursor(_selection)` / `toggle_cursor`）、可选软换行（`CodeEditorOptions::soft_wrap`，默认关闭；按可用列宽折成视觉行并映射垂直移动/鼠标/拖选/滚动/reveal/gutter/高亮）、字面量或内置零依赖正则搜索替换（`SearchOptions::regex`，支持 `. * + ? [] () | ^ $`、捕获组 `$1`/`${1}`/`$0`/`$&`/`$$`，非法正则保留旧匹配并在搜索栏显示错误）、补全弹窗、函数签名提示、撤销/重做、自动缩进/括号配对、`Ctrl+/` 注释、移动/复制行、鼠标点击/拖拽/双击选词、滚轮滚动与 `reveal(line, col)`；语言能力通过 `CodeLanguage` trait 注入（`SimpleLanguage` 内置 C 类词法高亮与花括号折叠），`CodeEditorStyle::{dark, light}` 提供深浅配色，示例见 `examples/editor.rs`。
+- **可复用补全弹层**：`CompletionPopupState` / `CompletionPopupLayout` / `CompletionPopupStyle` / `CompletionOutcome` 提供独立于 `CodeEditorState` 的单行 IDE 风格候选弹层：调用方控制过滤/候选/开关，状态管理选中项、滚动窗口、自适应宽度与锚定/边界夹取布局、背景/选中行/detail/边界线绘制、`Up/Down/PageUp/PageDown/Enter/Tab/Esc` 与鼠标 hover/click/滚轮；`CodeEditorState` 内部补全弹层已复用它（现有编辑器 API/样式/快捷键/测试保持兼容）。
 - **内置图形控件**：`ButtonState`、`CheckboxState`、`SwitchState`、`RadioGroupState`、`SliderState`、`ProgressState`（配合 `ProgressOptions`）与 `TabsState`，统一由 `ControlStyle` 定义 normal / hover / active / focused / disabled 样式；每个控件提供状态变更、鼠标悬停/点击/拖拽、键盘处理、命中测试与 `View` 渲染辅助。
 - **浮层、菜单与选择控件**：`LayerStack` / `OverlaySpec` / `OverlayPolicy` 管理 modal / popup / tooltip 层栈、最上层事件路由、点击外部与 `Esc` 关闭、锚点自动翻转并夹取到窗口、每层可配置背景遮罩 `Backdrop::{None, Dim(f32), Opaque(Style), OpaqueLocal(Style)}`（`Opaque` 覆盖整个 bounds，`OpaqueLocal` / `.local()` 只覆盖图层自身 `layer.rect`，通过 `View::cover` 完全清除底层单元格/规则线/矢量片段；modal 默认全屏不透明，模态自身内容保持正常亮度）和关闭后焦点恢复；`OverlayPolicy::pass_through` + `OverlayRoute::ClosedPassThrough` 让 tooltip 外部点击/滚轮/拖拽先关闭 tooltip 再透传同一事件，首次点击不会丢失；`TooltipState` 提供悬停延迟、多行自动换行、正常字重文本、外框、锚点更新、点击/移动/失焦消失并接入 overlay 层；`ConfirmDialog` 提供轻量确认框（标题、换行正文、任意按钮、danger 样式、焦点循环、`Enter`/`Space`/`Esc`/外部点击、尺寸/布局/渲染辅助）；`SelectState`（可搜索单选下拉）、`MultiSelectState`（可搜索多选清单）、`MenuState` / `MenuItem`（下拉与右键菜单，支持快捷键提示、分组标题 `MenuItem::section`/`heading`、分隔线、禁用和 danger 项；原生风格按下-拖动-释放选择：`handle_mouse` 的 `Down(Left)` 只进入按下态并高亮不激活，`Move`/`Drag(Left)` 在启用行高亮、拖出菜单清除高亮，`Up(Left)` 在启用行激活一次并关闭、在菜单外释放返回 `MenuOutcome::Close` 取消关闭，由外部触发按钮按下后打开菜单、未向菜单投递 `Down` 时转发 `Drag`/`Up` 同样可用，`is_pressed()` 查询按下态；选中/高亮行绘制连续整行背景，分组标题和分隔线不可选且跳过键盘/typeahead/鼠标激活）与 **`DropdownButton` / `DropdownOutcome`**（完整封装触发区 + 弹窗交互的可复用下拉菜单按钮：宿主只需提供完整触发命中矩形与布局 bounds，canvat 通过 `layout(trigger, bounds, max_width, max_rows, placement, gap)` / `layout_with_anchor` 保存并计算弹窗几何；`Down(Left)` 在触发区打开，`Up(Left)` 仍在完整触发矩形内或落在与触发区重叠的弹窗上则保持打开且不激活光标下菜单项（长菜单贴边夹取回归测试；仅显式 `Drag(Left)` 在离开触发区进入弹窗后驱动高亮/选择，`Move` 不会因弹窗在指针下展开而高亮/激活），支持从触发区按下后拖离触发区再拖到任意可见弹窗项（含先拖走再拖回与触发区重叠处）释放选择、拖离后不在弹窗内释放（含触发区未被弹窗覆盖处）取消、仅在触发区内抖动不触发选择、外部点击/再次点击触发区切换关闭、右键忽略、键盘 `Down/Enter/Space` 打开与 `Up/Down/Home/End/PgUp/PgDn/Enter/Esc` 导航、滚轮滚动，触发按钮可由宿主自定义绘制并用 `is_open()` / `is_trigger_pressed()` / `menu()` / `render()` 获取状态，返回 `DropdownOutcome::{Ignored, Open, Changed, Activate(index), Close}`）、`MenuBarState`（顶部菜单栏）与 `CommandPaletteState`（命令面板）。
 - **通用树形原语**：`TreeState` / `TreeNode` / `TreeRow` / `TreeStyle` / `TreeLayout` / `TreeRowLayout` / `TreeHit` / `TreeEvent` / `TreeDrag` / `TreeDrop` 提供领域无关的树形控件状态：稳定 `TreeKey`（`u64`）与 `parent` 链接支持任意深度森林/根行、`has_children` 支持懒加载子节点；展开/折叠并扁平化可见行（含深度、兄弟末位、`├─ ` / `└─ ` / `│  ` 盒线前缀与 `▾`/`▸` 展开标记）、按 key 选择、滚轮每格 3 行滚动、`Up/Down/PgUp/PgDn/Home/End` 与 `Left/Right`（折叠/展开或父/首子导航）、选中可见化、整行跨窗格宽度命中（窗格内垂直空白按最近可见行处理）、矢量滚动条与 `render_scrollbar_chars` 字符回退；拖放悬停为一等状态（`begin_drag` / `update_drag` / `end_drag` / `cancel_drag`、靠近上下边缘自动滚动、`set_drag_valid`、有效/无效悬停底色与下划线样式 + `View::outline` 粗线强调）；`render_rows` / `render_prefixes` / `render_drop_outline` / `render_scrollbar` 负责背景、前缀与拖放描边，应用通过 `TreeRowLayout::{content_rect, prefix_rect, marker_rect, hit_rect}` 在之上自绘标签、徽标、复选框和任意装饰；`Theme` 新增 `tree: TreeStyle`。
@@ -439,6 +440,57 @@ let style = CodeEditorStyle::dark();
 - 鼠标：点击定位、拖拽选区（`is_dragging()`）、双击选词、gutter 断点/折叠/行号点击、滚轮/横向滚轮滚动；
 - 样式：`CodeEditorStyle::{dark, light}` 含 gutter、选区、光标、调试/诊断、搜索、补全/签名及 `SyntaxStyles` 各类语法颜色；示例见 `examples/editor.rs`。
 - 单行模式下粘贴的换行转为空格，制表符转为 4 个空格；多行模式 `\r\n` / `\r` 归一为 `\n`。
+
+### 补全弹层（`CompletionPopupState`）
+
+`CompletionPopupState` 是可复用的单行 IDE 风格候选弹层原语，不依赖 `CodeEditorState`，可直接配合 `TextInputState`、命令面板或自定义过滤的 Signal Picker：
+
+```rust
+use canvat::{
+    CompletionItem, CompletionOutcome, CompletionPopupState, CompletionPopupStyle,
+    KeyEvent, MouseEvent, Rect, View,
+};
+
+let mut popup = CompletionPopupState::new();
+popup.set_max_rows(8); // 默认 8 行可见
+
+// 调用方负责过滤候选并决定何时打开/更新
+popup.open(vec![
+    CompletionItem::new("EngineSpeed", "EngineSpeed").detail("RPM"),
+    CompletionItem::new("VehicleSpeed", "VehicleSpeed").detail("km/h"),
+]);
+// 或保留选中/打开状态更新过滤结果：popup.set_items(filtered);
+
+// 通常 anchor 为输入框光标格 Rect(x, y, 1, 1)，bounds 为窗口/面板区域
+let anchor = Rect::new(10, 2, 1, 1);
+let bounds = Rect::new(0, 0, 80, 24);
+
+// 键盘：仅在 popup.is_open() 时优先转发
+match popup.handle_key(key_event) {
+    CompletionOutcome::Accept(index) => {
+        let item = popup.item(index).unwrap();
+        // 调用方自行替换 TextInputState 文本：使用 item.insert / item.caret
+        let _ = (&item.insert, item.caret);
+    }
+    CompletionOutcome::Close => {}
+    CompletionOutcome::Changed | CompletionOutcome::Ignored => {}
+}
+
+// 鼠标：hover 选中、左键点击接受、滚轮滚动（popup 外事件返回 Ignored）
+let outcome = popup.handle_mouse(anchor, bounds, mouse_event);
+
+// 绘制：返回解析后的布局并绘制背景/候选/选中行/detail/边界线
+// let layout = popup.render(view, anchor, bounds, &CompletionPopupStyle::default());
+
+// 几何与命中：供宿主做外部点击关闭或自定义命中
+let rect: Option<Rect> = popup.popup_rect(anchor, bounds);
+let hit: Option<usize> = popup.hit(anchor, bounds, x, y);
+```
+
+- `CompletionOutcome::{Ignored, Changed, Accept(index), Close}`；接受/关闭后弹层自动关闭，`items()`/`item(index)`/`selected()` 仍可查询。
+- `CompletionPopupLayout { rect, first_visible, visible_rows, label_width }` 提供 `row_rect(row)`、`item_index_at(x, y)`；`render` 返回该布局。弹层默认在 anchor 下方，放不下时自动翻到上方；水平/垂直夹取在 bounds 内；宽度按最宽 label + detail 自适应并夹取到 bounds；候选超出可见行时自动滚动且保持选中项可见。
+- `CompletionPopupStyle { background, border, selected, detail }`：边框通过 `View::outline` 绘制在 cell 边界规则层，不占用候选格。
+- `CodeEditorState` 内部补全弹层复用同一原语（共享绘制、导航、鼠标命中/悬停/滚轮），公开 API、样式字段、快捷键和既有行为不变。
 
 ### 布局与辅助类型
 

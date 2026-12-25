@@ -37,7 +37,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, char_width, text_width};
 use crate::color::Color;
+use crate::completion::{CompletionOutcome, CompletionPopupState, CompletionPopupStyle};
 use crate::input::{TextInputOptions, TextInputState};
+use crate::lines::Line;
 use crate::rect::{Align, Rect};
 use crate::style::Style;
 
@@ -1449,8 +1451,12 @@ impl Default for SearchState {
 
 #[derive(Clone, Debug, PartialEq)]
 struct CompletionPopup {
-    result: CompletionResult,
-    selected: usize,
+    /// Range replaced on acceptance (char indices).
+    start: usize,
+    /// Exclusive end of the replaced range.
+    end: usize,
+    /// Shared reusable completion popup state/renderer/navigation.
+    state: CompletionPopupState,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2698,12 +2704,12 @@ impl CodeEditorState {
 
     /// Current completion popup items, if open.
     pub fn completion_items(&self) -> Option<&[CompletionItem]> {
-        self.completion.as_ref().map(|p| p.result.items.as_slice())
+        self.completion.as_ref().map(|p| p.state.items())
     }
 
     /// Index of the selected completion item.
     pub fn completion_selected(&self) -> Option<usize> {
-        self.completion.as_ref().map(|p| p.selected)
+        self.completion.as_ref().map(|p| p.state.selected())
     }
 
     /// Current signature hint, if any.
@@ -2914,24 +2920,31 @@ impl CodeEditorState {
             self.signature = None;
             return;
         }
-        let prev_selected = self.completion.as_ref().map(|p| p.selected).unwrap_or(0);
+        let prev_selected = self
+            .completion
+            .as_ref()
+            .map(|p| p.state.selected())
+            .unwrap_or(0);
         let result = lang.completions(&CompletionContext {
             text: &self.text,
             caret: self.cursor,
             explicit,
         });
-        if let Some(mut result) = result {
+        if let Some(result) = result {
             if result.items.is_empty() {
                 self.completion = None;
             } else {
-                result.start = result.start.min(self.char_len);
-                result.end = result.end.min(self.char_len).max(result.start);
+                let start = result.start.min(self.char_len);
+                let end = result.end.min(self.char_len).max(start);
+                let item_count = result.items.len();
+                let mut state = CompletionPopupState::with_items(result.items);
                 let selected = if explicit {
                     0
                 } else {
-                    prev_selected.min(result.items.len() - 1)
+                    prev_selected.min(item_count - 1)
                 };
-                self.completion = Some(CompletionPopup { result, selected });
+                state.select(selected);
+                self.completion = Some(CompletionPopup { start, end, state });
             }
         } else {
             self.completion = None;
@@ -2959,18 +2972,13 @@ impl CodeEditorState {
         let Some(popup) = self.completion.clone() else {
             return false;
         };
-        let Some(item) = popup.result.items.get(index).cloned() else {
+        let Some(item) = popup.state.item(index).cloned() else {
             return false;
         };
         let before = self.marker();
-        self.replace_range_with_kind(
-            popup.result.start,
-            popup.result.end,
-            &item.insert,
-            EditKind::Other,
-        );
+        self.replace_range_with_kind(popup.start, popup.end, &item.insert, EditKind::Other);
         let insert_len = item.insert.chars().count();
-        self.cursor = popup.result.start.min(self.char_len) + item.caret.min(insert_len);
+        self.cursor = popup.start.min(self.char_len) + item.caret.min(insert_len);
         self.cursor = self.cursor.min(self.char_len);
         self.anchor = None;
         self.completion = None;
@@ -4078,6 +4086,15 @@ fn expand_replacement(
     out
 }
 
+fn editor_completion_popup_style(style: &CodeEditorStyle) -> CompletionPopupStyle {
+    CompletionPopupStyle {
+        background: style.popup,
+        border: Line::thin(style.popup_detail.fg),
+        selected: style.popup_selected,
+        detail: style.popup_detail,
+    }
+}
+
 fn merge_overlay(base: Style, overlay: Style) -> Style {
     let mut out = base;
     if !overlay.fg.is_reset() {
@@ -4965,36 +4982,25 @@ impl CodeEditorState {
             };
         }
 
-        if let Some(popup) = self.completion.as_mut() {
-            match key.key {
-                Key::Esc if !key.ctrl && !key.alt => {
+        if let Some(mut popup) = self.completion.clone() {
+            match popup.state.handle_key(key) {
+                CompletionOutcome::Changed => {
+                    self.completion = Some(popup);
+                    handled = true;
+                    suppress_refresh = true;
+                }
+                CompletionOutcome::Accept(index) => {
+                    self.completion = Some(popup);
+                    handled = self.accept_completion(lang, index);
+                    suppress_refresh = true;
+                }
+                CompletionOutcome::Close => {
                     self.completion = None;
                     self.needs_language_refresh = false;
                     handled = true;
                     suppress_refresh = true;
                 }
-                Key::Up if !key.ctrl && !key.alt => {
-                    let len = popup.result.items.len();
-                    if len > 0 {
-                        popup.selected = popup.selected.saturating_sub(1);
-                    }
-                    handled = true;
-                    suppress_refresh = true;
-                }
-                Key::Down if !key.ctrl && !key.alt => {
-                    let len = popup.result.items.len();
-                    if len > 0 {
-                        popup.selected = (popup.selected + 1).min(len - 1);
-                    }
-                    handled = true;
-                    suppress_refresh = true;
-                }
-                Key::Enter | Key::Tab if !key.ctrl && !key.alt => {
-                    let selected = popup.selected;
-                    handled = self.accept_completion(lang, selected);
-                    suppress_refresh = true;
-                }
-                _ => {}
+                CompletionOutcome::Ignored => {}
             }
             if handled {
                 self.last_activity = ticks;
@@ -5563,10 +5569,13 @@ impl CodeEditorState {
         }
 
         // Completion popup and signature hint.
-        if let Some(popup) = self.completion.clone()
+        if let Some(mut popup) = self.completion.clone()
             && !layout.rect.is_empty()
         {
-            self.render_completion_popup(view, &layout, &cursor_rect, &popup, style);
+            let popup_style = editor_completion_popup_style(style);
+            let _ = popup
+                .state
+                .render(view, cursor_rect, layout.rect, &popup_style);
         } else if let Some(sig) = self.signature.clone()
             && !layout.rect.is_empty()
         {
@@ -5851,85 +5860,6 @@ impl CodeEditorState {
         self.cursor_screen_rect_for_index(&layout, &rows, self.cursor)
     }
 
-    fn render_completion_popup(
-        &self,
-        view: &mut View<'_>,
-        layout: &EditorLayout,
-        cursor_rect: &Rect,
-        popup: &CompletionPopup,
-        style: &CodeEditorStyle,
-    ) {
-        let items = &popup.result.items;
-        if items.is_empty() || layout.rect.is_empty() {
-            return;
-        }
-        let height = (items.len() as u16).min(8).min(layout.rect.h.max(1));
-        if height == 0 {
-            return;
-        }
-        let label_w = items
-            .iter()
-            .map(|item| text_width(&item.label))
-            .max()
-            .unwrap_or(0);
-        let detail_w = items
-            .iter()
-            .filter(|item| !item.detail.is_empty())
-            .map(|item| text_width(&item.detail) + 2)
-            .max()
-            .unwrap_or(0);
-        let width = (label_w + detail_w + 2).max(10).min(layout.rect.w.max(1));
-        let x = if cursor_rect.is_empty() {
-            layout.rect.x
-        } else {
-            cursor_rect.x.min(layout.rect.right().saturating_sub(width))
-        };
-        let x = x.max(layout.rect.x);
-        let y = if cursor_rect.is_empty() {
-            layout.rect.y
-        } else if cursor_rect.bottom() + height <= layout.rect.bottom() {
-            cursor_rect.bottom()
-        } else {
-            cursor_rect.y.saturating_sub(height).max(layout.rect.y)
-        };
-        let popup_rect = Rect::new(x, y, width, height);
-        view.fill_char(popup_rect, ' ', style.popup);
-        let start = if popup.selected >= height as usize {
-            popup.selected + 1 - height as usize
-        } else {
-            0
-        };
-        for row in 0..height as usize {
-            let idx = start + row;
-            let Some(item) = items.get(idx) else {
-                break;
-            };
-            let row_rect = Rect::new(popup_rect.x, popup_rect.y + row as u16, width, 1);
-            if idx == popup.selected {
-                view.fill_char(row_rect, ' ', style.popup_selected);
-            }
-            let base_style = if idx == popup.selected {
-                style.popup_selected
-            } else {
-                style.popup
-            };
-            let label = format!(" {}", item.label);
-            view.print_clipped(row_rect.x, row_rect.y, width, &label, base_style);
-            if !item.detail.is_empty() {
-                let detail_x = row_rect.x + label_w + 2;
-                if detail_x < row_rect.right() {
-                    view.print_clipped(
-                        detail_x,
-                        row_rect.y,
-                        row_rect.right().saturating_sub(detail_x),
-                        &item.detail,
-                        style.popup_detail,
-                    );
-                }
-            }
-        }
-    }
-
     fn render_signature(
         &self,
         view: &mut View<'_>,
@@ -6011,6 +5941,50 @@ impl CodeEditorState {
         }
         let mut handled = false;
 
+        // Completion popup hover/click/wheel uses the shared popup primitive.
+        if let Some(mut popup) = self.completion.clone() {
+            let visible = self.visible_lines_with();
+            let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
+            let cursor_rect = self.cursor_screen_rect_for_index(&layout, &rows, self.cursor);
+            match popup.state.handle_mouse(cursor_rect, layout.rect, event) {
+                CompletionOutcome::Accept(index) => {
+                    self.completion = Some(popup);
+                    self.accept_completion(lang, index);
+                    self.last_activity = self.ticks;
+                    self.emit_diff(before);
+                    return EditorOutcome {
+                        handled: true,
+                        changed: self.revision != before.0,
+                    };
+                }
+                CompletionOutcome::Changed => {
+                    self.completion = Some(popup);
+                    self.last_activity = self.ticks;
+                    self.emit_diff(before);
+                    return EditorOutcome {
+                        handled: true,
+                        changed: false,
+                    };
+                }
+                CompletionOutcome::Close => {
+                    self.completion = None;
+                    self.needs_language_refresh = false;
+                    self.last_activity = self.ticks;
+                    self.emit_diff(before);
+                    return EditorOutcome {
+                        handled: true,
+                        changed: false,
+                    };
+                }
+                CompletionOutcome::Ignored => {
+                    if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
+                        self.completion = None;
+                        self.needs_language_refresh = false;
+                    }
+                }
+            }
+        }
+
         // Wheel scrolling anywhere in the editor.
         match event.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown if area.contains(event.x, event.y) => {
@@ -6086,38 +6060,6 @@ impl CodeEditorState {
                 handled,
                 changed: self.revision != before.0,
             };
-        }
-
-        // Completion popup click.
-        if let Some(popup) = self.completion.clone() {
-            let visible = self.visible_lines_with();
-            let rows = self.visual_rows_with_width(&visible, layout.code_area.w);
-            let cursor_rect = self.cursor_screen_rect_for_index(&layout, &rows, self.cursor);
-            if let Some(popup_rect) = self.completion_popup_rect(&layout, &cursor_rect, &popup)
-                && popup_rect.contains(event.x, event.y)
-                && matches!(event.kind, MouseKind::Down(MouseButton::Left))
-            {
-                let start = if popup.selected >= popup_rect.h as usize {
-                    popup.selected + 1 - popup_rect.h as usize
-                } else {
-                    0
-                };
-                let row = (event.y - popup_rect.y) as usize;
-                let idx = start + row;
-                if idx < popup.result.items.len() {
-                    self.accept_completion(lang, idx);
-                }
-                self.last_activity = self.ticks;
-                self.emit_diff(before);
-                return EditorOutcome {
-                    handled: true,
-                    changed: self.revision != before.0,
-                };
-            }
-            if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
-                self.completion = None;
-                self.needs_language_refresh = false;
-            }
         }
 
         self.ensure_folds(lang);
@@ -6214,48 +6156,6 @@ impl CodeEditorState {
             handled,
             changed: self.revision != before.0,
         }
-    }
-
-    fn completion_popup_rect(
-        &self,
-        layout: &EditorLayout,
-        cursor_rect: &Rect,
-        popup: &CompletionPopup,
-    ) -> Option<Rect> {
-        let items = &popup.result.items;
-        if items.is_empty() || layout.rect.is_empty() {
-            return None;
-        }
-        let height = (items.len() as u16).min(8).min(layout.rect.h.max(1));
-        if height == 0 {
-            return None;
-        }
-        let label_w = items
-            .iter()
-            .map(|item| text_width(&item.label))
-            .max()
-            .unwrap_or(0);
-        let detail_w = items
-            .iter()
-            .filter(|item| !item.detail.is_empty())
-            .map(|item| text_width(&item.detail) + 2)
-            .max()
-            .unwrap_or(0);
-        let width = (label_w + detail_w + 2).max(10).min(layout.rect.w.max(1));
-        let x = if cursor_rect.is_empty() {
-            layout.rect.x
-        } else {
-            cursor_rect.x.min(layout.rect.right().saturating_sub(width))
-        };
-        let x = x.max(layout.rect.x);
-        let y = if cursor_rect.is_empty() {
-            layout.rect.y
-        } else if cursor_rect.bottom() + height <= layout.rect.bottom() {
-            cursor_rect.bottom()
-        } else {
-            cursor_rect.y.saturating_sub(height).max(layout.rect.y)
-        };
-        Some(Rect::new(x, y, width, height))
     }
 
     fn index_at_screen(&self, layout: &EditorLayout, rows: &[VisualRow], x: u16, y: u16) -> usize {
@@ -6748,6 +6648,53 @@ mod tests {
         editor.apply_snippet(snippet);
         assert!(editor.text().starts_with("on timer 100 {"));
         assert_eq!(editor.cursor(), LineCol::new(1, 1));
+    }
+
+    #[test]
+    fn completion_popup_reuses_shared_primitive_for_mouse_and_border() {
+        let lang = TestLanguage;
+        let mut editor = CodeEditorState::with_text("");
+        editor.handle_key(alt(Key::Char('/')), 0, &lang);
+        assert_eq!(editor.completion_selected(), Some(0));
+        let rect = Rect::new(0, 0, 40, 8);
+        let style = CodeEditorStyle::dark();
+        let mut buf = Buffer::new(40, 8);
+        let metrics = {
+            let mut view = buf.view();
+            editor.render(&mut view, rect, &lang, &style, 1)
+        };
+        let anchor = metrics.cursor_rect;
+        let popup_rect = editor
+            .completion
+            .as_ref()
+            .unwrap()
+            .state
+            .popup_rect(anchor, rect)
+            .expect("completion popup geometry");
+        assert!(!popup_rect.is_empty());
+        // The reusable primitive draws a boundary rule using the editor popup
+        // detail color as the border.
+        assert_eq!(
+            buf.horizontal_rule(popup_rect.x, popup_rect.y),
+            Some(Line::thin(style.popup_detail.fg))
+        );
+        // Hover selects the second candidate via the shared mouse handler.
+        let hover = mouse(popup_rect.x + 1, popup_rect.y + 1, MouseKind::Move, 0);
+        let outcome = editor.handle_mouse(rect, hover, &lang);
+        assert!(outcome.handled);
+        assert_eq!(editor.completion_selected(), Some(1));
+        // Left click accepts the hovered row.
+        let click = mouse(
+            popup_rect.x + 1,
+            popup_rect.y + 1,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        );
+        let outcome = editor.handle_mouse(rect, click, &lang);
+        assert!(outcome.handled);
+        assert!(outcome.changed);
+        assert!(editor.completion_items().is_none());
+        assert_eq!(editor.text(), "println()");
     }
 
     #[test]

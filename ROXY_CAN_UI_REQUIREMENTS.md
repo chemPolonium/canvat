@@ -51,6 +51,56 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-25：可复用 `CompletionPopupState` 补全弹层（基于 v0.12.0）
+
+- 新增公开模块 `canvat::completion`（root 同时 re-export）：
+  `CompletionPopupState`、`CompletionPopupStyle`、`CompletionPopupLayout`、
+  `CompletionOutcome`、`COMPLETION_MAX_ROWS = 8`、`COMPLETION_MIN_WIDTH = 10`；
+  `completion::CompletionItem` 与 `canvat::CompletionItem` 相同。
+- 候选与过滤仍归调用方：`CompletionPopupState::new()` 创建关闭态，
+  `open(Vec<CompletionItem>)` / `set_items_open(...)` 打开并重置，
+  `with_items(...)` 构造即打开，`set_items(...)` 在保持打开/选中/滚动的前提下更新
+  过滤结果（空列表自动关闭），`close()` 关闭但保留候选/索引供 Host 读取。
+  状态提供 `is_open()`、`items()`、`item(index)`、`selected()`、`selected_item()`、
+  `scroll_offset()`、`select(index)`、`max_rows()` / `set_max_rows(u16)`（默认 8）。
+- 键盘：`handle_key(KeyEvent) -> CompletionOutcome`，`Up/Down/PageUp/PageDown`
+  移动并自动滚动保持选中项可见，`Enter/Tab` 返回 `Accept(index)` 并关闭，`Esc`
+  返回 `Close` 并关闭，其他键/带 Ctrl/Alt 返回 `Ignored`。
+- 鼠标：`handle_mouse(anchor, bounds, MouseEvent) -> CompletionOutcome`，弹层内
+  hover/拖动选择返回 `Changed`、左键点击返回 `Accept(index)` 并关闭、滚轮上下移动
+  3 行并保持选中可见；弹层外返回 `Ignored`（宿主可据此外部点击关闭/透传）。
+- 几何/绘制：`layout(anchor, bounds)` / `popup_rect(anchor, bounds) -> Option<Rect>` /
+  `hit(anchor, bounds, x, y) -> Option<usize>`；`CompletionPopupLayout` 含
+  `rect`/`first_visible`/`visible_rows`/`label_width` 及 `row_rect`/`item_index_at`。
+  `render(view, anchor, bounds, &CompletionPopupStyle)` 填背景、绘制候选与 detail、
+  整行选中高亮，并用 `View::outline` 在 cell 边界规则层绘制 `border`（不占候选格）；
+  默认位于 anchor 下方，空间不足翻到上方并夹取在 bounds 内，宽度自适应并夹取到
+  bounds。`CompletionPopupStyle { background, border, selected, detail }` 自带默认值。
+- Signal Picker（`TextInputState` + 自定义过滤）接入示例：
+  ```rust
+  let anchor = input.last_rect().map(|r| Rect::new(r.x, r.y, 1, 1)).unwrap_or_default();
+  // 或根据 input.cursor_row()/cursor_col() 计算光标格
+  let bounds = Rect::new(0, 0, 80, 24);
+  if popup.is_open() {
+      match popup.handle_key(KeyEvent { key, ctrl, alt, shift }) {
+          CompletionOutcome::Accept(index) => {
+              let item = popup.item(index).unwrap();
+              // 调用方按 item.insert / item.caret 或 index 替换输入文本
+              let _ = (&item.insert, item.caret);
+          }
+          CompletionOutcome::Close => {}
+          CompletionOutcome::Changed | CompletionOutcome::Ignored => {}
+      }
+  }
+  let _ = popup.handle_mouse(anchor, bounds, mouse_event);
+  // draw:
+  let _layout = popup.render(view, anchor, bounds, &CompletionPopupStyle::default());
+  let _rect = popup.popup_rect(anchor, bounds); // 也可提前计算用于命中/外部点击关闭
+  ```
+- `CodeEditorState` 内部补全弹层已重构为复用 `CompletionPopupState`
+  （共享绘制/导航/鼠标命中/hover/wheel）；其公开 API、样式字段、快捷键与既有测试保持
+  兼容。此次为纯新增原语，无破坏性变更。
+
 ## 2026-12-24：Theme::light() 改为 Plan 9 Acme 暖奶油浅色主题（基于 v0.12.0）
 
 - `Theme::light()` 与 `ThemePalette::light()` 采用 Plan 9 Acme 编辑器经典浅色配色：

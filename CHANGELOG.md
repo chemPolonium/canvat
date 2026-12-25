@@ -5,6 +5,25 @@ are allowed and expected between releases.
 
 ## Unreleased
 
+### Added
+- **Reusable completion popup (`completion` module)**: `CompletionPopupState`,
+  `CompletionPopupLayout`, `CompletionPopupStyle`, `CompletionOutcome`,
+  `COMPLETION_MAX_ROWS` (8) and `COMPLETION_MIN_WIDTH` (10) provide a
+  standalone single-line IDE-style completion popup for `TextInputState`,
+  command palettes and custom pickers without creating a `CodeEditorState`.
+  Callers own candidates/filtering and opening (`open`, `set_items`,
+  `set_items_open`, `with_items`, `close`); state owns selected index, scroll
+  window, `max_rows` (default 8), `select`/`selected`/`selected_item`/
+  `scroll_offset`, adaptive anchored `layout`/`popup_rect`/`hit` clamped to
+  bounds, `render` (background, selected row, detail, boundary rule border),
+  `handle_key` (`Up/Down/PageUp/PageDown/Enter/Tab/Esc` ->
+  `Ignored/Changed/Accept(index)/Close`) and `handle_mouse` (hover selection,
+  left-click accept, wheel scrolling, hit testing). `CompletionItem` is
+  re-exported by the module. `CodeEditorState`'s internal completion popup now
+  uses this shared primitive for drawing, navigation and mouse hit/hover/wheel
+  handling while preserving its existing public API, style fields, shortcuts
+  and tests.
+
 ### Changed
 - **Plan 9 Acme-inspired `Theme::light()` / `ThemePalette::light()`**: the
   light preset now uses Acme's classic warm cream `#FFFFEA` paper background,
