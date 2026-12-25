@@ -14,6 +14,13 @@
 //! [`SimpleLanguage`] for C-like scripts with comments, strings, numbers,
 //! keywords and brace folding.
 //!
+//! Editor styling is theme-derived: [`CodeEditorStyle::from_theme`] and
+//! [`CodeEditorStyle::from_palette`] map every surface, overlay, popup and
+//! syntax style from the active [`ThemePalette`], while
+//! [`CodeEditorStyle::dark`] / [`CodeEditorStyle::light`] are convenience
+//! wrappers for [`Theme::dark`] / [`Theme::light`]. Both presets therefore stay
+//! coherent with theme chrome and custom palette overrides.
+//!
 //! Coordinates:
 //! * Editing ranges/cursors are Unicode scalar (`char`) indices, matching
 //!   [`TextInputState`].
@@ -23,11 +30,14 @@
 //!   two cells).
 //!
 //! ```no_run
-//! use canvat::{CodeEditorOptions, CodeEditorState, CodeEditorStyle, Rect, SimpleLanguage};
+//! use canvat::{
+//!     CodeEditorOptions, CodeEditorState, CodeEditorStyle, Rect, SimpleLanguage, Theme,
+//! };
 //!
 //! let mut editor = CodeEditorState::with_text("on start {\n    print(1);\n}\n");
 //! let lang = SimpleLanguage::new(["on", "start", "print"]).with_name("rxcan");
-//! let style = CodeEditorStyle::dark();
+//! let theme = Theme::light();
+//! let style = CodeEditorStyle::from_theme(&theme);
 //! // In `App::draw(view)`:
 //! // editor.render(view, Rect::new(0, 0, 80, 24), &lang, &style, ticks);
 //! ```
@@ -42,6 +52,7 @@ use crate::input::{TextInputOptions, TextInputState};
 use crate::lines::Line;
 use crate::rect::{Align, Rect};
 use crate::style::Style;
+use crate::theme::{Theme, ThemePalette};
 
 const MAX_UNDO: usize = 256;
 const WHEEL_LINES: usize = 3;
@@ -170,6 +181,11 @@ impl SyntaxSpan {
 }
 
 /// Styles for syntax categories.
+///
+/// Derive from a theme with [`SyntaxStyles::from_theme`] /
+/// [`SyntaxStyles::from_palette`] so syntax colors follow the active palette;
+/// [`SyntaxStyles::dark`] and [`SyntaxStyles::light`] are convenience wrappers
+/// for the dark/light presets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyntaxStyles {
     /// Comments.
@@ -197,54 +213,42 @@ pub struct SyntaxStyles {
 }
 
 impl SyntaxStyles {
-    /// Dark syntax palette.
-    pub fn dark() -> Self {
+    /// Derive syntax styles from raw palette tokens.
+    ///
+    /// Uses only palette foreground colors with AA contrast on the theme's
+    /// editor page/surface/highlight backgrounds: [`ThemePalette::text`] for
+    /// ordinary tokens and [`ThemePalette::accent`] for emphasized/special
+    /// categories. Semantic colors (warning/error/success/info) are never used
+    /// for non-semantic syntax decoration.
+    pub fn from_palette(p: &ThemePalette) -> Self {
         Self {
-            comment: Style::new().fg(Color::rgb(106, 122, 140)),
-            string: Style::new().fg(Color::rgb(143, 211, 168)),
-            number: Style::new().fg(Color::rgb(230, 180, 85)),
-            keyword: Style::new().fg(Color::rgb(108, 182, 255)),
-            function: Style::new().fg(Color::rgb(199, 125, 255)),
-            type_name: Style::new().fg(Color::rgb(79, 214, 196)),
-            variable: Style::new().fg(Color::rgb(214, 226, 240)),
-            operator: Style::new().fg(Color::rgb(147, 164, 184)),
-            bracket: Style::new().fg(Color::rgb(147, 164, 184)),
-            constant: Style::new().fg(Color::rgb(230, 180, 85)),
-            attribute: Style::new().fg(Color::rgb(255, 184, 108)),
+            comment: Style::new().fg(p.accent).italic(),
+            string: Style::new().fg(p.accent),
+            number: Style::new().fg(p.text),
+            keyword: Style::new().fg(p.accent).bold(),
+            function: Style::new().fg(p.text).bold(),
+            type_name: Style::new().fg(p.accent).bold(),
+            variable: Style::new().fg(p.text),
+            operator: Style::new().fg(p.text),
+            bracket: Style::new().fg(p.text),
+            constant: Style::new().fg(p.accent).bold(),
+            attribute: Style::new().fg(p.accent).italic(),
         }
     }
 
-    /// Claude-inspired light syntax palette.
-    ///
-    /// Uses only Claude system colors with AA-contrast inks on Paper, Surface,
-    /// Blush and Border backgrounds: Charcoal `#2B2118` for primary syntax
-    /// and Claude Brown `#6B4F3B` for emphasized/special categories.
+    /// Derive syntax styles from a [`Theme`] palette.
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self::from_palette(&theme.palette)
+    }
+
+    /// Dark syntax palette derived from [`Theme::dark`].
+    pub fn dark() -> Self {
+        Self::from_theme(&Theme::dark())
+    }
+
+    /// Light syntax palette derived from [`Theme::light`].
     pub fn light() -> Self {
-        Self {
-            comment: Style::new()
-                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
-                .italic(),
-            string: Style::new().fg(Color::rgb(107, 79, 59)), // #6B4F3B
-            number: Style::new().fg(Color::rgb(43, 33, 24)),  // #2B2118 Charcoal
-            keyword: Style::new()
-                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
-                .bold(),
-            function: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Claude Charcoal
-                .bold(),
-            type_name: Style::new()
-                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
-                .bold(),
-            variable: Style::new().fg(Color::rgb(43, 33, 24)), // #2B2118
-            operator: Style::new().fg(Color::rgb(43, 33, 24)), // #2B2118
-            bracket: Style::new().fg(Color::rgb(43, 33, 24)),  // #2B2118
-            constant: Style::new()
-                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
-                .bold(),
-            attribute: Style::new()
-                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
-                .italic(),
-        }
+        Self::from_theme(&Theme::light())
     }
 
     /// Style for a syntax category.
@@ -266,6 +270,13 @@ impl SyntaxStyles {
 }
 
 /// Complete visual style for [`CodeEditorState::render`].
+///
+/// Build it with [`CodeEditorStyle::from_theme`] or
+/// [`CodeEditorStyle::from_palette`] so every surface, text, selection,
+/// cursor, popup, diagnostic and syntax color is derived from the active
+/// [`ThemePalette`]. [`CodeEditorStyle::dark`] and
+/// [`CodeEditorStyle::light`] are convenience wrappers for [`Theme::dark`] and
+/// [`Theme::light`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeEditorStyle {
     /// Editor background and default text style.
@@ -314,104 +325,90 @@ pub struct CodeEditorStyle {
     pub syntax: SyntaxStyles,
 }
 
+fn relative_luminance(color: Color) -> f64 {
+    let (r, g, b) = color.resolve((0, 0, 0));
+    let linear = |channel: u8| {
+        let c = f64::from(channel) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+fn contrast_ratio(a: Color, b: Color) -> f64 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Foreground for primary-colored fills (cursor, selected popup row, current
+/// search match): pick the palette text or page background whichever contrasts
+/// more with [`ThemePalette::primary`]. For Claude light primary orange this
+/// selects Charcoal text; for the dark cyan primary it selects the dark page.
+fn on_primary(p: &ThemePalette) -> Color {
+    if contrast_ratio(p.text, p.primary) >= contrast_ratio(p.background, p.primary) {
+        p.text
+    } else {
+        p.background
+    }
+}
+
 impl CodeEditorStyle {
-    /// Dark editor palette.
-    pub fn dark() -> Self {
+    /// Derive the complete editor style from raw palette tokens.
+    ///
+    /// Every editor surface, overlay, popup and syntax color is mapped from
+    /// [`ThemePalette`] so custom palette overrides automatically propagate to
+    /// the editor and the Claude light theme stays within its color system
+    /// with WCAG AA text contrast. Primary actions/active states (cursor,
+    /// selected popup item, current search match) use
+    /// [`ThemePalette::primary`] with a contrast-selected foreground; the
+    /// error line uses [`ThemePalette::error_bg`] and the breakpoint uses
+    /// [`ThemePalette::error`] semantically.
+    pub fn from_palette(p: &ThemePalette) -> Self {
+        let primary_fg = on_primary(p);
         Self {
-            background: Style::new()
-                .fg(Color::rgb(214, 226, 240))
-                .bg(Color::rgb(13, 20, 29)),
-            text: Style::new().fg(Color::rgb(214, 226, 240)),
-            gutter: Style::new()
-                .fg(Color::rgb(93, 106, 122))
-                .bg(Color::rgb(10, 16, 24)),
-            gutter_text: Style::new().fg(Color::rgb(93, 106, 122)),
-            active_line: Style::new().bg(Color::rgb(19, 34, 52)),
-            active_gutter: Style::new().bg(Color::rgb(17, 26, 37)),
-            current_line_number: Style::new().fg(Color::rgb(205, 216, 228)).bold(),
-            selection: Style::new().bg(Color::rgb(31, 63, 102)),
-            cursor: Style::new().reversed(),
-            debug_line: Style::new().bg(Color::rgb(54, 46, 20)),
-            issue_line: Style::new().bg(Color::rgb(58, 25, 30)),
-            breakpoint: Style::new().fg(Color::rgb(239, 107, 107)).bold(),
-            fold_marker: Style::new().fg(Color::rgb(143, 160, 179)),
-            fold_placeholder: Style::new()
-                .fg(Color::rgb(143, 160, 179))
-                .bg(Color::rgb(20, 35, 52)),
-            search_match: Style::new().bg(Color::rgb(92, 74, 30)),
-            search_match_current: Style::new().bg(Color::rgb(158, 118, 34)),
-            popup: Style::new()
-                .fg(Color::rgb(205, 216, 228))
-                .bg(Color::rgb(16, 24, 36)),
-            popup_selected: Style::new()
-                .fg(Color::rgb(232, 240, 248))
-                .bg(Color::rgb(20, 35, 52)),
-            popup_detail: Style::new().fg(Color::rgb(106, 122, 140)),
-            signature: Style::new()
-                .fg(Color::rgb(205, 216, 228))
-                .bg(Color::rgb(16, 24, 36)),
-            diagnostic_error: Style::new().fg(Color::rgb(255, 107, 107)).underline(),
-            syntax: SyntaxStyles::dark(),
+            background: Style::new().fg(p.text).bg(p.background),
+            text: Style::new().fg(p.text),
+            gutter: Style::new().fg(p.muted).bg(p.panel),
+            gutter_text: Style::new().fg(p.muted),
+            active_line: Style::new().bg(p.panel),
+            active_gutter: Style::new().bg(p.panel_alt),
+            current_line_number: Style::new().fg(p.strong).bold(),
+            selection: Style::new().bg(p.selection_row),
+            cursor: Style::new().fg(primary_fg).bg(p.primary),
+            debug_line: Style::new().bg(p.panel_alt),
+            issue_line: Style::new().bg(p.error_bg),
+            breakpoint: Style::new().fg(p.error).bold(),
+            fold_marker: Style::new().fg(p.accent),
+            fold_placeholder: Style::new().fg(p.muted).bg(p.panel),
+            search_match: Style::new().bg(p.accent_bg),
+            search_match_current: Style::new().fg(primary_fg).bg(p.primary).bold(),
+            popup: Style::new().fg(p.text).bg(p.popup),
+            popup_selected: Style::new().fg(primary_fg).bg(p.primary).bold(),
+            popup_detail: Style::new().fg(p.muted),
+            signature: Style::new().fg(p.text).bg(p.popup),
+            diagnostic_error: Style::new().fg(p.text).bg(p.error_bg).bold().underline(),
+            syntax: SyntaxStyles::from_palette(p),
         }
     }
 
-    /// Claude-inspired light editor palette.
-    ///
-    /// Page background is Claude Paper `#FFFDFB`, surfaces/gutters/popups use
-    /// Claude Surface `#F3F1EF`, highlights/selections use Claude Blush
-    /// `#F6E7DF`, text is Claude Charcoal `#2B2118` / Taupe `#7A6A5B`, primary
-    /// actions/cursor/current search match use Claude Orange `#D97757`, and
-    /// the breakpoint marker uses Claude Red `#E05B5B` semantically. All color
-    /// values come from the Claude system palette.
+    /// Derive the editor style from a [`Theme`] palette.
+    pub fn from_theme(theme: &Theme) -> Self {
+        Self::from_palette(&theme.palette)
+    }
+
+    /// Dark editor palette derived from [`Theme::dark`].
+    pub fn dark() -> Self {
+        Self::from_theme(&Theme::dark())
+    }
+
+    /// Light editor palette derived from [`Theme::light`].
     pub fn light() -> Self {
-        Self {
-            background: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
-                .bg(Color::rgb(255, 253, 251)), // #FFFDFB Paper
-            text: Style::new().fg(Color::rgb(43, 33, 24)), // #2B2118
-            gutter: Style::new()
-                .fg(Color::rgb(122, 106, 91)) // #7A6A5B Taupe
-                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
-            gutter_text: Style::new().fg(Color::rgb(122, 106, 91)), // #7A6A5B Taupe (AA on Surface)
-            active_line: Style::new().bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
-            active_gutter: Style::new().bg(Color::rgb(224, 218, 214)), // #E0DAD6 Border
-            current_line_number: Style::new().fg(Color::rgb(43, 33, 24)).bold(), // #2B2118
-            selection: Style::new().bg(Color::rgb(246, 231, 223)), // #F6E7DF Blush
-            cursor: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal on primary
-                .bg(Color::rgb(217, 119, 87)), // #D97757 Claude Orange
-            debug_line: Style::new().bg(Color::rgb(246, 231, 223)), // #F6E7DF Blush
-            issue_line: Style::new().bg(Color::rgb(224, 218, 214)), // #E0DAD6 Border
-            breakpoint: Style::new()
-                .fg(Color::rgb(224, 91, 91)) // #E05B5B Claude Red semantic marker
-                .bold(),
-            fold_marker: Style::new().fg(Color::rgb(122, 106, 91)), // #7A6A5B Taupe
-            fold_placeholder: Style::new()
-                .fg(Color::rgb(122, 106, 91)) // #7A6A5B Taupe
-                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
-            search_match: Style::new().bg(Color::rgb(246, 231, 223)), // #F6E7DF Blush
-            search_match_current: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
-                .bg(Color::rgb(217, 119, 87)) // #D97757 primary highlight
-                .bold(),
-            popup: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
-                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
-            popup_selected: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
-                .bg(Color::rgb(217, 119, 87)) // #D97757 primary
-                .bold(),
-            popup_detail: Style::new().fg(Color::rgb(122, 106, 91)), // #7A6A5B Taupe (AA)
-            signature: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
-                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
-            diagnostic_error: Style::new()
-                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal (AA)
-                .bg(Color::rgb(246, 231, 223)) // #F6E7DF Blush
-                .underline()
-                .bold(),
-            syntax: SyntaxStyles::light(),
-        }
+        Self::from_theme(&Theme::light())
     }
 }
 
@@ -6754,7 +6751,12 @@ mod tests {
         let (buf, metrics) = render(&mut editor, &lang, 40, 8, 0);
         assert!(row_text(&buf, 0).contains("on start {"));
         assert_eq!(buf.cell(0, 0).ch, '●');
-        assert_eq!(buf.cell(metrics.code.x, 0).style.bg, style.debug_line.bg);
+        // The cursor cell uses the primary cursor color; check the rest of
+        // the debug line background next to it.
+        assert_eq!(
+            buf.cell(metrics.code.x + 1, 0).style.bg,
+            style.debug_line.bg
+        );
         assert_eq!(buf.cell(metrics.code.x, 1).style.bg, style.issue_line.bg);
         assert!(row_text(&buf, 1).contains("print(1);"));
         assert!(row_text(&buf, 2).contains('}'));
@@ -7029,8 +7031,10 @@ mod tests {
         let e = editor.cursor_screen_rect_at(Rect::new(0, 0, 30, 6), 7);
         assert!(!p.is_empty());
         assert!(!e.is_empty());
-        assert!(buf.cell(p.x, p.y).style.mods.contains(Mods::REVERSED));
-        assert!(buf.cell(e.x, e.y).style.mods.contains(Mods::REVERSED));
+        assert_eq!(buf.cell(p.x, p.y).style.bg, style.cursor.bg);
+        assert_eq!(buf.cell(e.x, e.y).style.bg, style.cursor.bg);
+        assert_eq!(buf.cell(p.x, p.y).style.fg, style.cursor.fg);
+        assert_eq!(buf.cell(e.x, e.y).style.fg, style.cursor.fg);
         // Reveal + render keeps primary cursor in view.
         editor.reveal(3, 1);
         let (_, metrics) = render(&mut editor, &lang, 30, 6, 0);
@@ -7108,7 +7112,7 @@ mod tests {
         let (buf, metrics) = render(&mut editor, &lang, 13, 4, 0);
         assert_eq!(buf.cell(0, 0).ch, '●');
         assert_eq!(
-            buf.cell(metrics.code.x, 0).style.bg,
+            buf.cell(metrics.code.x + 1, 0).style.bg,
             CodeEditorStyle::dark().debug_line.bg
         );
         assert_eq!(

@@ -5,7 +5,11 @@
 //! presets so applications can style framework primitives without redefining
 //! every color. All framework styles are derived from the theme's raw
 //! [`ThemePalette`], which is also public so applications can paint their own
-//! panels, buttons, status bars and charts with the same colors:
+//! panels, buttons, status bars and charts with the same colors. Editor styles
+//! are derived from the same tokens via
+//! [`crate::CodeEditorStyle::from_theme`] /
+//! [`crate::CodeEditorStyle::from_palette`] (and the matching
+//! [`crate::SyntaxStyles`] helpers):
 //!
 //! ```
 //! use canvat::{Style, Theme};
@@ -710,6 +714,47 @@ mod tests {
         ]
     }
 
+    fn palette_colors(p: &ThemePalette) -> [Color; 36] {
+        [
+            p.background,
+            p.status_bar,
+            p.panel,
+            p.panel_alt,
+            p.header,
+            p.input,
+            p.popup,
+            p.table_row,
+            p.table_alt,
+            p.button,
+            p.selection_row,
+            p.border,
+            p.border_soft,
+            p.text,
+            p.strong,
+            p.muted,
+            p.dim,
+            p.accent,
+            p.accent_bg,
+            p.primary,
+            p.secondary,
+            p.warning,
+            p.warning_bg,
+            p.error,
+            p.error_bg,
+            p.success,
+            p.success_bg,
+            p.info,
+            p.info_bg,
+            p.chart_grid,
+            p.series[0],
+            p.series[1],
+            p.series[2],
+            p.state_bg,
+            p.state_neutral,
+            p.state_label.fg,
+        ]
+    }
+
     #[test]
     fn theme_presets_are_distinct_and_tooltips_normal_weight() {
         let dark = Theme::dark();
@@ -1362,5 +1407,230 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn editor_styles_derive_from_theme_palette() {
+        use crate::editor::{CodeEditorStyle, SyntaxKind, SyntaxStyles};
+
+        assert_eq!(
+            CodeEditorStyle::light(),
+            CodeEditorStyle::from_theme(&Theme::light())
+        );
+        assert_eq!(
+            CodeEditorStyle::dark(),
+            CodeEditorStyle::from_theme(&Theme::dark())
+        );
+        assert_eq!(
+            SyntaxStyles::light(),
+            SyntaxStyles::from_theme(&Theme::light())
+        );
+        assert_eq!(
+            SyntaxStyles::dark(),
+            SyntaxStyles::from_theme(&Theme::dark())
+        );
+
+        for theme in [Theme::light(), Theme::dark()] {
+            let p = theme.palette;
+            let ed = CodeEditorStyle::from_theme(&theme);
+            assert_eq!(ed, CodeEditorStyle::from_palette(&p));
+            assert_eq!(ed.syntax, SyntaxStyles::from_palette(&p));
+            assert_eq!(ed.syntax, SyntaxStyles::from_theme(&theme));
+
+            // Every editor color is a token from the active theme palette;
+            // nothing is hardcoded outside the selected theme.
+            let allowed = palette_colors(&p);
+            let editor_styles = [
+                ed.background,
+                ed.text,
+                ed.gutter,
+                ed.gutter_text,
+                ed.active_line,
+                ed.active_gutter,
+                ed.current_line_number,
+                ed.selection,
+                ed.cursor,
+                ed.debug_line,
+                ed.issue_line,
+                ed.breakpoint,
+                ed.fold_marker,
+                ed.fold_placeholder,
+                ed.search_match,
+                ed.search_match_current,
+                ed.popup,
+                ed.popup_selected,
+                ed.popup_detail,
+                ed.signature,
+                ed.diagnostic_error,
+            ];
+            for style in editor_styles {
+                for color in [style.fg, style.bg] {
+                    assert!(
+                        color.is_reset() || allowed.contains(&color),
+                        "editor color {color:?} is not a token from palette {p:?}"
+                    );
+                }
+            }
+            for kind in [
+                SyntaxKind::Comment,
+                SyntaxKind::String,
+                SyntaxKind::Number,
+                SyntaxKind::Keyword,
+                SyntaxKind::Function,
+                SyntaxKind::Type,
+                SyntaxKind::Variable,
+                SyntaxKind::Operator,
+                SyntaxKind::Bracket,
+                SyntaxKind::Constant,
+                SyntaxKind::Attribute,
+            ] {
+                let fg = ed.syntax.style(kind).fg;
+                assert!(
+                    allowed.contains(&fg),
+                    "syntax color {fg:?} is not a token from the theme palette"
+                );
+            }
+
+            let on_primary = if contrast(p.text, p.primary) >= contrast(p.background, p.primary) {
+                p.text
+            } else {
+                p.background
+            };
+            assert!(contrast(on_primary, p.primary) >= 4.5);
+
+            // Field-by-field palette mapping for backgrounds, text, surfaces,
+            // selections and overlays.
+            assert_eq!(ed.background.fg, p.text);
+            assert_eq!(ed.background.bg, p.background);
+            assert_eq!(ed.text.fg, p.text);
+            assert_eq!(ed.gutter.fg, p.muted);
+            assert_eq!(ed.gutter.bg, p.panel);
+            assert_eq!(ed.gutter_text.fg, p.muted);
+            assert_eq!(ed.active_line.bg, p.panel);
+            assert_eq!(ed.active_gutter.bg, p.panel_alt);
+            assert_eq!(ed.current_line_number.fg, p.strong);
+            assert_eq!(ed.selection.bg, p.selection_row);
+            assert_eq!(ed.cursor.bg, p.primary);
+            assert_eq!(ed.cursor.fg, on_primary);
+            assert_eq!(ed.debug_line.bg, p.panel_alt);
+            assert_eq!(ed.issue_line.bg, p.error_bg);
+            assert_eq!(ed.breakpoint.fg, p.error);
+            assert_eq!(ed.fold_marker.fg, p.accent);
+            assert_eq!(ed.fold_placeholder.fg, p.muted);
+            assert_eq!(ed.fold_placeholder.bg, p.panel);
+            assert_eq!(ed.search_match.bg, p.accent_bg);
+            assert_eq!(ed.search_match_current.bg, p.primary);
+            assert_eq!(ed.search_match_current.fg, on_primary);
+            assert_eq!(ed.popup.fg, p.text);
+            assert_eq!(ed.popup.bg, p.popup);
+            assert_eq!(ed.popup_selected.bg, p.primary);
+            assert_eq!(ed.popup_selected.fg, on_primary);
+            assert_eq!(ed.popup_detail.fg, p.muted);
+            assert_eq!(ed.signature.fg, p.text);
+            assert_eq!(ed.signature.bg, p.popup);
+            assert_eq!(ed.diagnostic_error.fg, p.text);
+            assert_eq!(ed.diagnostic_error.bg, p.error_bg);
+
+            assert_eq!(ed.syntax.comment.fg, p.accent);
+            assert_eq!(ed.syntax.string.fg, p.accent);
+            assert_eq!(ed.syntax.number.fg, p.text);
+            assert_eq!(ed.syntax.keyword.fg, p.accent);
+            assert_eq!(ed.syntax.function.fg, p.text);
+            assert_eq!(ed.syntax.type_name.fg, p.accent);
+            assert_eq!(ed.syntax.variable.fg, p.text);
+            assert_eq!(ed.syntax.operator.fg, p.text);
+            assert_eq!(ed.syntax.bracket.fg, p.text);
+            assert_eq!(ed.syntax.constant.fg, p.accent);
+            assert_eq!(ed.syntax.attribute.fg, p.accent);
+
+            // All text-bearing editor styles keep WCAG AA contrast against the
+            // palette surfaces they render on, and syntax inks stay readable on
+            // page/surface/selection/error-line backgrounds in both presets.
+            assert!(contrast(ed.background.fg, ed.background.bg) >= 4.5);
+            assert!(contrast(ed.gutter.fg, ed.gutter.bg) >= 4.5);
+            assert!(contrast(ed.gutter_text.fg, ed.gutter.bg) >= 4.5);
+            assert!(contrast(ed.cursor.fg, ed.cursor.bg) >= 4.5);
+            assert!(contrast(ed.popup.fg, ed.popup.bg) >= 4.5);
+            assert!(contrast(ed.popup_selected.fg, ed.popup_selected.bg) >= 4.5);
+            assert!(contrast(ed.popup_detail.fg, ed.popup.bg) >= 4.5);
+            assert!(contrast(ed.signature.fg, ed.signature.bg) >= 4.5);
+            assert!(contrast(ed.diagnostic_error.fg, ed.diagnostic_error.bg) >= 4.5);
+            assert!(contrast(ed.search_match_current.fg, ed.search_match_current.bg) >= 4.5);
+            assert!(contrast(ed.current_line_number.fg, p.panel_alt) >= 4.5);
+            assert!(contrast(ed.fold_marker.fg, p.panel) >= 4.5);
+            assert!(contrast(ed.fold_marker.fg, p.panel_alt) >= 4.5);
+            assert!(contrast(ed.fold_placeholder.fg, ed.fold_placeholder.bg) >= 4.5);
+            assert!(contrast(ed.breakpoint.fg, p.panel) >= 3.0);
+            for bg in [
+                p.background,
+                p.panel,
+                p.panel_alt,
+                p.selection_row,
+                p.accent_bg,
+                p.error_bg,
+            ] {
+                assert!(contrast(ed.text.fg, bg) >= 4.5);
+                for kind in [
+                    SyntaxKind::Comment,
+                    SyntaxKind::String,
+                    SyntaxKind::Number,
+                    SyntaxKind::Keyword,
+                    SyntaxKind::Function,
+                    SyntaxKind::Type,
+                    SyntaxKind::Variable,
+                    SyntaxKind::Operator,
+                    SyntaxKind::Bracket,
+                    SyntaxKind::Constant,
+                    SyntaxKind::Attribute,
+                ] {
+                    let fg = ed.syntax.style(kind).fg;
+                    assert!(
+                        contrast(fg, bg) >= 4.5,
+                        "syntax {kind:?} contrast on {bg:?} is too low"
+                    );
+                }
+            }
+        }
+
+        // The dark preset keeps white-on-orange? No: dark primary is cyan, so
+        // the contrast helper picks the dark page as foreground; light primary
+        // orange uses charcoal text.
+        let light = CodeEditorStyle::light();
+        let dark = CodeEditorStyle::dark();
+        assert_eq!(light.cursor.fg, ThemePalette::light().text);
+        assert_eq!(dark.cursor.fg, ThemePalette::dark().background);
+        assert_eq!(light.popup_selected.fg, ThemePalette::light().text);
+        assert_eq!(dark.popup_selected.fg, ThemePalette::dark().background);
+        assert_eq!(light.background.bg, Color::hex(0xFFFDFB));
+        assert_eq!(dark.background.bg, ThemePalette::dark().background);
+
+        // Custom palette overrides propagate directly to every derived field,
+        // proving the editor style is not hardcoded.
+        let mut custom = ThemePalette::light();
+        custom.background = Color::hex(0x112233);
+        custom.panel = Color::hex(0x223344);
+        custom.panel_alt = Color::hex(0x334455);
+        custom.popup = Color::hex(0x445566);
+        custom.primary = Color::hex(0x566778);
+        custom.accent = Color::hex(0x778899);
+        custom.muted = Color::hex(0x8899AA);
+        custom.selection_row = Color::hex(0x99AABB);
+        custom.accent_bg = Color::hex(0xAABBCC);
+        custom.error_bg = Color::hex(0xBBCCDD);
+        custom.error = Color::hex(0xCCDDEE);
+        let ed = CodeEditorStyle::from_palette(&custom);
+        assert_eq!(ed.background.bg, custom.background);
+        assert_eq!(ed.gutter.bg, custom.panel);
+        assert_eq!(ed.active_gutter.bg, custom.panel_alt);
+        assert_eq!(ed.popup.bg, custom.popup);
+        assert_eq!(ed.cursor.bg, custom.primary);
+        assert_eq!(ed.popup_selected.bg, custom.primary);
+        assert_eq!(ed.selection.bg, custom.selection_row);
+        assert_eq!(ed.search_match.bg, custom.accent_bg);
+        assert_eq!(ed.diagnostic_error.bg, custom.error_bg);
+        assert_eq!(ed.breakpoint.fg, custom.error);
+        assert_eq!(ed.gutter_text.fg, custom.muted);
+        assert_eq!(ed.syntax.comment.fg, custom.accent);
+        assert_eq!(ed.syntax.number.fg, custom.text);
     }
 }

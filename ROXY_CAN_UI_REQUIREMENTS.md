@@ -128,13 +128,31 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   选中/编辑器光标与当前匹配使用 `primary`；表格行/表头/字段/下拉/弹窗/滚动条/树/
   Markdown/窗口背景均由同一 Claude 映射派生。`series`/`state_series` 全部取 Claude
   系统色且 8 项互不相同；`Theme::dark()` 不变，`Theme::default()` 仍为深色。
-- `CodeEditorStyle::light()` 与 `SyntaxStyles::light()` 同步改为 Claude 浅色配色：
-  Paper `#FFFDFB` 背景、Surface `#F3F1EF` gutter/popup、Blush `#F6E7DF` 选区/搜索高亮、
-  Charcoal `#2B2118` / Brown `#6B4F3B` 语法文字（在 Paper/Surface/Blush 上均 ≥4.5:1）、
-  Orange `#D97757` 光标/当前搜索匹配、Red `#E05B5B` 仅语义断点标记。
+- `CodeEditorStyle` / `SyntaxStyles` 不再保留独立硬编码色板：新增
+  `from_theme(&Theme)` 与 `from_palette(&ThemePalette)`，将 background/text/gutter/
+  gutter_text/active_line/active_gutter/current_line_number/selection/cursor/debug_line/
+  issue_line/breakpoint/fold_marker/fold_placeholder/search_match/search_match_current/
+  popup/popup_selected/popup_detail/signature/diagnostic_error 及全部语法分类从当前
+  `ThemePalette` 映射；`dark()`/`light()` 保留为分别调用 `Theme::dark()`/`Theme::light()`
+  派生结果的便捷包装。深浅主题现在都跟随各自 `ThemePalette`（自定义 palette 覆盖也会
+  自动传播），不再存在深色独立蓝色编辑器色板。
+- 映射规则：背景 `background`、文字 `text`、gutter `panel`/`muted`、当前行 `panel`、
+  当前 gutter `panel_alt`、当前行号 `strong`、选区 `selection_row`、调试行 `panel_alt`、
+  问题行 `error_bg`、断点 `error`（仅语义）、折叠标记/占位 `accent`/`panel`、搜索匹配
+  `accent_bg`、当前匹配/光标/选中弹层项 `primary` + 自动选择对比度更高的 `text` 或
+  `background` 前景（浅色 Claude Orange 配 Charcoal、深色 cyan 配深色背景，二者均 ≥4.5:1）、
+  弹窗/签名 `popup` + `text`/`muted`、诊断错误 `text` on `error_bg` + 下划线粗体；
+  语法仅用 `text` 与 `accent`（强调/注释/字符串/关键字/类型/常量/属性），不使用
+  警告/错误/成功/info 语义色作非语义语法装饰。浅色下即 Paper `#FFFDFB` 背景、
+  Surface `#F3F1EF` gutter/popup、Blush `#F6E7DF` 选区/搜索高亮、Charcoal `#2B2118` /
+  Brown `#6B4F3B` 语法文字（在 Paper/Surface/Blush 上均 ≥4.5:1）、Orange `#D97757`
+  光标/当前匹配/选中弹层项、Red `#E05B5B` 仅语义断点标记。
 - 测试覆盖：精确 Claude token 值、浅色所有 palette/editor/syntax 颜色属于 Claude 色系、
   正文/可读 muted 文本 WCAG AA 对比度、primary/secondary 角色与语义色隔离、默认仍为
-  dark、系列色 distinct、表面层级对比等。
+  dark、系列色 distinct、表面层级对比等；新增主题派生测试逐字段验证
+  `from_theme(&Theme::light())` / `from_theme(&Theme::dark())` 的颜色均来自各自
+  `ThemePalette`、`dark()`/`light()` 与派生结果一致、自定义 palette 修改自动传播、
+  编辑器和语法样式在深浅主题下均满足 WCAG AA。
 
 ## 2026-12-24：CodeEditorState 多光标 / 软换行 / 正则搜索（基于 v0.11.0）
 

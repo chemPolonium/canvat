@@ -23,6 +23,19 @@ are allowed and expected between releases.
   uses this shared primitive for drawing, navigation and mouse hit/hover/wheel
   handling while preserving its existing public API, style fields, shortcuts
   and tests.
+- **Theme-derived editor styles**: `CodeEditorStyle::{from_theme, from_palette}`
+  and `SyntaxStyles::{from_theme, from_palette}` derive editor backgrounds,
+  gutter, active line/gutter, current-line number, selection, cursor, debug/
+  issue lines, breakpoint, fold markers/placeholder, search highlights,
+  completion popup/signature/detail, diagnostic error and all syntax category
+  colors directly from `Theme::palette` / `ThemePalette`. `dark()` and
+  `light()` (on both types) are convenience wrappers for the corresponding
+  `Theme::dark()` / `Theme::light()` derivation, so custom palette overrides
+  automatically propagate and neither preset keeps a separate hardcoded color
+  set. Primary states (cursor, selected popup row, current search match) pick
+  the higher-contrast palette foreground against `palette.primary` to keep
+  WCAG AA in both themes; error/popup/selection/syntax tokens follow the same
+  semantic rules as the theme.
 
 ### Changed
 - **Claude-inspired `Theme::light()` / `ThemePalette::light()`**: the light
@@ -40,15 +53,21 @@ are allowed and expected between releases.
   success / `#E6A23C` warning / `#E05B5B` error used only for their semantic
   roles. `ThemePalette` gains public `primary` and `secondary` tokens (the dark
   preset remains unchanged and `Theme::default()` stays dark).
-  `CodeEditorStyle::light()` and `SyntaxStyles::light()` now use the same
-  Claude palette with AA-contrast charcoal/brown syntax inks on Paper/Surface/
-  Blush/selection backgrounds. `Theme::light()`'s derived controls, tables,
+  `CodeEditorStyle::from_theme` / `SyntaxStyles::from_theme` (and the
+  `light()` / `dark()` wrappers) derive every editor color from the active
+  `ThemePalette`; under the light Claude palette this yields AA-contrast
+  charcoal/brown syntax inks on Paper/Surface/Blush/selection backgrounds and
+  no off-system editor colors, while the dark preset also follows its own
+  `ThemePalette` instead of an independent blue editor palette.
+  `Theme::light()`'s derived controls, tables,
   trees, dialogs, tooltips, fields, popups, markdown, dropdown/select rows and
   window backgrounds all follow this mapping; light series/state-series stay
   within the Claude system color set with distinct entries. Added tests
   asserting exact Claude token values, allowed-color membership, AA text
   contrast, semantic-role separation, primary/secondary usage and
-  CodeEditorStyle/SyntaxStyles palette compliance.
+  CodeEditorStyle/SyntaxStyles palette compliance (including field-by-field
+  light/dark derivation, palette-token membership, custom palette override
+  propagation and editor/syntax WCAG AA contrast).
 
 ## v0.12.0
 
