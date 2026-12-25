@@ -110,49 +110,20 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   （共享绘制/导航/鼠标命中/hover/wheel）；其公开 API、样式字段、快捷键与既有测试保持
   兼容。此次为纯新增原语，无破坏性变更。
 
-## 2026-12-25：Theme::light() 改为 Claude 暖纸面浅色主题（基于 v0.12.0）
+## 2026-12-25：Theme::light() 采用实测 Claude/Anthropic 配色（基于 v0.12.0，重做）
 
-- 配色严格限定在 Claude 色系（`claude-theme-instructions.md`）：
-  - 页面 `background=#FFFDFB`（Claude Paper）；抬升容器 `panel/popup/dialog/tooltip=#F3F1EF`
-    （Claude Surface）；输入框/表格主行 `input/table_row=#FFFDFB`。
-  - 辅助高亮/悬停/选区 `secondary/selection_row/panel_alt/header/accent_bg/border_soft=#F6E7DF`
-    （Claude Blush）；主操作/激活态 `primary/button=#D97757`（Claude Orange）。
-  - 正文/标题 `text/strong=#2B2118`（Claude Charcoal）；可读次要/标签/placeholder
-    `muted=#7A6A5B`（Claude Taupe，对 Paper/Surface WCAG AA ≥4.5:1）；
-    `dim=#B5A89C`（Claude Mist）仅作装饰/禁用色，不用于正文。
-  - 强调 `accent=#6B4F3B`（Claude Brown）；边框/网格 `border/chart_grid=#E0DAD6`
-    （Claude Border）；语义色 `info=#4B7DBE`、`success=#3AA76D`、`warning=#E6A23C`、
-    `error=#E05B5B` 仅用于对应语义（不挪作激活/排序/装饰色）。
-- `ThemePalette` 新增公开 `primary` / `secondary` token；浅色派生 `control` 主操作使用
-  `primary`、hover/辅助高亮使用 `secondary`、active 使用 `primary`，表格激活排序/Popup
-  选中/编辑器光标与当前匹配使用 `primary`；表格行/表头/字段/下拉/弹窗/滚动条/树/
-  Markdown/窗口背景均由同一 Claude 映射派生。`series`/`state_series` 全部取 Claude
-  系统色且 8 项互不相同；`Theme::dark()` 不变，`Theme::default()` 仍为深色。
-- `CodeEditorStyle` / `SyntaxStyles` 不再保留独立硬编码色板：新增
-  `from_theme(&Theme)` 与 `from_palette(&ThemePalette)`，将 background/text/gutter/
-  gutter_text/active_line/active_gutter/current_line_number/selection/cursor/debug_line/
-  issue_line/breakpoint/fold_marker/fold_placeholder/search_match/search_match_current/
-  popup/popup_selected/popup_detail/signature/diagnostic_error 及全部语法分类从当前
-  `ThemePalette` 映射；`dark()`/`light()` 保留为分别调用 `Theme::dark()`/`Theme::light()`
-  派生结果的便捷包装。深浅主题现在都跟随各自 `ThemePalette`（自定义 palette 覆盖也会
-  自动传播），不再存在深色独立蓝色编辑器色板。
-- 映射规则：背景 `background`、文字 `text`、gutter `panel`/`muted`、当前行 `panel`、
-  当前 gutter `panel_alt`、当前行号 `strong`、选区 `selection_row`、调试行 `panel_alt`、
-  问题行 `error_bg`、断点 `error`（仅语义）、折叠标记/占位 `accent`/`panel`、搜索匹配
-  `accent_bg`、当前匹配/光标/选中弹层项 `primary` + 自动选择对比度更高的 `text` 或
-  `background` 前景（浅色 Claude Orange 配 Charcoal、深色 cyan 配深色背景，二者均 ≥4.5:1）、
-  弹窗/签名 `popup` + `text`/`muted`、诊断错误 `text` on `error_bg` + 下划线粗体；
-  语法仅用 `text` 与 `accent`（强调/注释/字符串/关键字/类型/常量/属性），不使用
-  警告/错误/成功/info 语义色作非语义语法装饰。浅色下即 Paper `#FFFDFB` 背景、
-  Surface `#F3F1EF` gutter/popup、Blush `#F6E7DF` 选区/搜索高亮、Charcoal `#2B2118` /
-  Brown `#6B4F3B` 语法文字（在 Paper/Surface/Blush 上均 ≥4.5:1）、Orange `#D97757`
-  光标/当前匹配/选中弹层项、Red `#E05B5B` 仅语义断点标记。
-- 测试覆盖：精确 Claude token 值、浅色所有 palette/editor/syntax 颜色属于 Claude 色系、
-  正文/可读 muted 文本 WCAG AA 对比度、primary/secondary 角色与语义色隔离、默认仍为
-  dark、系列色 distinct、表面层级对比等；新增主题派生测试逐字段验证
-  `from_theme(&Theme::light())` / `from_theme(&Theme::dark())` 的颜色均来自各自
-  `ThemePalette`、`dark()`/`light()` 与派生结果一致、自定义 palette 修改自动传播、
-  编辑器和语法样式在深浅主题下均满足 WCAG AA。
+- 浅色配色以实际 Claude/Anthropic UI 实测颜色为准，替换此前错误的近似色（不再使用亮绿 `#3AA76D`、橙底主按钮或 `#B5A89C` 灰字）：
+  - 核心中性色：Ink/Charcoal `#141413`（正文与主按钮底）、Ivory `#FAF9F5`（页面底/主按钮文字）、White `#FFFFFF`（抬升卡片/输入/弹窗/tooltip）、Cream `#F5F4ED`、Parchment `#F0EEE6`、Oat `#E8E6DC`、Sand `#DEDCD1`、边框 `#D1CFC5`/`#DEDCD1`、次要文字 `#5E5D59`、Graphite `#30302E`、subtle `#87867F`（仅装饰/非关键）、Mid Gray `#B0AEA5`。
+  - 品牌/语义色：Clay `#D97757` 仅小面积 accent，hover `#C6613F` / focus `#C46849`；Sky `#6A9BCC` info；muted Olive `#788C5D` success（禁用亮绿 `#3AA76D`）；Error `#BF4D43`；switch blue `#2C84DB`；pastel `#EBC9B7`/`#BCD1CA`/`#CBCADB`/`#827DBD`/`#629987`。
+- 关键交互规则：
+  - 主按钮 `control.normal` = Ink `#141413` 底 + Ivory `#FAF9F5` 文字，绝不为 Clay 橙底；hover 使用小面积 Clay hover `#C6613F` + Ink 文字，focus 使用小面积 Clay focus `#C46849` + Ink 文字（均满足 WCAG AA）。
+  - 次要/中性按钮使用 Oat `#E8E6DC`（`button`/`secondary`）；禁用控件 `disabled` 使用 Parchment `#F0EEE6` 底 + `#5E5D59` 文字且不使用 `DIM` 修饰，保证禁用按钮清晰可读（danger disabled 同样）。
+  - `success` = muted Olive `#788C5D`，不再出现 neon green；`warning`=`#C6613F`、`error`=`#BF4D43`、`info`=`#6A9BCC` 保持语义且避免亮色大面积填充。
+  - 可读性第一：正文、次要文字、按钮、禁用按钮、placeholder、表头、tooltip、弹窗、字段错误/帮助、Markdown、编辑器/语法在各自背景上均 ≥4.5:1（图形化断点 ≥3:1）；`dim=#87867F` 仅作装饰/非关键，不承担可读或禁用文本。
+- 调色板映射：`background #FAF9F5`、`status_bar/table_alt #F5F4ED`、`panel/input/popup/table_row #FFFFFF`、`panel_alt/state_bg #F0EEE6`、`header/button/secondary #E8E6DC`、`selection_row/border_soft/chart_grid #DEDCD1`、`border #D1CFC5`、`text/strong/primary #141413`、`muted #5E5D59`、`dim #87867F`、`accent #D97757`、`accent_hover #C6613F`、`accent_focus #C46849`、`accent_bg #EBC9B7`、`warning #C6613F`/`warning_bg #EBC9B7`、`error #BF4D43`/`error_bg #EBC9B7`、`success #788C5D`/`success_bg #BCD1CA`、`info #6A9BCC`/`info_bg #CBCADB`、`state_neutral #B0AEA5`、`state_label` Ink bold。`ThemePalette` 新增 `accent_hover`/`accent_focus`；`Theme::dark()` 调色板保持不变，`Theme::default()` 仍为深色。
+- 所有浅色派生样式（`control`、table、tree、dialog、tooltip、field、popup、markdown、Backdrop、滚动条、下拉/多选弹层）均按上述映射更新；Clay 不再作为链接/标题/选中文本等低对比文字色，改用 Ink/可读文字色并与下划线/粗体/高亮背景组合。
+- `CodeEditorStyle::from_theme` / `from_palette` 与 `SyntaxStyles::from_theme` / `from_palette` 自动跟随新浅色 palette：Ivory 背景、White gutter/当前行/popup、Parchment active gutter/debug line、Sand 选区、pastel `#EBC9B7` 搜索匹配/问题行、Ink 光标/当前匹配/选中弹层项（配 Ivory 前景）、Ink 语法文字（Clay 在浅色下对比度不足自动回退到 Readable Ink，深色仍用 cyan accent）、Error `#BF4D43` 仅作语义断点标记；深色主题保持原深色 palette 并继续从 palette 派生编辑器样式。
+- 测试更新：精确实测 Claude token 值校验、所有浅色 palette/editor/syntax 颜色属于实测 Claude 色集、正文/次要/禁用/placeholder/按钮/tooltip/弹窗/字段/Markdown/语法 AA 对比度、实际渲染的禁用按钮单元格颜色与无 `DIM` 校验、主按钮 Ink+Ivory 非 Clay 填充校验、muted Olive success 非亮绿校验、Claude 柔和面层的 surface separation、浅色 series/state series 允许色/感知间距/对 White 行 ≥3:1 对比度、以及 `from_theme(light/dark)` / 自定义 palette 传播测试。
 
 ## 2026-12-24：CodeEditorState 多光标 / 软换行 / 正则搜索（基于 v0.11.0）
 

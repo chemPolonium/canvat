@@ -34,40 +34,46 @@ are allowed and expected between releases.
   automatically propagate and neither preset keeps a separate hardcoded color
   set. Primary states (cursor, selected popup row, current search match) pick
   the higher-contrast palette foreground against `palette.primary` to keep
-  WCAG AA in both themes; error/popup/selection/syntax tokens follow the same
-  semantic rules as the theme.
+  WCAG AA in both themes; syntax uses `accent` only when it remains AA-readable
+  on every editor surface and otherwise falls back to `text` (the light Clay
+  accent is a small non-text accent, so light syntax uses Ink). Error/popup/
+  selection/syntax tokens follow the same semantic rules as the theme.
 
 ### Changed
-- **Claude-inspired `Theme::light()` / `ThemePalette::light()`**: the light
-  preset now follows the Claude color system exclusively (no off-system UI
-  colors): page background `#FFFDFB` (Claude Paper), elevated surface
-  containers `#F3F1EF` (Claude Surface: panel/popup/dialog/tooltip),
-  secondary/supporting highlights `#F6E7DF` (Claude Blush:
-  panel_alt/header/selection_row/accent_bg/hover), body text `#2B2118`
-  (Claude Charcoal), readable muted/labels/hints `#7A6A5B` (Claude Taupe,
-  WCAG AA on page/surface), decorative/disabled-only `#B5A89C` (Claude Mist,
-  separated from the muted role), primary `#D97757` (Claude Orange: main
-  actions and active states across controls/table sort/popup selected/cursor
-  /current search match), accent `#6B4F3B` (Claude Brown), border/grid
-  `#E0DAD6` (Claude Border), and semantic colors `#4B7DBE` info / `#3AA76D`
-  success / `#E6A23C` warning / `#E05B5B` error used only for their semantic
-  roles. `ThemePalette` gains public `primary` and `secondary` tokens (the dark
-  preset remains unchanged and `Theme::default()` stays dark).
-  `CodeEditorStyle::from_theme` / `SyntaxStyles::from_theme` (and the
-  `light()` / `dark()` wrappers) derive every editor color from the active
-  `ThemePalette`; under the light Claude palette this yields AA-contrast
-  charcoal/brown syntax inks on Paper/Surface/Blush/selection backgrounds and
-  no off-system editor colors, while the dark preset also follows its own
-  `ThemePalette` instead of an independent blue editor palette.
-  `Theme::light()`'s derived controls, tables,
-  trees, dialogs, tooltips, fields, popups, markdown, dropdown/select rows and
-  window backgrounds all follow this mapping; light series/state-series stay
-  within the Claude system color set with distinct entries. Added tests
-  asserting exact Claude token values, allowed-color membership, AA text
-  contrast, semantic-role separation, primary/secondary usage and
-  CodeEditorStyle/SyntaxStyles palette compliance (including field-by-field
-  light/dark derivation, palette-token membership, custom palette override
-  propagation and editor/syntax WCAG AA contrast).
+- **Actual Claude/Anthropic `Theme::light()` / `ThemePalette::light()`**
+  (reworked from the earlier off-palette approximation): the light preset now
+  uses measured Claude UI colors — Ivory `#FAF9F5` page, White `#FFFFFF`
+  raised cards/inputs/popups/tooltips, Cream `#F5F4ED`, Parchment `#F0EEE6`,
+  Oat `#E8E6DC`, Sand `#DEDCD1`, borders `#D1CFC5`/`#DEDCD1`, Ink `#141413`
+  body text and primary buttons with Ivory `#FAF9F5` button text, readable
+  secondary/placeholder/disabled text `#5E5D59`, Graphite `#30302E`, subtle
+  `#87867F` decorative-only, and Mid Gray `#B0AEA5`. Clay `#D97757` is now a
+  small accent only (`accent_hover` `#C6613F`, `accent_focus` `#C46849`), never
+  a large button fill; success uses muted Olive `#788C5D` (bright `#3AA76D`
+  removed), info is Sky `#6A9BCC`, error is `#BF4D43`, switch blue is
+  `#2C84DB`, and approved pastels `#EBC9B7`/`#BCD1CA`/`#CBCADB`/`#827DBD`/
+  `#629987` provide gentle semantic/state tints. `ThemePalette` gains public
+  `accent_hover` and `accent_focus` tokens alongside `primary`/`secondary`.
+  `Theme::light()`'s controls use Ink + Ivory primary buttons, small Clay
+  hover/focus accents with Ink text and readable Parchment + `#5E5D59`
+  disabled styles (no `DIM` modifier); tables, trees, dialogs, tooltips,
+  fields, popups, markdown and dropdown/select rows all use readable text
+  pairs on their actual backgrounds, with links/selected cells using Ink
+  rather than low-contrast Clay text. `CodeEditorStyle::from_theme` /
+  `SyntaxStyles::from_theme` (and `light()`/`dark()` wrappers) automatically
+  follow the new light palette: Ivory editor background, White gutter/active/
+  popup surfaces, Parchment active gutter/debug line, Sand selection, pastel
+  `#EBC9B7` search match/error line, Ink primary cursor/current selection and
+  Ink syntax text (Clay falls back to Ink because it is not AA as light text),
+  with Error `#BF4D43` only for the breakpoint marker. Light series/state-series
+  stay within the measured Claude color set, are perceptually spaced, and
+  chart series keep >=3:1 contrast against White table rows. Added tests assert
+  exact palette values, allowed-color membership, AA contrast for body/muted/
+  disabled/placeholder/button/tooltip/popup/editor/syntax text, rendered
+  disabled button colors, flat Clay usage (no orange primary fill), muted
+  Olive success (no neon green), surface separation suited to Claude's subtle
+  neutrals, and dark/light editor derivation/custom palette propagation. The
+  dark preset palette remains unchanged and `Theme::default()` stays dark.
 
 ## v0.12.0
 

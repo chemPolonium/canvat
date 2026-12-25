@@ -218,21 +218,25 @@ impl SyntaxStyles {
     /// Uses only palette foreground colors with AA contrast on the theme's
     /// editor page/surface/highlight backgrounds: [`ThemePalette::text`] for
     /// ordinary tokens and [`ThemePalette::accent`] for emphasized/special
-    /// categories. Semantic colors (warning/error/success/info) are never used
-    /// for non-semantic syntax decoration.
+    /// categories when it stays AA-readable on every surface, otherwise
+    /// falling back to [`ThemePalette::text`] (the light Clay accent is a
+    /// small non-text accent, so light syntax uses Ink/readable text). Semantic
+    /// colors (warning/error/success/info) are never used for non-semantic
+    /// syntax decoration.
     pub fn from_palette(p: &ThemePalette) -> Self {
+        let accent = syntax_accent(p);
         Self {
-            comment: Style::new().fg(p.accent).italic(),
-            string: Style::new().fg(p.accent),
+            comment: Style::new().fg(accent).italic(),
+            string: Style::new().fg(accent),
             number: Style::new().fg(p.text),
-            keyword: Style::new().fg(p.accent).bold(),
+            keyword: Style::new().fg(accent).bold(),
             function: Style::new().fg(p.text).bold(),
-            type_name: Style::new().fg(p.accent).bold(),
+            type_name: Style::new().fg(accent).bold(),
             variable: Style::new().fg(p.text),
             operator: Style::new().fg(p.text),
             bracket: Style::new().fg(p.text),
-            constant: Style::new().fg(p.accent).bold(),
-            attribute: Style::new().fg(p.accent).italic(),
+            constant: Style::new().fg(accent).bold(),
+            attribute: Style::new().fg(accent).italic(),
         }
     }
 
@@ -345,10 +349,33 @@ fn contrast_ratio(a: Color, b: Color) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
+/// Accent ink for syntax categories: use [`ThemePalette::accent`] only if it
+/// keeps WCAG AA contrast on every editor background, otherwise fall back to
+/// [`ThemePalette::text`]. This keeps the dark cyan syntax accent while the
+/// light Clay accent (small accent only) falls back to readable Ink.
+fn syntax_accent(p: &ThemePalette) -> Color {
+    let surfaces = [
+        p.background,
+        p.panel,
+        p.panel_alt,
+        p.selection_row,
+        p.accent_bg,
+        p.error_bg,
+    ];
+    if surfaces
+        .iter()
+        .all(|&surface| contrast_ratio(p.accent, surface) >= 4.5)
+    {
+        p.accent
+    } else {
+        p.text
+    }
+}
+
 /// Foreground for primary-colored fills (cursor, selected popup row, current
 /// search match): pick the palette text or page background whichever contrasts
-/// more with [`ThemePalette::primary`]. For Claude light primary orange this
-/// selects Charcoal text; for the dark cyan primary it selects the dark page.
+/// more with [`ThemePalette::primary`]. For the light Ink primary this selects
+/// Ivory page text; for the dark cyan primary it selects the dark page.
 fn on_primary(p: &ThemePalette) -> Color {
     if contrast_ratio(p.text, p.primary) >= contrast_ratio(p.background, p.primary) {
         p.text
@@ -362,11 +389,12 @@ impl CodeEditorStyle {
     ///
     /// Every editor surface, overlay, popup and syntax color is mapped from
     /// [`ThemePalette`] so custom palette overrides automatically propagate to
-    /// the editor and the Claude light theme stays within its color system
-    /// with WCAG AA text contrast. Primary actions/active states (cursor,
-    /// selected popup item, current search match) use
-    /// [`ThemePalette::primary`] with a contrast-selected foreground; the
-    /// error line uses [`ThemePalette::error_bg`] and the breakpoint uses
+    /// the editor and the light Claude/Anthropic palette stays within its
+    /// color system with WCAG AA text contrast. Primary actions/active states
+    /// (cursor, selected popup item, current search match) use
+    /// [`ThemePalette::primary`] with a contrast-selected foreground (light
+    /// Ink primary gets Ivory text); the error line uses
+    /// [`ThemePalette::error_bg`] and the breakpoint uses
     /// [`ThemePalette::error`] semantically.
     pub fn from_palette(p: &ThemePalette) -> Self {
         let primary_fg = on_primary(p);
@@ -383,7 +411,7 @@ impl CodeEditorStyle {
             debug_line: Style::new().bg(p.panel_alt),
             issue_line: Style::new().bg(p.error_bg),
             breakpoint: Style::new().fg(p.error).bold(),
-            fold_marker: Style::new().fg(p.accent),
+            fold_marker: Style::new().fg(p.muted),
             fold_placeholder: Style::new().fg(p.muted).bg(p.panel),
             search_match: Style::new().bg(p.accent_bg),
             search_match_current: Style::new().fg(primary_fg).bg(p.primary).bold(),
