@@ -214,20 +214,36 @@ impl SyntaxStyles {
         }
     }
 
-    /// Light syntax palette.
+    /// Claude-inspired light syntax palette.
+    ///
+    /// Uses only Claude system colors with AA-contrast inks on Paper, Surface,
+    /// Blush and Border backgrounds: Charcoal `#2B2118` for primary syntax
+    /// and Claude Brown `#6B4F3B` for emphasized/special categories.
     pub fn light() -> Self {
         Self {
-            comment: Style::new().fg(Color::rgb(122, 135, 150)),
-            string: Style::new().fg(Color::rgb(31, 122, 82)),
-            number: Style::new().fg(Color::rgb(154, 91, 0)),
-            keyword: Style::new().fg(Color::rgb(31, 95, 174)),
-            function: Style::new().fg(Color::rgb(123, 63, 176)),
-            type_name: Style::new().fg(Color::rgb(0, 122, 108)),
-            variable: Style::new().fg(Color::rgb(38, 49, 63)),
-            operator: Style::new().fg(Color::rgb(91, 107, 124)),
-            bracket: Style::new().fg(Color::rgb(91, 107, 124)),
-            constant: Style::new().fg(Color::rgb(154, 91, 0)),
-            attribute: Style::new().fg(Color::rgb(161, 95, 0)),
+            comment: Style::new()
+                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
+                .italic(),
+            string: Style::new().fg(Color::rgb(107, 79, 59)), // #6B4F3B
+            number: Style::new().fg(Color::rgb(43, 33, 24)),  // #2B2118 Charcoal
+            keyword: Style::new()
+                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
+                .bold(),
+            function: Style::new()
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Claude Charcoal
+                .bold(),
+            type_name: Style::new()
+                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
+                .bold(),
+            variable: Style::new().fg(Color::rgb(43, 33, 24)), // #2B2118
+            operator: Style::new().fg(Color::rgb(43, 33, 24)), // #2B2118
+            bracket: Style::new().fg(Color::rgb(43, 33, 24)),  // #2B2118
+            constant: Style::new()
+                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
+                .bold(),
+            attribute: Style::new()
+                .fg(Color::rgb(107, 79, 59)) // #6B4F3B Claude Brown
+                .italic(),
         }
     }
 
@@ -339,42 +355,61 @@ impl CodeEditorStyle {
         }
     }
 
-    /// Light editor palette.
+    /// Claude-inspired light editor palette.
+    ///
+    /// Page background is Claude Paper `#FFFDFB`, surfaces/gutters/popups use
+    /// Claude Surface `#F3F1EF`, highlights/selections use Claude Blush
+    /// `#F6E7DF`, text is Claude Charcoal `#2B2118` / Taupe `#7A6A5B`, primary
+    /// actions/cursor/current search match use Claude Orange `#D97757`, and
+    /// the breakpoint marker uses Claude Red `#E05B5B` semantically. All color
+    /// values come from the Claude system palette.
     pub fn light() -> Self {
         Self {
             background: Style::new()
-                .fg(Color::rgb(38, 49, 63))
-                .bg(Color::rgb(255, 255, 255)),
-            text: Style::new().fg(Color::rgb(38, 49, 63)),
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
+                .bg(Color::rgb(255, 253, 251)), // #FFFDFB Paper
+            text: Style::new().fg(Color::rgb(43, 33, 24)), // #2B2118
             gutter: Style::new()
-                .fg(Color::rgb(138, 149, 165))
-                .bg(Color::rgb(238, 242, 247)),
-            gutter_text: Style::new().fg(Color::rgb(138, 149, 165)),
-            active_line: Style::new().bg(Color::rgb(242, 247, 253)),
-            active_gutter: Style::new().bg(Color::rgb(230, 237, 246)),
-            current_line_number: Style::new().fg(Color::rgb(36, 49, 66)).bold(),
-            selection: Style::new().bg(Color::rgb(207, 226, 250)),
-            cursor: Style::new().reversed(),
-            debug_line: Style::new().bg(Color::rgb(251, 243, 217)),
-            issue_line: Style::new().bg(Color::rgb(253, 232, 232)),
-            breakpoint: Style::new().fg(Color::rgb(214, 69, 69)).bold(),
-            fold_marker: Style::new().fg(Color::rgb(82, 97, 116)),
+                .fg(Color::rgb(122, 106, 91)) // #7A6A5B Taupe
+                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
+            gutter_text: Style::new().fg(Color::rgb(122, 106, 91)), // #7A6A5B Taupe (AA on Surface)
+            active_line: Style::new().bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
+            active_gutter: Style::new().bg(Color::rgb(224, 218, 214)), // #E0DAD6 Border
+            current_line_number: Style::new().fg(Color::rgb(43, 33, 24)).bold(), // #2B2118
+            selection: Style::new().bg(Color::rgb(246, 231, 223)), // #F6E7DF Blush
+            cursor: Style::new()
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal on primary
+                .bg(Color::rgb(217, 119, 87)), // #D97757 Claude Orange
+            debug_line: Style::new().bg(Color::rgb(246, 231, 223)), // #F6E7DF Blush
+            issue_line: Style::new().bg(Color::rgb(224, 218, 214)), // #E0DAD6 Border
+            breakpoint: Style::new()
+                .fg(Color::rgb(224, 91, 91)) // #E05B5B Claude Red semantic marker
+                .bold(),
+            fold_marker: Style::new().fg(Color::rgb(122, 106, 91)), // #7A6A5B Taupe
             fold_placeholder: Style::new()
-                .fg(Color::rgb(82, 97, 116))
-                .bg(Color::rgb(238, 242, 247)),
-            search_match: Style::new().bg(Color::rgb(250, 226, 166)),
-            search_match_current: Style::new().bg(Color::rgb(244, 196, 92)),
+                .fg(Color::rgb(122, 106, 91)) // #7A6A5B Taupe
+                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
+            search_match: Style::new().bg(Color::rgb(246, 231, 223)), // #F6E7DF Blush
+            search_match_current: Style::new()
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
+                .bg(Color::rgb(217, 119, 87)) // #D97757 primary highlight
+                .bold(),
             popup: Style::new()
-                .fg(Color::rgb(36, 50, 68))
-                .bg(Color::rgb(247, 249, 251)),
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
+                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
             popup_selected: Style::new()
-                .fg(Color::rgb(31, 41, 55))
-                .bg(Color::rgb(232, 241, 253)),
-            popup_detail: Style::new().fg(Color::rgb(122, 135, 150)),
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
+                .bg(Color::rgb(217, 119, 87)) // #D97757 primary
+                .bold(),
+            popup_detail: Style::new().fg(Color::rgb(122, 106, 91)), // #7A6A5B Taupe (AA)
             signature: Style::new()
-                .fg(Color::rgb(36, 50, 68))
-                .bg(Color::rgb(247, 249, 251)),
-            diagnostic_error: Style::new().fg(Color::rgb(214, 69, 69)).underline(),
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal
+                .bg(Color::rgb(243, 241, 239)), // #F3F1EF Surface
+            diagnostic_error: Style::new()
+                .fg(Color::rgb(43, 33, 24)) // #2B2118 Charcoal (AA)
+                .bg(Color::rgb(246, 231, 223)) // #F6E7DF Blush
+                .underline()
+                .bold(),
             syntax: SyntaxStyles::light(),
         }
     }

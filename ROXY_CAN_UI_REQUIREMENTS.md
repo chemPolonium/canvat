@@ -110,26 +110,31 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   （共享绘制/导航/鼠标命中/hover/wheel）；其公开 API、样式字段、快捷键与既有测试保持
   兼容。此次为纯新增原语，无破坏性变更。
 
-## 2026-12-24：Theme::light() 改为 Plan 9 Acme 暖奶油浅色主题（基于 v0.12.0）
+## 2026-12-25：Theme::light() 改为 Claude 暖纸面浅色主题（基于 v0.12.0）
 
-- `Theme::light()` 与 `ThemePalette::light()` 采用 Plan 9 Acme 编辑器经典浅色配色：
-  背景 `#FFFFEA`（暖奶油纸面）、正文/强调文字 `#000000`、暖灰文字层级
-  `muted #4E4E42` / `dim #646458`、克制暖灰边框 `border #46463A` /
-  `border_soft #B0B098`、柔和鼠尾草蓝选区/悬停 `selection_row #C6DCD6`、
-  `accent #18547A` / `accent_bg #C6DCE0`。
-- 完整表面与控件 token：`status_bar #E4E4CA`、`panel #F2F2D8`、
-  `panel_alt #E8E8CE`、`header #D0D0B4`、`input #FFFFF6`、`popup #F0F0D2`、
-  `table_row #FFFFF0`、`table_alt #F2F2D6`、`button #C2C2A4`、`state_bg #E0E0C6`、
-  `state_neutral #6A6A5C`、`chart_grid #D4D4BC`，语义色
-  `warning #804E00`/`#F7E8C6`、`error #9A2424`/`#F6DAD6`、
-  `success #1C683A`/`#D4E8D4`、`info #185C68`/`#D2E8E8`；`series` 保持
-  OkLab 感知间距且对 `#FFFFF0` 表格行对比度 ≥4.5。
-- 所有派生样式（`control`/`table`/`tree`/`dialog`/`tooltip`/`field`/`popup`/
-  `backdrop`/`markdown`）自动跟随 `ThemePalette::light()`，无需宿主逐一改色；
-  表头、按钮、输入框、菜单/弹窗、滚动条与状态栏协调统一。正文对浅色表面
-  对比度 ≥7:1，muted/dim/语义/强调色对主要表面 ≥4.5:1。
-- **深色主题不变**（`Theme::dark()` / `ThemePalette::dark()`）；当前默认仍是
-  深色（`Theme::default() == Theme::dark()`），未切换默认主题。
+- 配色严格限定在 Claude 色系（`claude-theme-instructions.md`）：
+  - 页面 `background=#FFFDFB`（Claude Paper）；抬升容器 `panel/popup/dialog/tooltip=#F3F1EF`
+    （Claude Surface）；输入框/表格主行 `input/table_row=#FFFDFB`。
+  - 辅助高亮/悬停/选区 `secondary/selection_row/panel_alt/header/accent_bg/border_soft=#F6E7DF`
+    （Claude Blush）；主操作/激活态 `primary/button=#D97757`（Claude Orange）。
+  - 正文/标题 `text/strong=#2B2118`（Claude Charcoal）；可读次要/标签/placeholder
+    `muted=#7A6A5B`（Claude Taupe，对 Paper/Surface WCAG AA ≥4.5:1）；
+    `dim=#B5A89C`（Claude Mist）仅作装饰/禁用色，不用于正文。
+  - 强调 `accent=#6B4F3B`（Claude Brown）；边框/网格 `border/chart_grid=#E0DAD6`
+    （Claude Border）；语义色 `info=#4B7DBE`、`success=#3AA76D`、`warning=#E6A23C`、
+    `error=#E05B5B` 仅用于对应语义（不挪作激活/排序/装饰色）。
+- `ThemePalette` 新增公开 `primary` / `secondary` token；浅色派生 `control` 主操作使用
+  `primary`、hover/辅助高亮使用 `secondary`、active 使用 `primary`，表格激活排序/Popup
+  选中/编辑器光标与当前匹配使用 `primary`；表格行/表头/字段/下拉/弹窗/滚动条/树/
+  Markdown/窗口背景均由同一 Claude 映射派生。`series`/`state_series` 全部取 Claude
+  系统色且 8 项互不相同；`Theme::dark()` 不变，`Theme::default()` 仍为深色。
+- `CodeEditorStyle::light()` 与 `SyntaxStyles::light()` 同步改为 Claude 浅色配色：
+  Paper `#FFFDFB` 背景、Surface `#F3F1EF` gutter/popup、Blush `#F6E7DF` 选区/搜索高亮、
+  Charcoal `#2B2118` / Brown `#6B4F3B` 语法文字（在 Paper/Surface/Blush 上均 ≥4.5:1）、
+  Orange `#D97757` 光标/当前搜索匹配、Red `#E05B5B` 仅语义断点标记。
+- 测试覆盖：精确 Claude token 值、浅色所有 palette/editor/syntax 颜色属于 Claude 色系、
+  正文/可读 muted 文本 WCAG AA 对比度、primary/secondary 角色与语义色隔离、默认仍为
+  dark、系列色 distinct、表面层级对比等。
 
 ## 2026-12-24：CodeEditorState 多光标 / 软换行 / 正则搜索（基于 v0.11.0）
 

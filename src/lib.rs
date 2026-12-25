@@ -67,7 +67,7 @@
 //!   [`MarkdownStyle`] / [`render_markdown`] render headings, links, bold,
 //!   italic, inline/fenced code, quotes, lists and horizontal rules with link
 //!   hit rectangles ([`MarkdownLayout`] / [`LinkRegion`]); [`Theme`] provides
-//!   high-contrast dark and Plan 9 Acme-inspired warm cream light presets
+//!   high-contrast dark and Claude-inspired warm paper light presets
 //!   including control, table, tree, dialog,
 //!   tooltip, field, popup, backdrop and markdown styles, all derived from its
 //!   public [`ThemePalette`] raw tokens (backgrounds, panels, borders, text,

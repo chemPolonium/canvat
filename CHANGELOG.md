@@ -25,34 +25,30 @@ are allowed and expected between releases.
   and tests.
 
 ### Changed
-- **Plan 9 Acme-inspired `Theme::light()` / `ThemePalette::light()`**: the
-  light preset now uses Acme's classic warm cream `#FFFFEA` paper background,
-  `#000000` body text, restrained warm-gray borders (`#46463A` strong /
-  `#B0B098` soft), warm cream surfaces (`panel #F2F2D8`, `panel_alt #E8E8CE`,
-  `header #D0D0B4`, `input #FFFFF6`, `popup #F0F0D2`, `table_row #FFFFF0`,
-  `table_alt #F2F2D6`, `button #C2C2A4`), a soft sage-blue selection
-  (`#C6DCD6`) and coordinated muted-ink accents/semantic colors
-  (`accent #18547A`/`#C6DCE0`, `warning #804E00`/`#F7E8C6`,
-  `error #9A2424`/`#F6DAD6`, `success #1C683A`/`#D4E8D4`,
-  `info #185C68`/`#D2E8E8`) plus complete muted text hierarchy
-  (`muted #4E4E42`, `dim #646458`), chart grid/state tokens and the
-  perceptually spaced dark-ink series palette. Every derived framework style
-  (controls, tables, trees, dialogs, tooltips, fields, popups, scrollbars,
-  markdown and backdrop) follows the new palette. WCAG checks cover body,
-  muted, dim, accent, semantic and selection contrast. `Theme::dark()` and
-  `ThemePalette::dark()` are unchanged; `Theme::default()` /
-  `ThemePalette::default()` remain dark.
-
-### Fixed
-- **Full-row background for `SelectState` / `MultiSelectState` popups**:
-  `render_popup` now fills the entire row width with the selected, hover or
-  normal row style background (using the popup background when the row style's
-  background is `Color::Reset`) before drawing the marker/checkbox/label.
-  Previously only the text glyphs received the row style, leaving trailing
-  space on the popup background. Added off-screen `Buffer` regression tests
-  asserting that every cell across selected, hover and normal rows carries the
-  expected background (including trailing blank cells and checkbox cells).
-  Popup border, search row and scroll behavior are unchanged.
+- **Claude-inspired `Theme::light()` / `ThemePalette::light()`**: the light
+  preset now follows the Claude color system exclusively (no off-system UI
+  colors): page background `#FFFDFB` (Claude Paper), elevated surface
+  containers `#F3F1EF` (Claude Surface: panel/popup/dialog/tooltip),
+  secondary/supporting highlights `#F6E7DF` (Claude Blush:
+  panel_alt/header/selection_row/accent_bg/hover), body text `#2B2118`
+  (Claude Charcoal), readable muted/labels/hints `#7A6A5B` (Claude Taupe,
+  WCAG AA on page/surface), decorative/disabled-only `#B5A89C` (Claude Mist,
+  separated from the muted role), primary `#D97757` (Claude Orange: main
+  actions and active states across controls/table sort/popup selected/cursor
+  /current search match), accent `#6B4F3B` (Claude Brown), border/grid
+  `#E0DAD6` (Claude Border), and semantic colors `#4B7DBE` info / `#3AA76D`
+  success / `#E6A23C` warning / `#E05B5B` error used only for their semantic
+  roles. `ThemePalette` gains public `primary` and `secondary` tokens (the dark
+  preset remains unchanged and `Theme::default()` stays dark).
+  `CodeEditorStyle::light()` and `SyntaxStyles::light()` now use the same
+  Claude palette with AA-contrast charcoal/brown syntax inks on Paper/Surface/
+  Blush/selection backgrounds. `Theme::light()`'s derived controls, tables,
+  trees, dialogs, tooltips, fields, popups, markdown, dropdown/select rows and
+  window backgrounds all follow this mapping; light series/state-series stay
+  within the Claude system color set with distinct entries. Added tests
+  asserting exact Claude token values, allowed-color membership, AA text
+  contrast, semantic-role separation, primary/secondary usage and
+  CodeEditorStyle/SyntaxStyles palette compliance.
 
 ## v0.12.0
 
