@@ -60,8 +60,9 @@ use crate::widgets::ControlStyle;
 /// [`ThemePalette::button_style`], [`ThemePalette::table_row_style`]) for
 /// ready-made `fg = text, bg = surface` styles, and
 /// [`ThemePalette::scrollbar_style`] / [`Theme::scrollbar_style`] for themed
-/// pixel-vector scrollbars (page-background track, readable muted/dim thumb,
-/// thin outer lane border).
+/// pixel-vector scrollbars (opaque page-background track, soft 65%-opaque
+/// muted/dim thumb matching the legacy track rendering, thin outer lane
+/// border).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemePalette {
     /// Application/window background.
@@ -142,8 +143,9 @@ pub struct ThemePalette {
     pub state_bg: Color,
     /// Neutral/idle state color.
     pub state_neutral: Color,
-    /// Scrollbar thumb fill color (the previous readable track color: muted in
-    /// Orange/Roxy, dim in dark).
+    /// Scrollbar thumb base color (the previous readable track color: muted in
+    /// Orange/Roxy, dim in dark). [`ThemePalette::scrollbar_style`] applies the
+    /// legacy 65% track opacity when building the thumb fill.
     pub scrollbar_thumb: Color,
     /// State label style (foreground and emphasis).
     pub state_label: Style,
@@ -367,15 +369,18 @@ impl ThemePalette {
         }
     }
 
-    /// Themed pixel-vector scrollbar style: page-background track fill, the
-    /// previous readable track color (`muted` in Orange/Roxy, `dim` in dark) as
-    /// the thumb fill, and a thin `border` outline around the whole lane.
-    /// Lane cells are cleared to the track color by [`ScrollbarStyle`]'s draw
-    /// methods; the border is purely visual and does not affect hit/drag
-    /// geometry.
+    /// Themed pixel-vector scrollbar style: opaque page-background track fill,
+    /// the previous readable track color (`muted` in Orange/Roxy, `dim` in
+    /// dark) as a soft 65%-opaque thumb fill matching the old translucent track
+    /// rendering, and a thin `border` outline around the whole lane. Lane cells
+    /// are cleared to the track color by [`ScrollbarStyle`]'s draw methods; the
+    /// border is purely visual and does not affect hit/drag geometry.
     pub const fn scrollbar_style(&self) -> ScrollbarStyle {
-        ScrollbarStyle::new(Fill::new(self.background), Fill::new(self.scrollbar_thumb))
-            .with_border(Fill::new(self.border))
+        ScrollbarStyle::new(
+            Fill::new(self.background),
+            Fill::new(self.scrollbar_thumb).alpha(0.65),
+        )
+        .with_border(Fill::new(self.border))
     }
 
     /// Text style on an arbitrary background color.
@@ -569,8 +574,9 @@ const fn soft_danger_from_palette(p: &ThemePalette) -> ControlStyle {
 
 impl Theme {
     /// Themed vector scrollbar style (see [`ThemePalette::scrollbar_style`]):
-    /// track = page background, thumb = previous track color, optional border
-    /// = theme border. Pass this to `ScrollState` / `ListState` /
+    /// track = opaque page background, thumb = previous track color at 65%
+    /// opacity (matching the legacy translucent track), optional border = theme
+    /// border. Pass this to `ScrollState` / `ListState` /
     /// `ScrollAreaState` scrollbar draw methods or to
     /// `ScrollbarStyle::draw_vertical` / `draw_horizontal` for custom
     /// scrollbars.
@@ -1149,7 +1155,7 @@ mod tests {
         assert_eq!(theme.table.scrollbar_style.track, Fill::new(p.background));
         assert_eq!(
             theme.table.scrollbar_style.thumb,
-            Fill::new(p.scrollbar_thumb)
+            Fill::new(p.scrollbar_thumb).alpha(0.65)
         );
         assert_eq!(
             theme.table.scrollbar_style.border,
@@ -1175,7 +1181,7 @@ mod tests {
         assert_eq!(theme.tree.scrollbar_style, theme.scrollbar_style());
         assert_eq!(
             theme.tree.scrollbar_style.thumb,
-            Fill::new(p.scrollbar_thumb)
+            Fill::new(p.scrollbar_thumb).alpha(0.65)
         );
 
         // Dialog and danger buttons.
@@ -1270,7 +1276,10 @@ mod tests {
         assert_eq!(theme.table.selected_cell_style.fg, p.text);
         assert_eq!(theme.table.scrollbar_style, theme.scrollbar_style());
         assert_eq!(theme.table.scrollbar_style.track, Fill::new(p.background));
-        assert_eq!(theme.table.scrollbar_style.thumb, Fill::new(p.muted));
+        assert_eq!(
+            theme.table.scrollbar_style.thumb,
+            Fill::new(p.muted).alpha(0.65)
+        );
         assert_eq!(
             theme.table.scrollbar_style.border,
             Some(Fill::new(p.border))
@@ -1385,7 +1394,10 @@ mod tests {
         assert_eq!(theme.table.selected_cell_style.fg, p.strong);
         assert_eq!(theme.table.scrollbar_style, theme.scrollbar_style());
         assert_eq!(theme.table.scrollbar_style.track, Fill::new(p.background));
-        assert_eq!(theme.table.scrollbar_style.thumb, Fill::new(p.muted));
+        assert_eq!(
+            theme.table.scrollbar_style.thumb,
+            Fill::new(p.muted).alpha(0.65)
+        );
         assert_eq!(
             theme.table.scrollbar_style.border,
             Some(Fill::new(p.border))
@@ -2529,26 +2541,69 @@ mod tests {
             }
             assert_eq!(
                 fills,
-                vec![Fill::new(p.background), Fill::new(p.scrollbar_thumb)],
-                "{label}: track=page background, thumb=previous track color"
+                vec![
+                    Fill::new(p.background),
+                    Fill::new(p.scrollbar_thumb).alpha(0.65)
+                ],
+                "{label}: track=opaque page background, thumb=soft previous track color"
             );
+            assert_eq!(fills[0].alpha, 1.0, "{label}: opaque track");
+            assert_eq!(fills[1].alpha, 0.65, "{label}: translucent thumb");
             assert_eq!(strokes.len(), 1, "{label}: one lane border stroke");
             assert_eq!(strokes[0].color, p.border, "{label}: border color");
             assert_eq!(strokes[0].width, 1.0, "{label}: border width");
             assert_eq!(strokes[0].alpha, 1.0, "{label}: border opacity");
         }
 
-        for (theme, expected_thumb) in [
-            (Theme::dark(), Color::hex(0x64738C)),   // old track fg = dim
-            (Theme::orange(), Color::hex(0x5E5D59)), // old track fg = muted
-            (Theme::roxy(), Color::hex(0x4E586C)),   // old track fg = muted
-        ] {
+        fn composite_over(fg: Color, alpha: f32, bg: Color) -> (u8, u8, u8) {
+            let (fr, fg_c, fb) = fg.resolve((0, 0, 0));
+            let (br, bg_c, bb) = bg.resolve((0, 0, 0));
+            let blend = |f: u8, b: u8| (f as f32 * alpha + b as f32 * (1.0 - alpha)).round() as u8;
+            (blend(fr, br), blend(fg_c, bg_c), blend(fb, bb))
+        }
+
+        // Base color, translucent thumb fill, and the visually composited
+        // thumb over the page background (matching the old 0.65 track render).
+        let cases = [
+            (
+                Theme::dark(),
+                Color::hex(0x64738C), // old track fg = dim
+                (67, 78, 97),         // #434E61 over #050910: clearly visible
+            ),
+            (
+                Theme::orange(),
+                Color::hex(0x5E5D59), // old track fg = muted
+                (149, 148, 144),      // #959490 over #FAF9F5: restrained
+            ),
+            (
+                Theme::roxy(),
+                Color::hex(0x4E586C), // old track fg = muted
+                (136, 143, 158),      // #888F9E over #F4F6FB: matches old track
+            ),
+        ];
+        for (theme, expected_thumb, expected_composite) in cases {
             let p = theme.palette;
             let style = theme.scrollbar_style();
             assert_eq!(style, p.scrollbar_style());
             assert_eq!(p.scrollbar_thumb, expected_thumb);
             assert_eq!(style.track, Fill::new(p.background));
-            assert_eq!(style.thumb, Fill::new(expected_thumb));
+            assert_eq!(style.track.alpha, 1.0);
+            assert_eq!(style.thumb, Fill::new(expected_thumb).alpha(0.65));
+            assert_eq!(style.thumb.alpha, 0.65);
+            assert_eq!(
+                composite_over(style.thumb.color, style.thumb.alpha, style.track.color),
+                expected_composite,
+                "{theme:?}: composited translucent thumb"
+            );
+            let composited = Color::rgb(
+                expected_composite.0,
+                expected_composite.1,
+                expected_composite.2,
+            );
+            assert!(
+                contrast(composited, p.background) > 2.3,
+                "{theme:?}: composited thumb must stay visible against background"
+            );
             assert_eq!(style.border, Some(Fill::new(p.border)));
             assert_eq!(theme.table.scrollbar_style, style);
             assert_eq!(theme.tree.scrollbar_style, style);

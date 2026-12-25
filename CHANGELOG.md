@@ -90,9 +90,11 @@ are allowed and expected between releases.
   to the track color, draw the track + fractional-cell thumb in one vector
   layer, and stroke the outer lane rectangle with a 1 px border when set (purely
   visual; hit/drag geometry unchanged). New `ThemePalette::scrollbar_style()` /
-  `Theme::scrollbar_style()` return track = page `background`, thumb = previous
-  readable track color (`ThemePalette::scrollbar_thumb`: Orange/Roxy `muted`,
-  dark `dim`), border = theme `border`. `TableStyle` / `TreeStyle` replace
+  `Theme::scrollbar_style()` return track = opaque page `background`, thumb =
+  previous readable track color (`ThemePalette::scrollbar_thumb`: Orange/Roxy
+  `muted`, dark `dim`) at 65% opacity (`Fill::new(scrollbar_thumb).alpha(0.65)`,
+  matching the old translucent track compositing instead of a dark opaque
+  thumb), border = theme `border`. `TableStyle` / `TreeStyle` replace
   `scrollbar_track_style` / `scrollbar_thumb_style` with
   `scrollbar_style: ScrollbarStyle`; `ScrollState`, `ListState`,
   `ScrollAreaState` (vector + `*_chars`) and `TableState` / `TreeState` scroll
@@ -103,8 +105,9 @@ are allowed and expected between releases.
   `let sb = theme.scrollbar_style(); scroll.draw_scrollbar(view, rect, &sb);`
   or `sb.draw_vertical` / `sb.draw_horizontal`. Updated examples, README and
   ROXY requirements; added tests for border stroke path/width/color, lane cell
-  clearing, track = `p.background`, thumb = previous track color, border =
-  `p.border`, fractional thumb geometry, corner clearing and rendered
+  clearing, track = `p.background`, thumb = previous track color at `0.65`
+  alpha plus exact expected Fill and composited RGB over the page background,
+  border = `p.border`, fractional thumb geometry, corner clearing and rendered
   cells/vector layers across Orange, Roxy and dark.
 - **Light theme renamed to Orange (breaking, alpha)**: removed
   `Theme::light()` / `ThemePalette::light()` and the matching
