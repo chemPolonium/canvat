@@ -29,11 +29,11 @@
 //!   ([`ScrollbarStyle`], [`View::vector`]) whose thumb proportion matches
 //!   viewport/content on the native window backend; the lane is cleared to the
 //!   track background fill, the thumb uses the previous readable track color at
-//!   65% opacity (soft translucent, matching the legacy track compositing), and
-//!   an optional themed border strokes the outer lane rectangle. Themes expose
+//!   40% opacity (faint translucent), and an optional themed border strokes the
+//!   outer lane rectangle. Themes expose
 //!   [`Theme::scrollbar_style`] / [`ThemePalette::scrollbar_style`] with
 //!   `track = opaque page background`,
-//!   `thumb = previous readable track color at 0.65 alpha` and
+//!   `thumb = previous readable track color at 0.40 alpha` and
 //!   `border = theme border`; `*_chars` helpers derive optional character-cell
 //!   scrollbars from the same style.
 //! * **Bar control** — [`BarStyle`] / [`BarOrientation`] / [`BarSegment`] draw

@@ -59,7 +59,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   - 如 `border = Some(Fill)`，用 1 设备像素描边外层车道矩形（颜色/透明度来自 border Fill），仅视觉、不缩小命中区域。
 - 主题 API：`ThemePalette::scrollbar_style() -> ScrollbarStyle` 与 `Theme::scrollbar_style() -> ScrollbarStyle`（const）：
   - `track = Fill::new(p.background)`（不透明页面背景，不再用 table_row/panel）；
-  - `thumb = Fill::new(p.scrollbar_thumb).alpha(0.65)`，新增公开 palette token `scrollbar_thumb` = 原 `scrollbar_track_style.fg`（Orange `#5E5D59` muted、Roxy `#4E586C` muted、Dark `#64738C` dim）。旧 `BarStyle` 轨道以 `alpha=0.65` 半透明绘制，直接改成不透明会明显更暗；现保持同样 65% 透明度，使滑块叠在页面背景上还原旧轨道观感：Roxy 合成 `#888F9E`（原用户喜欢的轨道外观，对背景约 3:1）、Orange 合成 `#959490`（克制但清晰）、Dark 合成 `#434E61`（在 `#050910` 上仍清晰可辨）；
+  - `thumb = Fill::new(p.scrollbar_thumb).alpha(0.40)`，新增公开 palette token `scrollbar_thumb` = 原 `scrollbar_track_style.fg`（Orange `#5E5D59` muted、Roxy `#4E586C` muted、Dark `#64738C` dim）。旧 `BarStyle` 轨道以 `alpha=0.65` 半透明绘制，直接改成不透明会明显更暗；先按 0.65 还原、再降到 0.50 后用户仍希望更淡，最终定为 40% 让滚动条更轻更淡：Roxy 合成 `#B2B7C2`（对背景约 1.86:1，淡而可辨）、Orange 合成 `#BCBBB7`（约 1.82:1，克制）、Dark 合成 `#2B3342`（约 1.57:1，配合主题边框在 `#050910` 上仍可见）；
   - `border = Some(Fill::new(p.border))`（Orange/Roxy `#D1CFC5`/`#B9C3D6`，Dark `#6096CD`）。
 - `TableStyle` / `TreeStyle` 的旧 `scrollbar_track_style` / `scrollbar_thumb_style` 替换为 `pub scrollbar_style: ScrollbarStyle`；`TableState::render_scrollbars` / `TreeState::render_scrollbar` 直接使用它。`ScrollState::draw_scrollbar`、`ListState::draw_scrollbar`、`ScrollAreaState::{draw_v_scrollbar, draw_h_scrollbar, render_scrollbars}` 以及 `TableState`/`TreeState` 向量滚动条统一接收 `&ScrollbarStyle`；`*_chars` 回退也改为 `&ScrollbarStyle` 并用 `char_track_style()` / `char_thumb_style()` 衍生 `│`/`─`/`█` 配色。
 - 双轴滚动条（`ScrollAreaState::render_scrollbars` 与 `TableState::render_scrollbars`）在横+竖都显示时把两者共享的右下角格清为 `style.track.color`，消除角落残余内容；其他命中/拖拽/亚字符滑块精度不变。
@@ -71,7 +71,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   // 或直接使用 ScrollbarStyle：
   scrollbar.draw_vertical(view, rect, start, size); // 横向用 draw_horizontal(...)
   ```
-- 测试：验证 `track == Fill::new(p.background)`（alpha 1.0）、`thumb == Fill::new(旧 track fg).alpha(0.65)`、三套主题精确期望 Fill 与合成色（Roxy `(136,143,158)`、Orange `(149,148,144)`、Dark `(67,78,97)` 且对背景保持可见对比度）、`border == Some(Fill::new(p.border))`；离屏 `Buffer` 实际渲染 Orange/Roxy/Dark 三套主题的 `ScrollState`、`ListState`、`ScrollAreaState`（双轴+corner）、`TableState`（双轴+corner）与 `TreeState`，逐层检查 Fill/Stroke（轨道/滑块/1px 边框颜色）、车道格清为 `p.background`、corner 清为 `p.background`、无残留；`scrollbar.rs` 验证边框 stroke 路径/宽度/颜色与旧 fractional thumb 几何一致；原有拖拽命中/亚字符定位测试全部保留通过。
+- 测试：验证 `track == Fill::new(p.background)`（alpha 1.0）、`thumb == Fill::new(旧 track fg).alpha(0.40)`、三套主题精确期望 Fill 与合成色（Roxy `(178,183,194)`、Orange `(188,187,183)`、Dark `(43,51,66)` 且对背景保持可见对比度）、`border == Some(Fill::new(p.border))`；离屏 `Buffer` 实际渲染 Orange/Roxy/Dark 三套主题的 `ScrollState`、`ListState`、`ScrollAreaState`（双轴+corner）、`TableState`（双轴+corner）与 `TreeState`，逐层检查 Fill/Stroke（轨道/滑块/1px 边框颜色）、车道格清为 `p.background`、corner 清为 `p.background`、无残留；`scrollbar.rs` 验证边框 stroke 路径/宽度/颜色与旧 fractional thumb 几何一致；原有拖拽命中/亚字符定位测试全部保留通过。
 
 ## 2026-12-26：浅色主题更名 Orange 并新增 Roxy 低饱和冷蓝主题（基于 v0.12.0）
 

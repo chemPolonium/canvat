@@ -19,8 +19,8 @@
 //! with the optional border in the same vector layer. Themes expose a ready
 //! [`Theme::scrollbar_style`](crate::Theme::scrollbar_style) /
 //! [`ThemePalette::scrollbar_style`](crate::ThemePalette::scrollbar_style)
-//! (opaque page-background track, soft 65%-opaque muted/dim thumb matching the
-//! legacy translucent track rendering, theme-border outline).
+//! (opaque page-background track, faint 40%-opaque muted/dim thumb,
+//! theme-border outline).
 
 use crate::bar::{BarOrientation, BarStyle};
 use crate::buffer::View;
@@ -44,7 +44,7 @@ pub struct ScrollbarStyle {
     /// Track rectangle fill (normally the theme page background).
     pub track: Fill,
     /// Thumb rectangle fill (normally the previous readable scrollbar track
-    /// color at 65% opacity: muted in Orange/Roxy, dim in dark).
+    /// color at 40% opacity: muted in Orange/Roxy, dim in dark).
     pub thumb: Fill,
     /// Optional outline fill stroked around the outer lane rectangle. The
     /// stroke uses this fill's color/alpha at 1 device-pixel width and is
