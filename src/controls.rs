@@ -127,6 +127,17 @@ fn options_width(options: &[String]) -> u16 {
         .unwrap_or(10)
 }
 
+fn popup_row_fill_style(row_style: Style, popup_style: &PopupStyle) -> Style {
+    if row_style.bg.is_reset() {
+        Style {
+            bg: popup_style.background.bg,
+            ..row_style
+        }
+    } else {
+        row_style
+    }
+}
+
 fn filtered_pos(matches: &[usize], selected: Option<usize>) -> usize {
     selected
         .and_then(|s| matches.iter().position(|&i| i == s))
@@ -564,6 +575,11 @@ impl SelectState {
 
     /// Render the open popup as a bordered panel with an optional search row
     /// and the visible filtered options.
+    ///
+    /// Every option row first fills its full popup width with the row style's
+    /// background (falling back to the popup background when the row style's
+    /// background is `Color::Reset`), then draws the marker/label, so selected
+    /// and hover highlights span the entire row including trailing spaces.
     pub fn render_popup(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
         if rect.is_empty() {
             return;
@@ -596,6 +612,14 @@ impl SelectState {
             } else {
                 style.text
             };
+            // Fill the complete row with the row background before drawing
+            // text/markers so selected/hover highlighting spans the full
+            // popup width (including trailing blank cells).
+            field.fill_char(
+                Rect::new(0, y, rect.w, 1),
+                ' ',
+                popup_row_fill_style(row_style, style),
+            );
             let marker = if self.selected == Some(option) {
                 "* "
             } else {
@@ -1064,6 +1088,10 @@ impl MultiSelectState {
 
     /// Render the popup checklist with the unified sharp-cornered checkbox
     /// glyphs (search row plus checkmark rows).
+    ///
+    /// Selected/hover/normal rows fill the full popup width with the row
+    /// background before drawing the checkbox glyph and label, matching
+    /// [`SelectState::render_popup`].
     pub fn render_popup(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
         if rect.is_empty() {
             return;
@@ -1096,6 +1124,13 @@ impl MultiSelectState {
             } else {
                 style.text
             };
+            // Fill the complete row background before drawing the vector
+            // checkbox and label so selection/hover covers the whole row.
+            field.fill_char(
+                Rect::new(0, y, rect.w, 1),
+                ' ',
+                popup_row_fill_style(row_style, style),
+            );
             crate::widgets::draw_choice_glyph(
                 &mut field,
                 1,
@@ -1382,5 +1417,128 @@ mod tests {
         assert!(multi.handle_key(Key::Esc));
         assert!(!multi.is_open());
         assert_eq!(multi.filter(), "");
+    }
+
+    #[test]
+    fn select_popup_fills_full_selected_hover_and_normal_rows() {
+        let bg = Style::new().bg(Color::rgb(5, 6, 7));
+        let text = Style::new().fg(Color::rgb(200, 200, 200)); // bg Reset falls back to popup bg
+        let hover = Style::new()
+            .fg(Color::rgb(10, 20, 10))
+            .bg(Color::rgb(20, 120, 40))
+            .bold();
+        let selected = Style::new()
+            .fg(Color::rgb(250, 250, 250))
+            .bg(Color::rgb(30, 90, 200))
+            .bold();
+        let style = PopupStyle {
+            background: bg,
+            text,
+            hover,
+            selected,
+            ..PopupStyle::default()
+        };
+        let mut select = SelectState::new(["Option A", "Option B", "Option C"]);
+        select.set_searchable(false);
+        select.set_selected(Some(2));
+        assert!(select.open());
+        assert!(select.handle_key(Key::Up)); // highlight row 1; row 2 stays hover (selected option)
+        let bounds = Rect::new(0, 0, 30, 8);
+        let layout =
+            select.popup_layout(Rect::new(0, 0, 12, 1), bounds, 3, PopupPlacement::Below, 0);
+        let mut buf = Buffer::new(30, 8);
+        {
+            let mut v = buf.view();
+            select.render_popup(&mut v, layout.rect, &style);
+        }
+        let row0 = layout.list.y;
+        let row1 = row0 + 1;
+        let row2 = row0 + 2;
+        for x in layout.rect.x..layout.rect.right() {
+            assert_eq!(
+                buf.cell(x, row0).style.bg,
+                bg.bg,
+                "normal row background at x={x}"
+            );
+            assert_eq!(
+                buf.cell(x, row1).style.bg,
+                selected.bg,
+                "selected row background at x={x}"
+            );
+            assert_eq!(
+                buf.cell(x, row2).style.bg,
+                hover.bg,
+                "hovered selected-option row background at x={x}"
+            );
+        }
+        assert_eq!(buf.cell(layout.rect.x, row1).style.fg, selected.fg);
+        assert_eq!(buf.cell(layout.rect.right() - 1, row1).ch, ' ');
+        assert_eq!(
+            buf.cell(layout.rect.right() - 1, row1).style.bg,
+            selected.bg
+        );
+    }
+
+    #[test]
+    fn multiselect_popup_fills_full_selected_hover_and_normal_rows() {
+        let bg = Style::new().bg(Color::rgb(8, 8, 8));
+        let text = Style::new().fg(Color::rgb(210, 210, 210));
+        let hover = Style::new()
+            .fg(Color::rgb(200, 255, 210))
+            .bg(Color::rgb(24, 110, 50))
+            .bold();
+        let selected = Style::new()
+            .fg(Color::rgb(255, 255, 255))
+            .bg(Color::rgb(40, 80, 190))
+            .bold();
+        let style = PopupStyle {
+            background: bg,
+            text,
+            hover,
+            selected,
+            ..PopupStyle::default()
+        };
+        let mut multi = MultiSelectState::new(["Alpha", "Beta", "Gamma"]);
+        multi.set_searchable(false);
+        assert!(multi.open());
+        assert!(multi.set_checked(2, true));
+        assert!(multi.handle_key(Key::Down)); // highlight row 1; row 2 is checked -> hover
+        let bounds = Rect::new(0, 0, 30, 8);
+        let layout =
+            multi.popup_layout(Rect::new(0, 0, 12, 1), bounds, 3, PopupPlacement::Below, 0);
+        let mut buf = Buffer::new(30, 8);
+        {
+            let mut v = buf.view();
+            multi.render_popup(&mut v, layout.rect, &style);
+        }
+        let row0 = layout.list.y;
+        let row1 = row0 + 1;
+        let row2 = row0 + 2;
+        for x in layout.rect.x..layout.rect.right() {
+            assert_eq!(
+                buf.cell(x, row0).style.bg,
+                bg.bg,
+                "normal row background at x={x}"
+            );
+            assert_eq!(
+                buf.cell(x, row1).style.bg,
+                selected.bg,
+                "selected row background at x={x}"
+            );
+            assert_eq!(
+                buf.cell(x, row2).style.bg,
+                hover.bg,
+                "checked row hover background at x={x}"
+            );
+        }
+        assert_eq!(buf.cell(layout.rect.x, row1).style.fg, selected.fg);
+        assert_eq!(buf.cell(layout.rect.right() - 1, row1).ch, ' ');
+        assert_eq!(
+            buf.cell(layout.rect.right() - 1, row1).style.bg,
+            selected.bg
+        );
+        // Checkbox glyph cell area also carries the full-row background.
+        assert_eq!(buf.cell(layout.rect.x + 1, row1).style.bg, selected.bg);
+        assert_eq!(buf.cell(layout.rect.x + 1, row2).style.bg, hover.bg);
     }
 }

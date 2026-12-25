@@ -51,6 +51,15 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-25：SelectState / MultiSelectState 弹层整行背景修复
+
+- 修复 `SelectState::render_popup` 与 `MultiSelectState::render_popup` 只给文字/字形
+  上色、整行剩余空格仍为弹层背景的问题：每个选项行现在先用行样式（selected / hover /
+  normal）的 `bg` 填满弹层整行宽度（若行样式 `bg` 为 `Color::Reset` 则回退到
+  `PopupStyle::background.bg`），再绘制 marker/复选框/文字。
+- 弹层边框、搜索行、滚动窗口与键盘/鼠标交互逻辑保持不变；新增离屏 `Buffer` 回归测试，
+  断言选中行/悬停行/普通行从弹层左边到右边（含末尾空白格与复选框格）背景全部一致。
+
 ## 2026-12-25：可复用 `CompletionPopupState` 补全弹层（基于 v0.12.0）
 
 - 新增公开模块 `canvat::completion`（root 同时 re-export）：

@@ -43,6 +43,17 @@ are allowed and expected between releases.
   `ThemePalette::dark()` are unchanged; `Theme::default()` /
   `ThemePalette::default()` remain dark.
 
+### Fixed
+- **Full-row background for `SelectState` / `MultiSelectState` popups**:
+  `render_popup` now fills the entire row width with the selected, hover or
+  normal row style background (using the popup background when the row style's
+  background is `Color::Reset`) before drawing the marker/checkbox/label.
+  Previously only the text glyphs received the row style, leaving trailing
+  space on the popup background. Added off-screen `Buffer` regression tests
+  asserting that every cell across selected, hover and normal rows carries the
+  expected background (including trailing blank cells and checkbox cells).
+  Popup border, search row and scroll behavior are unchanged.
+
 ## v0.12.0
 
 ### Added
