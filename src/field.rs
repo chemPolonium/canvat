@@ -99,7 +99,6 @@ pub struct TextFieldState {
     placeholder: Option<String>,
     help: Option<String>,
     error: Option<String>,
-    focused: bool,
     enabled: bool,
     input_height: u16,
 }
@@ -114,12 +113,11 @@ impl TextFieldState {
     /// Create an empty, enabled, unfocused single-line field.
     pub fn new() -> Self {
         Self {
-            input: TextInputState::new(),
+            input: TextInputState::new().focused(false),
             label: String::new(),
             placeholder: None,
             help: None,
             error: None,
-            focused: false,
             enabled: true,
             input_height: 1,
         }
@@ -240,13 +238,18 @@ impl TextFieldState {
     }
 
     /// Whether the field has keyboard focus.
+    ///
+    /// Mirrors the inner [`TextInputState::is_focused`] state.
     pub const fn is_focused(&self) -> bool {
-        self.focused
+        self.input.is_focused()
     }
 
-    /// Set keyboard focus.
+    /// Set keyboard focus (propagated to the inner [`TextInputState`]).
+    ///
+    /// Focused enabled fields draw the normal blinking cursor; unfocused
+    /// enabled fields draw a static muted/gray cursor automatically.
     pub fn set_focused(&mut self, focused: bool) {
-        self.focused = focused && self.enabled;
+        self.input.set_focused(focused && self.enabled);
     }
 
     /// Whether the field accepts input.
@@ -258,7 +261,7 @@ impl TextFieldState {
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
         if !enabled {
-            self.focused = false;
+            self.input.set_focused(false);
         }
     }
 
@@ -339,6 +342,8 @@ impl TextFieldState {
     ) -> FieldLayout {
         let layout = self.layout(area);
         let has_error = self.error.is_some();
+        let focused = self.enabled && self.input.is_focused();
+        self.input.set_focused(focused);
         let (label_style, text_style, placeholder_style, background) = if !self.enabled {
             (
                 style.label_disabled,
@@ -348,7 +353,7 @@ impl TextFieldState {
             )
         } else if has_error {
             (
-                if self.focused {
+                if focused {
                     style.label_focused
                 } else {
                     style.label
@@ -357,7 +362,7 @@ impl TextFieldState {
                 style.placeholder,
                 style.field_error,
             )
-        } else if self.focused {
+        } else if focused {
             (
                 style.label_focused,
                 style.text,
@@ -375,18 +380,9 @@ impl TextFieldState {
         }
         if !layout.input.is_empty() {
             let options = TextInputOptions::default()
-                .styles(
-                    text_style,
-                    style.selection,
-                    placeholder_style,
-                    if self.enabled && self.focused {
-                        style.cursor
-                    } else {
-                        text_style
-                    },
-                )
+                .styles(text_style, style.selection, placeholder_style, style.cursor)
                 .cursor_shape(CursorShape::Block)
-                .show_cursor(self.enabled && self.focused)
+                .show_cursor(self.enabled)
                 .background(background);
             let options = if let Some(placeholder) = self.placeholder.as_deref() {
                 options.placeholder(placeholder)
@@ -947,6 +943,60 @@ mod tests {
         field.render(&mut view2, area, 0, &style);
         // Help row is shown instead of error.
         assert_eq!(buf2.cell(1, 4).ch, 'h');
+    }
+
+    #[test]
+    fn field_unfocused_cursor_is_static_muted_and_focused_blinks() {
+        use crate::color::Color;
+
+        let style = FieldStyle {
+            text: Style::new().fg(Color::rgb(20, 20, 20)),
+            placeholder: Style::new().fg(Color::rgb(140, 140, 140)),
+            cursor: Style::new()
+                .fg(Color::rgb(255, 255, 255))
+                .bg(Color::rgb(70, 110, 200)),
+            field: Style::new().bg(Color::rgb(250, 250, 250)),
+            ..FieldStyle::default()
+        };
+        let mut field = TextFieldState::with_text("abc");
+        assert!(!field.is_focused());
+        assert!(!field.input().is_focused());
+
+        fn cursor_style(field: &mut TextFieldState, ticks: u64, style: &FieldStyle) -> Style {
+            let mut buf = Buffer::new(12, 1);
+            {
+                let mut view = buf.view();
+                field.render(&mut view, Rect::new(0, 0, 12, 1), ticks, style);
+            }
+            let cell = buf.cell(3, 0);
+            assert_eq!(cell.ch, ' ');
+            cell.style
+        }
+
+        // Unfocused enabled field: automatic gray static caret (placeholder ink
+        // fill over the field background), visible at every tick.
+        let expected_unfocused = Style::new()
+            .fg(Color::rgb(250, 250, 250))
+            .bg(Color::rgb(140, 140, 140));
+        for ticks in [0, 5, 50] {
+            let cell = cursor_style(&mut field, ticks, &style);
+            assert_eq!(cell, expected_unfocused, "ticks={ticks}");
+            assert_ne!(cell, style.cursor);
+        }
+
+        // Focused field: configured cursor style and blinking.
+        field.set_focused(true);
+        assert!(field.is_focused());
+        assert!(field.input().is_focused());
+        assert_eq!(cursor_style(&mut field, 0, &style), style.cursor);
+        assert_ne!(cursor_style(&mut field, 5, &style), style.cursor);
+
+        // Disabling clears focus and hides the caret entirely.
+        field.set_enabled(false);
+        assert!(!field.is_focused());
+        let disabled = cursor_style(&mut field, 0, &style);
+        assert_ne!(disabled, style.cursor);
+        assert_ne!(disabled, expected_unfocused);
     }
 
     #[test]

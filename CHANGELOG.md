@@ -6,6 +6,26 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **TextInputState focus state and static muted unfocused cursor**:
+  `TextInputState` gains `set_focused(bool)`, `is_focused()` and builder
+  `focused(bool)` (`TextInputState::new()` remains focused by default;
+  `TextFieldState::new()` initializes its inner input unfocused). Focused
+  inputs keep `TextInputOptions::cursor_style` and blink timing unchanged.
+  Unfocused inputs draw a static muted/gray cursor that never blinks, derived
+  automatically from `placeholder_style` / `text_style` / `background` (Block
+  becomes a soft gray block; `Bar`/`Underline` use muted ink; neutral fallback
+  gray when no colors are provided), with optional
+  `TextInputOptions::unfocused_cursor_style(style)` override. Explicit
+  `show_cursor(false)` still hides the cursor completely. Transitioning from
+  unfocused to focused resets the blink phase on the next render so it starts
+  visible instead of inheriting a stale hidden half-period. `TextFieldState`
+  propagates focus to its inner `TextInputState`, so enabled unfocused fields
+  show the gray static caret, focused fields blink with `FieldStyle::cursor`,
+  and disabled fields clear focus/hide the caret; `NumericFieldState` delegates
+  the same behavior. Added Buffer rendering tests covering focused blinking,
+  static muted unfocused cursor across ticks, derived vs overridden styles,
+  `Bar` shape, explicit hide, focus-transition blink reset, and field/disabled
+  rendering; updated docs/ROXY requirements and the widgets example.
 - **Reusable completion popup (`completion` module)**: `CompletionPopupState`,
   `CompletionPopupLayout`, `CompletionPopupStyle`, `CompletionOutcome`,
   `COMPLETION_MAX_ROWS` (8) and `COMPLETION_MIN_WIDTH` (10) provide a

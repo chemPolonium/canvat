@@ -51,6 +51,40 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-26：TextInputState 焦点状态与失焦静态灰色光标（基于 v0.12.0）
+
+- 问题：roxy-can 的 Graphic/Panel 双 filter 输入框都画相同闪烁光标，无法分辨当前活动输入。
+- `TextInputState` 新增一等焦点状态：`set_focused(bool)`、`is_focused()` 与 consuming builder `.focused(bool)`（`TextInputState::new()` 默认聚焦；`TextFieldState::new()` 内部初始化为失焦）。`TextFieldState::{set_focused, is_focused}` 与内部 `TextInputState` 完全同步（不再维护重复 `focused` 字段），`NumericFieldState` 同样委托。
+- 聚焦输入：行为保持不变，使用 `TextInputOptions::cursor_style`，按 `blink_half_period` 闪烁。
+- 失焦输入（`show_cursor == true`）：自动绘制安静的灰色静态光标，不闪烁且跨 tick 始终可见：
+  - 自动推导：灰色墨色优先取 `placeholder_style.fg`（显式色），否则取 `text_style.fg`（Bar/Underline 加 `DIM` 压暗），都未设时回退中性灰 `rgb(128, 128, 128)`；输入底色取 `background.bg` 或 `text_style.bg`，否则继承下层。
+  - `CursorShape::Block` 使用柔和灰色填充块（背景色 fg + 灰色 bg）；`Bar` / `Underline` 使用灰色墨色（灰色取自 `text_style.fg` 时按渲染器 `DIM` 同款 55% 压暗，取自显式 `placeholder_style.fg` 时直接使用）。
+  - 可选覆盖：`TextInputOptions::unfocused_cursor_style(style)` 可直接指定失焦光标样式；显式 `TextInputOptions::show_cursor(false)` 仍完全隐藏光标。
+  - 焦点切换：失焦 → 聚焦时设置内部 `blink_reset_pending`，下次 `render` 以当前 `ticks` 重置 `last_activity_tick`（立即显示聚焦光标后再正常闪烁），`touch(ticks)` 也会清除该标记；失焦期间 `cursor_visible(ticks, half_period)` 恒为 `true`。
+- `TextFieldState`：启用的失焦字段现在显示自动灰色静态光标（不再隐藏）；聚焦字段使用 `FieldStyle::cursor` 闪烁；禁用字段清除焦点并隐藏光标。
+- **roxy-can 双 filter 输入框应调用**：
+  ```rust
+  // 初始化（默认聚焦，也可显式失焦）：
+  let mut graphic_filter = TextInputState::new().focused(false);
+  let mut panel_filter = TextInputState::new().focused(false);
+
+  // 每帧/焦点变化时标记活动输入（只需切换 focus，无需自选灰色）：
+  graphic_filter.set_focused(active == FilterPane::Graphic);
+  panel_filter.set_focused(active == FilterPane::Panel);
+
+  // 渲染：始终传同一个正常 cursor_style；失焦者自动灰显且不闪烁：
+  let opts = TextInputOptions::default()
+      .styles(text_style, selection_style, placeholder_style, cursor_style)
+      .background(input_bg);
+  graphic_filter.render(view, graphic_rect, ticks, &opts);
+  panel_filter.render(view, panel_rect, ticks, &opts);
+
+  // 可选：自定义失焦光标样式 / 完全隐藏光标
+  // let opts = opts.unfocused_cursor_style(Style::new().fg(bg).bg(muted));
+  // let opts = opts.show_cursor(false);
+  ```
+- 测试：离屏 `Buffer` 断言失焦光标与聚焦 `cursor_style` 不同、跨多个 blink tick 保持可见且样式一致、显式 `show_cursor(false)` 隐藏、`unfocused_cursor_style` 覆盖、`Bar` 形状灰墨；聚焦输入仍用配置样式并随 tick 闪烁；失焦→聚焦重置闪烁相位不继承旧隐藏半周期；`TextFieldState` 启用失焦显示静态灰光标、聚焦闪烁、禁用隐藏；默认无显式色时回退中性灰且与聚焦 reversed 光标不同。现有 224 个单元/渲染测试与 release 构建全部通过。
+
 ## 2026-12-26：主题滚动条样式修复（基于 v0.12.0）
 
 - `ScrollbarStyle` 新增 `pub border: Option<Fill>`（默认 `None`）与 `bordered(track, thumb, border)` / `with_border(border)` / `without_border()`。`draw_vertical` / `draw_horizontal` 现在：

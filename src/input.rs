@@ -1,5 +1,11 @@
 //! Editable text input state with Unicode-aware cursor movement, selection,
-//! viewport scrolling, mouse selection and blink timing.
+//! viewport scrolling, mouse selection, focus state and blink timing.
+//!
+//! Focused inputs (`set_focused(true)` / default) draw the configured blinking
+//! cursor; unfocused inputs automatically draw a static muted/gray cursor
+//! derived from the render options (overridable via
+//! [`TextInputOptions::unfocused_cursor_style`]), so multiple inputs rendered
+//! side by side clearly show which one is active.
 //!
 //! Cursor positions and selection ranges are expressed in **char indices**
 //! (Unicode scalar values), never byte offsets. Editing operations handle
@@ -15,6 +21,7 @@
 
 use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, char_width, text_width};
+use crate::color::Color;
 use crate::rect::Rect;
 use crate::style::Style;
 
@@ -318,10 +325,18 @@ pub struct TextInputOptions<'a> {
     pub selection_style: Style,
     /// Style for placeholder text (shown when the input is empty).
     pub placeholder_style: Style,
-    /// Style for the cursor (foreground/background colors, modifiers).
+    /// Style for the focused cursor (foreground/background colors, modifiers).
     /// Applied with overlay semantics: `Reset` colors inherit the underlying
     /// cell colors, and the block shape preserves the glyph under the cursor.
     pub cursor_style: Style,
+    /// Optional style for an unfocused input's cursor. `None` automatically
+    /// derives a muted/gray, static cursor from [`placeholder_style`],
+    /// [`text_style`] and [`background`]; set this to override that derivation.
+    ///
+    /// [`placeholder_style`]: Self::placeholder_style
+    /// [`text_style`]: Self::text_style
+    /// [`background`]: Self::background
+    pub unfocused_cursor_style: Option<Style>,
     /// Cursor shape.
     pub cursor_shape: CursorShape,
     /// Optional placeholder text.
@@ -337,8 +352,9 @@ pub struct TextInputOptions<'a> {
     /// Style for IME composition (preedit) text drawn inline at the caret.
     /// `None` uses `text_style` with an underline.
     pub composition_style: Option<Style>,
-    /// Whether to draw the (blinking) cursor cell. Default: `true`. Set to
-    /// `false` for unfocused fields rendered by wrappers.
+    /// Whether to draw the cursor cell. Default: `true`. Focused inputs draw
+    /// the configured blinking cursor; unfocused inputs draw a static muted
+    /// cursor. Set to `false` to hide the cursor completely.
     pub show_cursor: bool,
 }
 
@@ -349,6 +365,7 @@ impl Default for TextInputOptions<'_> {
             selection_style: Style::new().reversed(),
             placeholder_style: Style::new().dim(),
             cursor_style: Style::new().reversed(),
+            unfocused_cursor_style: None,
             cursor_shape: CursorShape::Block,
             placeholder: None,
             mask: None,
@@ -379,6 +396,14 @@ impl<'a> TextInputOptions<'a> {
     /// Set the cursor shape.
     pub const fn cursor_shape(mut self, shape: CursorShape) -> Self {
         self.cursor_shape = shape;
+        self
+    }
+
+    /// Set a custom style for the cursor while the input is unfocused.
+    /// Without an override, unfocused cursors derive a muted/gray static style
+    /// from the placeholder, text and background styles.
+    pub const fn unfocused_cursor_style(mut self, style: Style) -> Self {
+        self.unfocused_cursor_style = Some(style);
         self
     }
 
@@ -416,6 +441,44 @@ impl<'a> TextInputOptions<'a> {
     pub const fn show_cursor(mut self, show: bool) -> Self {
         self.show_cursor = show;
         self
+    }
+
+    /// Resolve the unfocused cursor style: use the explicit override when set,
+    /// otherwise derive a muted/gray style from the placeholder/text/background
+    /// styles. Block cursors become a soft filled block (muted background,
+    /// surface-colored glyph); `Bar` / `Underline` cursors use the muted ink
+    /// directly (dimmed when derived from regular text ink).
+    fn resolved_unfocused_cursor_style(&self) -> Style {
+        if let Some(style) = self.unfocused_cursor_style {
+            return style;
+        }
+        let (mut muted, derived_from_text) = if self.placeholder_style.fg != Color::Reset {
+            (self.placeholder_style.fg, false)
+        } else if self.text_style.fg != Color::Reset {
+            (self.text_style.fg, true)
+        } else {
+            (Color::rgb(128, 128, 128), false)
+        };
+        if derived_from_text {
+            // Mirror renderer DIM (55% foreground) instead of using regular
+            // text ink as a full-strength filled cursor block.
+            let (r, g, b) = muted.resolve((128, 128, 128));
+            muted = Color::rgb(
+                (r as f32 * 0.55) as u8,
+                (g as f32 * 0.55) as u8,
+                (b as f32 * 0.55) as u8,
+            );
+        }
+        let surface = self
+            .background
+            .map(|style| style.bg)
+            .filter(|color| *color != Color::Reset)
+            .or_else(|| (self.text_style.bg != Color::Reset).then_some(self.text_style.bg))
+            .unwrap_or(Color::Reset);
+        match self.cursor_shape {
+            CursorShape::Block => Style::new().fg(surface).bg(muted),
+            CursorShape::Bar | CursorShape::Underline => Style::new().fg(muted).bg(surface),
+        }
     }
 }
 
@@ -471,6 +534,12 @@ pub struct TextInputState {
     last_rect: Option<Rect>,
     /// True while a left-button press/drag selection is in progress.
     mouse_dragging: bool,
+    /// Whether this input is focused/active. Focused inputs use the configured
+    /// blinking cursor; unfocused inputs use a static muted cursor.
+    focused: bool,
+    /// Set when focus transitions to focused so the next render starts a fresh
+    /// visible blink phase instead of inheriting a stale hidden phase.
+    blink_reset_pending: bool,
 }
 
 impl Default for TextInputState {
@@ -480,7 +549,12 @@ impl Default for TextInputState {
 }
 
 impl TextInputState {
-    /// Create an empty single-line input state.
+    /// Create an empty single-line, focused input state.
+    ///
+    /// Focused inputs keep the configured blinking cursor. Call
+    /// [`set_focused(false)`](Self::set_focused) (or use
+    /// [`focused(false)`](Self::focused)) for an inactive input, which draws a
+    /// static muted/gray cursor automatically.
     pub fn new() -> Self {
         Self {
             text: String::new(),
@@ -497,6 +571,8 @@ impl TextInputState {
             composition: String::new(),
             last_rect: None,
             mouse_dragging: false,
+            focused: true,
+            blink_reset_pending: false,
         }
     }
 
@@ -539,6 +615,34 @@ impl TextInputState {
     /// True if soft wrapping is enabled.
     pub const fn is_soft_wrap(&self) -> bool {
         self.soft_wrap
+    }
+
+    /// Whether this input is currently focused/active.
+    ///
+    /// Focused inputs draw [`TextInputOptions::cursor_style`] and blink;
+    /// unfocused inputs draw a static muted/gray cursor.
+    pub const fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Set focus state.
+    ///
+    /// Transitioning from unfocused to focused schedules a fresh visible blink
+    /// phase on the next [`render`](Self::render) call (avoiding a stale hidden
+    /// phase). Focus changes do not require re-creating the input state.
+    pub fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.focused = focused;
+            if focused {
+                self.blink_reset_pending = true;
+            }
+        }
+    }
+
+    /// Builder-style variant of [`set_focused`](Self::set_focused).
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.set_focused(focused);
+        self
     }
 
     /// Current text.
@@ -1048,12 +1152,17 @@ impl TextInputState {
     /// Reset the blink timer (usually called from input events).
     pub fn touch(&mut self, ticks: u64) {
         self.last_activity_tick = ticks;
+        self.blink_reset_pending = false;
     }
 
-    /// Whether the blinking cursor should be visible at `ticks`. The cursor
-    /// starts visible and toggles every `half_period` ticks.
+    /// Whether the cursor should be visible at `ticks`.
+    ///
+    /// Unfocused inputs always return `true` (the muted cursor is static and
+    /// does not blink) as long as the cursor is shown. Focused cursors start
+    /// visible and toggle every `half_period` ticks; a pending focus transition
+    /// resets the phase to visible until the next render.
     pub fn cursor_visible(&self, ticks: u64, half_period: u32) -> bool {
-        if half_period == 0 {
+        if !self.focused || half_period == 0 || self.blink_reset_pending {
             return true;
         }
         let elapsed = ticks.saturating_sub(self.last_activity_tick);
@@ -1344,6 +1453,14 @@ impl TextInputState {
     /// the continuation cell of wide characters); blank cells draw a space
     /// block.
     ///
+    /// When focused (default), the cursor uses [`TextInputOptions::cursor_style`]
+    /// and blinks according to [`TextInputOptions::blink_half_period`]. When
+    /// unfocused, the cursor uses
+    /// [`TextInputOptions::unfocused_cursor_style`] when set, otherwise a muted
+    /// gray style derived from the placeholder/text/background styles, and stays
+    /// statically visible (no blink) as long as
+    /// [`TextInputOptions::show_cursor`] is enabled.
+    ///
     /// Returns cursor position (relative to `rect`) and scroll metrics.
     pub fn render(
         &mut self,
@@ -1360,6 +1477,10 @@ impl TextInputState {
                 scroll_row: self.scroll_row,
                 scroll_col: self.scroll_col,
             };
+        }
+        if self.focused && self.blink_reset_pending {
+            self.last_activity_tick = ticks;
+            self.blink_reset_pending = false;
         }
         let mut field = view.region(rect);
         if let Some(bg) = options.background {
@@ -1423,6 +1544,11 @@ impl TextInputState {
             text_width(&composition)
         };
         field.set_ime_position(cursor_col.saturating_add(comp_w), cursor_row_u16);
+        let cursor_style = if self.focused {
+            options.cursor_style
+        } else {
+            options.resolved_unfocused_cursor_style()
+        };
         if options.show_cursor
             && composition.is_empty()
             && self.cursor_visible(ticks, options.blink_half_period)
@@ -1455,7 +1581,7 @@ impl TextInputState {
                             }
                             let mut buf = [0u8; 4];
                             let glyph = cell.ch.encode_utf8(&mut buf);
-                            field.print(x, cursor_row_u16, glyph, options.cursor_style);
+                            field.print(x, cursor_row_u16, glyph, cursor_style);
                             pos = pos.saturating_add(char_width(cell.ch).max(1));
                         }
                     } else if placeholder_at_cursor {
@@ -1466,19 +1592,19 @@ impl TextInputState {
                             cursor_col,
                             cursor_row_u16,
                             glyph.encode_utf8(&mut buf),
-                            options.cursor_style,
+                            cursor_style,
                         );
                     } else {
                         // Blank cell at line end / empty input: draw a space
                         // block (also clears any stale host cell behind it).
-                        field.print(cursor_col, cursor_row_u16, " ", options.cursor_style);
+                        field.print(cursor_col, cursor_row_u16, " ", cursor_style);
                     }
                 }
                 CursorShape::Bar => {
-                    field.print(cursor_col, cursor_row_u16, "▏", options.cursor_style);
+                    field.print(cursor_col, cursor_row_u16, "▏", cursor_style);
                 }
                 CursorShape::Underline => {
-                    field.print(cursor_col, cursor_row_u16, "▁", options.cursor_style);
+                    field.print(cursor_col, cursor_row_u16, "▁", cursor_style);
                 }
             }
         }
@@ -2283,6 +2409,153 @@ mod tests {
         }
         assert_eq!(narrow.cell(0, 0).ch, 'h');
         assert_eq!(narrow.cell(0, 0).style, cur_style);
+    }
+
+    #[test]
+    fn focus_state_switches_between_blinking_and_static_muted_cursor() {
+        use crate::buffer::Buffer;
+        use crate::color::Color;
+        use crate::rect::Rect;
+        use crate::style::Mods;
+
+        let text_style = Style::new()
+            .fg(Color::rgb(20, 30, 40))
+            .bg(Color::rgb(245, 246, 247));
+        let sel_style = Style::new().fg(Color::rgb(1, 2, 3)).bg(Color::rgb(4, 5, 6));
+        let ph_style = Style::new().fg(Color::rgb(140, 145, 150));
+        let cur_style = Style::new()
+            .fg(Color::rgb(255, 255, 255))
+            .bg(Color::rgb(70, 110, 200));
+        let bg = Style::new().bg(Color::rgb(245, 246, 247));
+        let opts = TextInputOptions::default()
+            .styles(text_style, sel_style, ph_style, cur_style)
+            .background(bg)
+            .blink_half_period(5);
+
+        fn render_cell(
+            input: &mut TextInputState,
+            ticks: u64,
+            opts: &TextInputOptions<'_>,
+        ) -> (char, Style) {
+            let mut buf = Buffer::new(8, 1);
+            {
+                let mut view = buf.view();
+                input.render(&mut view, Rect::new(0, 0, 8, 1), ticks, opts);
+            }
+            let cell = buf.cell(1, 0);
+            (cell.ch, cell.style)
+        }
+
+        // Focused by default: configured cursor style, blinking at half-period.
+        let mut input = TextInputState::with_text("abc");
+        input.select_range(1, 1);
+        assert!(input.is_focused());
+        let (ch, style) = render_cell(&mut input, 0, &opts);
+        assert_eq!(ch, 'b');
+        assert_eq!(style, cur_style);
+        let (ch, style) = render_cell(&mut input, 5, &opts);
+        assert_eq!(ch, 'b');
+        assert_eq!(style, text_style);
+
+        // Unfocused: automatic muted gray block cursor derived from the
+        // placeholder ink + input background, static across blink ticks.
+        input.set_focused(false);
+        assert!(!input.is_focused());
+        assert!(input.cursor_visible(5, 5));
+        let expected_unfocused = Style::new().fg(bg.bg).bg(ph_style.fg);
+        assert_ne!(expected_unfocused, cur_style);
+        for ticks in [0, 5, 25, 500] {
+            let (ch, style) = render_cell(&mut input, ticks, &opts);
+            assert_eq!(ch, 'b');
+            assert_eq!(style, expected_unfocused, "ticks={ticks}");
+            assert_ne!(style, cur_style);
+        }
+
+        // Explicit show_cursor(false) still hides the cursor entirely.
+        let hidden = opts.clone().show_cursor(false);
+        for ticks in [0, 5] {
+            let (ch, style) = render_cell(&mut input, ticks, &hidden);
+            assert_eq!(ch, 'b');
+            assert_eq!(style, text_style);
+        }
+
+        // Optional unfocused cursor override wins over the automatic style.
+        let override_style = Style::new()
+            .fg(Color::rgb(9, 9, 9))
+            .bg(Color::rgb(180, 180, 180));
+        let custom = opts.clone().unfocused_cursor_style(override_style);
+        let (ch, style) = render_cell(&mut input, 5, &custom);
+        assert_eq!(ch, 'b');
+        assert_eq!(style, override_style);
+
+        // Bar/Underline derive a muted ink glyph over the surface background.
+        let bar_opts = opts.clone().cursor_shape(CursorShape::Bar);
+        let (ch, style) = render_cell(&mut input, 5, &bar_opts);
+        assert_eq!(ch, '▏');
+        assert_eq!(style, Style::new().fg(ph_style.fg).bg(bg.bg));
+        assert!(!style.mods.contains(Mods::REVERSED));
+
+        // Text-only fallback (no explicit placeholder ink) dims the text ink
+        // instead of painting a full-strength block.
+        let text_only = opts
+            .clone()
+            .styles(text_style, sel_style, Style::new().dim(), cur_style);
+        let (r, g, b) = text_style.fg.resolve((128, 128, 128));
+        let muted_text = Color::rgb(
+            (r as f32 * 0.55) as u8,
+            (g as f32 * 0.55) as u8,
+            (b as f32 * 0.55) as u8,
+        );
+        assert_ne!(muted_text, text_style.fg);
+        let (_, style) = render_cell(&mut input, 5, &text_only);
+        assert_eq!(style, Style::new().fg(bg.bg).bg(muted_text));
+        let (ch, style) = render_cell(
+            &mut input,
+            5,
+            &text_only.clone().cursor_shape(CursorShape::Underline),
+        );
+        assert_eq!(ch, '▁');
+        assert_eq!(style, Style::new().fg(muted_text).bg(bg.bg));
+
+        // Refocusing resets any stale blink phase: the first focused render is
+        // visible again, then blinks normally from that tick.
+        let mut focus = TextInputState::with_text("abc");
+        focus.select_range(1, 1);
+        let (_, style) = render_cell(&mut focus, 5, &opts);
+        assert_eq!(style, text_style); // hidden stale phase
+        focus.set_focused(false);
+        let (_, style) = render_cell(&mut focus, 5, &opts);
+        assert_eq!(style, expected_unfocused);
+        focus.set_focused(true);
+        assert!(focus.cursor_visible(5, 5));
+        let (_, style) = render_cell(&mut focus, 5, &opts);
+        assert_eq!(style, cur_style, "focus transition resets blink to visible");
+        let (_, style) = render_cell(&mut focus, 10, &opts);
+        assert_eq!(style, text_style, "still blinks after focus reset");
+        let (_, style) = render_cell(&mut focus, 15, &opts);
+        assert_eq!(style, cur_style);
+
+        // Builder defaults/falsy fallback: an unfocused input with default
+        // style options still differs from the focused reversed cursor and
+        // remains visible across blink ticks.
+        let mut plain = TextInputState::new().focused(false);
+        assert!(!plain.is_focused());
+        let plain_opts = TextInputOptions::default().blink_half_period(5);
+        let mut buf = Buffer::new(2, 1);
+        {
+            let mut view = buf.view();
+            plain.render(&mut view, Rect::new(0, 0, 2, 1), 5, &plain_opts);
+        }
+        let unfocused = buf.cell(0, 0).style;
+        assert_eq!(unfocused.bg, Color::rgb(128, 128, 128));
+        assert!(!unfocused.mods.contains(Mods::REVERSED));
+        let mut focused = TextInputState::new();
+        let mut buf = Buffer::new(2, 1);
+        {
+            let mut view = buf.view();
+            focused.render(&mut view, Rect::new(0, 0, 2, 1), 0, &plain_opts);
+        }
+        assert_ne!(unfocused, buf.cell(0, 0).style);
     }
 
     fn mouse_event(

@@ -275,6 +275,7 @@ impl WidgetsApp {
 
     fn apply_focus(&mut self) {
         let focus = self.focus;
+        self.input.set_focused(focus == Focus::Input);
         self.tabs.set_focused(focus == Focus::Tabs);
         self.button_ok.set_focused(focus == Focus::Ok);
         self.button_cancel.set_focused(focus == Focus::Cancel);
@@ -633,11 +634,7 @@ fn draw_ui(app: &mut WidgetsApp, view: &mut View<'_>) {
         st(MUTED).bold()
     };
     view.print(lx, ly + 1, " 输入 ", prompt_style);
-    let cursor_style = if app.focus == Focus::Input {
-        Style::new().fg(INPUT_BG).bg(CYAN).bold()
-    } else {
-        Style::new().fg(BG_TOP).bg(MUTED).bold()
-    };
+    let cursor_style = Style::new().fg(INPUT_BG).bg(CYAN).bold();
     let input_opts = TextInputOptions::default()
         .styles(
             st(TEXT).bold(),

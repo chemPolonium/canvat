@@ -150,7 +150,12 @@
 //! * **Text input state** — [`TextInputState`] for single-line and multi-line
 //!   editing with Unicode clusters (CJK, combining marks, ZWJ sequences),
 //!   selection, copy/cut, cursor movement, IME composition preedit, soft
-//!   wrapping, viewport scrolling, blink timing, mouse selection
+//!   wrapping, viewport scrolling, blink timing, focus state
+//!   ([`TextInputState::set_focused`] / [`TextInputState::is_focused`] /
+//!   builder `focused(bool)`: focused inputs use the configured blinking
+//!   cursor; unfocused inputs automatically draw a static muted/gray cursor,
+//!   overridable with [`TextInputOptions::unfocused_cursor_style`]; explicit
+//!   `show_cursor(false)` hides it), mouse selection
 //!   ([`TextInputState::handle_mouse`], [`TextInputState::last_rect`],
 //!   [`TextInputState::index_at_point`]: click/drag/double-click word
 //!   selection with safe outside clamping) and a render helper
