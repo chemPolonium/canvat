@@ -16,6 +16,15 @@ are allowed and expected between releases.
   cover 40 examples and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
   --all-features` stays clean.
 
+### Changed
+- **Default font height is now 14 logical pixels** (was 16):
+  `WindowConfig::new` / `WindowConfig::font_height` and
+  `RenderOptions::new` / `RenderOptions::font_height` default to `14` logical
+  px at 96 DPI (still scaled by display DPI when DPI-aware). Actual character
+  cell metrics remain derived from the font metrics (integer cell width,
+  `ceil(line_h) + 2` cell height) and can still be overridden per config.
+  Tests now assert the 14 px defaults; rustdoc and README/README.en updated.
+
 ### Fixed
 - **CompletionPopupState mouse wheel scrolls candidates instead of moving
   selection**: `CompletionPopupState::handle_mouse` `ScrollUp` / `ScrollDown`

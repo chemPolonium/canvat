@@ -698,9 +698,10 @@ pub struct WindowConfig {
     pub cols: u16,
     /// Initial number of character rows.
     pub rows: u16,
-    /// Font size in logical pixels at 96 DPI (the cell height is slightly
-    /// larger). When [`WindowConfig::dpi_aware`] is enabled (the default),
-    /// this is scaled by the display DPI; otherwise it is raw device pixels.
+    /// Font size in logical pixels at 96 DPI (default: `14`; the cell height
+    /// is slightly larger). When [`WindowConfig::dpi_aware`] is enabled (the
+    /// default), this is scaled by the display DPI; otherwise it is raw device
+    /// pixels.
     pub font_height: i32,
     /// Preferred primary font family. `None` (default) picks the first
     /// available family from the built-in candidate list: `Sarasa Fixed SC`
@@ -790,7 +791,7 @@ pub struct WindowConfig {
 }
 
 impl WindowConfig {
-    /// Create a configuration with default font height (16 logical px at
+    /// Create a configuration with default font height (14 logical px at
     /// 96 DPI), automatic font selection, DPI awareness enabled and a 100 ms
     /// tick.
     pub fn new(title: impl Into<String>, cols: u16, rows: u16) -> Self {
@@ -798,7 +799,7 @@ impl WindowConfig {
             title: title.into(),
             cols,
             rows,
-            font_height: 16,
+            font_height: 14,
             font_family: None,
             min_cols: 1,
             min_rows: 1,
@@ -929,7 +930,7 @@ impl WindowConfig {
 /// here.
 #[derive(Clone, Debug)]
 pub struct RenderOptions {
-    /// Font size in logical pixels at 96 DPI (default: `16`). The cell size
+    /// Font size in logical pixels at 96 DPI (default: `14`). The cell size
     /// (width × height in pixels) is derived from the font metrics exactly like
     /// the native window backend.
     pub font_height: i32,
@@ -956,11 +957,11 @@ impl Default for RenderOptions {
 }
 
 impl RenderOptions {
-    /// Default options: 16 logical px font at 96 DPI, automatic font selection,
+    /// Default options: 14 logical px font at 96 DPI, automatic font selection,
     /// DPI-aware scaling enabled and the framework default background.
     pub fn new() -> Self {
         Self {
-            font_height: 16,
+            font_height: 14,
             font_family: None,
             dpi: 96,
             dpi_aware: true,
@@ -5873,6 +5874,8 @@ mod tests {
         assert_eq!(cfg.wheel_lines_per_notch, 2.5);
         assert_eq!(cfg.background, crate::Color::rgb(12, 34, 56));
         let defaults = WindowConfig::new("Test", 80, 24);
+        assert_eq!(defaults.font_height, 14);
+        assert_eq!(cfg.font_height, 14);
         assert!(defaults.font_family.is_none());
         assert_eq!((defaults.min_cols, defaults.min_rows), (1, 1));
         assert!(!defaults.borderless);
@@ -6465,6 +6468,11 @@ mod tests {
 
     #[test]
     fn render_options_builder_and_window_config_conversion() {
+        let defaults = RenderOptions::new();
+        assert_eq!(defaults.font_height, 14);
+        assert_eq!(defaults.dpi, 96);
+        assert!(defaults.dpi_aware);
+        assert!(defaults.font_family.is_none());
         let opts = RenderOptions::new()
             .font_height(20)
             .font_family("Consolas")

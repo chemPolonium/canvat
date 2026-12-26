@@ -315,7 +315,7 @@ let mut buf = Buffer::new(64, 18);
     view.print(2, 1, "export me", Style::new().fg(Color::hex(0xE8EEF7)).bold());
 }
 
-let options = RenderOptions::new().font_height(16).background(Color::hex(0x070B12));
+let options = RenderOptions::new().font_height(14).background(Color::hex(0x070B12));
 let image = canvat::render_buffer(&buf, &options)?;      // RGBA Image
 let rgba = canvat::render_buffer_rgba(&buf, &options)?;  // raw RGBA bytes
 // `image` feature:
@@ -323,7 +323,7 @@ let png = canvat::render_buffer_png(&buf, &options)?;    // PNG bytes
 canvat::save_buffer_png(&buf, &options, "export.png")?;  // write file
 ```
 
-- `RenderOptions` 镜像 `WindowConfig` 的字体/DPI 配置：`font_height`（默认 16）、`font_family`、`dpi`（默认 96）、`dpi_aware`（默认开启）、`background`，并提供 `RenderOptions::from_window_config(&cfg)`；
+- `RenderOptions` 镜像 `WindowConfig` 的字体/DPI 配置：`font_height`（默认 14）、`font_family`、`dpi`（默认 96）、`dpi_aware`（默认开启）、`background`，并提供 `RenderOptions::from_window_config(&cfg)`；
 - 图像尺寸为 `buffer.width() × cell_w` 与 `buffer.height() × cell_h`，其中字符格度量按所选字体计算，与原生窗口一致；
 - 渲染顺序与窗口后端一致：单元格背景 → 矢量层 → 字符/半块/盲文 → BigText → 像素文字层 → 边界规则线；输出为不透明 RGBA；
 - `Image::to_rgba` 可随时取得原始 RGBA 字节，`Image::encode_png` / `Image::save_png` 在启用 `image` feature 时编码/写出 PNG；示例见 `examples/export_png.rs`。
@@ -734,7 +734,7 @@ let mut progress = ProgressState::new(100.0);   // 0..=max
     - `background(Color)`：初始窗口清屏/留白背景色（默认 `Color::Reset` 即框架默认背景）；全屏/最大化/整格尺寸与窗口像素不整除时，字符网格之外的剩余区域使用该颜色清屏。可在运行时通过 `Context::set_background_color(color)` 动态更新（例如切换 light/dark 主题），改色会使帧历史失效并强制全量清屏重绘，不会残留旧色黑条；
     - `wheel_lines_per_notch(f32)`：每标准滚轮格（120 delta）发出的滚动步数（默认 `1.0`，限制在 `0.01..=16.0`）；精确式触控板的小 delta 会先累积到整步再发出，余数保留，解决触控板滚动过快的问题。
   - CJK 字形基线与主字体基线对齐。
-- **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 16）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
+- **DPI 感知**：默认开启 Per-Monitor V2（`WindowConfig::dpi_aware = true`）。`font_height`（默认 14）是 96 DPI 下的逻辑像素字号，按显示器 DPI 缩放；跨显示器 DPI 变化时处理 `WM_DPICHANGED` 重建字体与格尺寸。设为 `false` 时使用原始物理像素字号。
 - **整格窗口**：非最大化时客户区始终是 `cols × cell_w` 与 `rows × cell_h` 的整数倍（仅 `BorderlessChrome::Standalone` 额外加 1 行标题栏；`Integrated` 不额外占行），拖拽或程序改尺寸都会吸附到最近整格；最大化/全屏时铺满屏幕并用当前窗口背景色（`WindowConfig::background`，默认框架默认背景；或运行时 `Context::set_background_color(Color)`）填充网格之外的多余边缘像素，改色/尺寸变化触发全量清屏重绘。初始窗口会按主显示器工作区裁剪到能完整容纳的整格数。`WindowPlacement` / `state_path` 保存的仍是应用网格 `cols × rows` 与正常窗口外框位置，独立标题栏模式恢复时自动重新加上其高度；独立标题栏底色随窗口背景色自动派生，运行时切换深浅背景也会重绘。
 - **增量渲染**：`App::draw` 延迟到 `WM_PAINT`，多个事件合并为一帧；渲染目标保留上一帧内容，与上一帧 `Buffer` 差分后将变化区域合并为少量脏矩形局部重绘；无变化帧跳过绘制。首帧、尺寸/DPI 变化、规则变化、遮挡暴露、设备丢失或大部分网格变化时回退全量重绘。
 - **输入与窗口交互**：键盘（`WM_CHAR` / `WM_IME_CHAR` / `WM_UNICHAR` 文本输入支持当前键盘布局、IME 字符与 UTF-16 代理对；虚拟键处理功能键/方向键/控制键）、鼠标按键/移动/拖拽（单元格坐标 + 像素换算的 `x_frac`/`y_frac` 亚格优先级，用于平滑滚动条拖动）、滚轮（`WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL`，高精度小 delta 累积与可配置灵敏度，产生 `MouseKind::{ScrollUp, ScrollDown, ScrollLeft, ScrollRight}` 与 `wheel_x`/`wheel_y`）、剪贴板粘贴（`WM_PASTE` 与 `Ctrl+V` 投递 `Event::Paste(String)`）与复制（`Context::set_clipboard` 写入 `CF_UNICODETEXT`）。**IME 内联组合**：在 `WM_IME_SETCONTEXT` 中隐藏默认组合窗口，处理 `WM_IME_STARTCOMPOSITION` / `WM_IME_COMPOSITION` / `WM_IME_ENDCOMPOSITION`，读取 `GCS_COMPSTR` 投递 `Event::Composition(Some(text))` / `None`，读取 `GCS_RESULTSTR` 转为普通字符事件提交；应用用 `TextInputState::set_composition` + `render` 即可按界面字体内联绘制拼音/原始输入，原生候选列表通过 `ImmSetCompositionWindow` + `ImmSetCandidateWindow` 锚定到 `View::set_ime_position` 上报的光标格（`TextInputState::render` 自动上报组合文本末尾；滚动/折行后仍跟随）。`Context::set_cursor(PointerShape)` 可切换指针形状（Arrow / IBeam / Hand / Crosshair / Wait / ResizeHorizontal / ResizeVertical / ResizeAll / Hidden；后三者映射 `IDC_SIZEWE` / `IDC_SIZENS` / `IDC_SIZEALL`，适用于分栏分隔条、四向 2D/角落把手与表头列宽拖拽），`Context::reset_cursor()` 恢复默认箭头；`Context::set_background_color(Color)` 动态更新窗口清屏/留白背景色（全屏/最大化/非整格客户区网格外余白与 `Color::Reset` 单元格使用该色；改色触发全量重绘，`Color::Reset` 恢复框架默认背景）；`TableState::pointer_shape_at(&layout, x, y)` 在表头列宽拖拽命中区或进行中的列宽拖拽返回 `PointerShape::ResizeHorizontal`，其余返回 `PointerShape::Arrow`，`TableState::apply_pointer_shape(ctx, &layout, x, y)` 可直接写入光标请求，`TableState::cancel_drag()` / `Esc` 取消拖拽；窗口失焦时原生后端自动重置为箭头光标。`Context::set_fullscreen(bool)` 可运行时切换无边框全屏。`Ctrl+C` 作为普通 `KeyEvent` 投递给应用，不强制退出。
