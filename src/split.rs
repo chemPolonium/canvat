@@ -12,6 +12,25 @@
 //! double-click reset, keyboard resizing, and collapsing/expanding. The
 //! application keeps its focus/layout logic and uses [`SplitState::layout`]
 //! for geometry and [`SplitState::render_divider`] for the resize handle.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Rect, SplitState, SplitStyle};
+//!
+//! let mut split = SplitState::horizontal(20)
+//!     .overlay_divider(true)
+//!     .resize_grip(true);
+//! let area = Rect::new(0, 0, 60, 10);
+//! let layout = split.layout(area);
+//! assert_eq!(layout.first.w, 20);
+//! assert!(layout.divider.is_empty());
+//! assert_eq!(layout.first.right(), layout.second.x);
+//!
+//! let mut buf = Buffer::new(60, 10);
+//! let mut view = buf.view();
+//! split.render_divider(&mut view, &layout, &SplitStyle::default());
+//! ```
 
 use crate::app::{
     Key, MouseButton, MouseEvent, MouseKind, PointerShape, ResizeAxes, pointer_shape,

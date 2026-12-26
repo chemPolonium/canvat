@@ -4,6 +4,25 @@
 //! region of `W × H` cells a vector resolution of `2W × 4H` dots. A
 //! [`BrailleCanvas`] collects dot primitives and is then rendered into a
 //! [`View`] region as ordinary cells, one foreground color per pass.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{BrailleCanvas, Buffer, Color, Rect, Style};
+//!
+//! let mut canvas = BrailleCanvas::new(4, 2); // 8 x 8 braille dots
+//! canvas.line(0, 0, 7, 3);
+//! canvas.rect(0, 0, 8, 4);
+//!
+//! let mut buf = Buffer::new(4, 2);
+//! let mut view = buf.view();
+//! canvas.render(
+//!     &mut view,
+//!     Rect::new(0, 0, 4, 2),
+//!     Style::new().fg(Color::hex(0x5AD2FF)),
+//! );
+//! assert_ne!(buf.cell(0, 0).ch, ' ');
+//! ```
 
 use std::cmp::Ordering;
 

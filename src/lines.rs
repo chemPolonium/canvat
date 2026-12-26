@@ -17,6 +17,26 @@
 //!
 //! Rules are stored in the [`Buffer`](crate::Buffer) rule layer and rendered
 //! as thin pixel lines between cells by the native window backend.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Color, Line, Rect};
+//!
+//! let mut buf = Buffer::new(14, 5);
+//! let mut view = buf.view();
+//! let table = Rect::new(1, 1, 10, 2);
+//! view.grid(
+//!     table,
+//!     &[0, 5, 10],
+//!     &[0, 1, 2],
+//!     Line::thin(Color::hex(0x2E3A50)),
+//! );
+//! assert!(buf.horizontal_rule(2, 1).is_some());
+//! assert!(buf.vertical_rule(1, 2).is_some());
+//! // Rules live on boundaries, so the cell itself stays blank.
+//! assert_eq!(buf.cell(1, 1).ch, ' ');
+//! ```
 
 use crate::buffer::View;
 use crate::color::Color;

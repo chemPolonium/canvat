@@ -9,6 +9,27 @@
 //! focus cycling with Tab/Shift+Tab/arrows/Home/End, Enter/Space activation,
 //! Esc dismissal, outside-press dismissal, wrapped message text and
 //! danger-styled buttons.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, ConfirmDialog, DialogOutcome, DialogStyle, Key, KeyEvent, Rect};
+//!
+//! let mut dialog = ConfirmDialog::new("Delete file?", "This cannot be undone.")
+//!     .buttons(["Delete", "Cancel"])
+//!     .danger(0);
+//! let bounds = Rect::new(0, 0, 50, 16);
+//! let size = dialog.size(bounds);
+//! let rect = Rect::new(10, 2, size.0, size.1);
+//!
+//! let mut buf = Buffer::new(50, 16);
+//! let mut view = buf.view();
+//! let layout = dialog.render(&mut view, rect, &DialogStyle::default());
+//! assert_eq!(layout.buttons.len(), 2);
+//!
+//! let enter = KeyEvent { key: Key::Enter, ctrl: false, alt: false, shift: false };
+//! assert_eq!(dialog.handle_key(enter), DialogOutcome::Selected(0));
+//! ```
 
 use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};

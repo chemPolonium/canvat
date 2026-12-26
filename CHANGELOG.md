@@ -5,6 +5,17 @@ are allowed and expected between releases.
 
 ## Unreleased
 
+### Documentation
+- Expanded rustdoc coverage with a new crate-level "Core concepts", "Module
+  map" and "Testing & off-screen rendering" guide, added runnable examples to
+  the remaining main modules (`rect`, `color`, `style`, `lines`, `text`,
+  `braille`, `dialog`, `split`, `tooltip`, `menu`) and key public types
+  (`ScrollbarStyle`, `ThemePalette::scrollbar_style`,
+  `CompletionPopupState` including mouse-wheel scrolling semantics,
+  `TextInputState`, `TextInputOptions::unfocused_cursor_style`). Doctests now
+  cover 40 examples and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+  --all-features` stays clean.
+
 ### Fixed
 - **CompletionPopupState mouse wheel scrolls candidates instead of moving
   selection**: `CompletionPopupState::handle_mouse` `ScrollUp` / `ScrollDown`

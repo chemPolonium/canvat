@@ -374,6 +374,20 @@ impl ThemePalette {
     /// around the whole lane. Lane cells are cleared to the track color by
     /// [`ScrollbarStyle`]'s draw methods; the border is purely visual and does
     /// not affect hit/drag geometry.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use canvat::{Fill, Theme};
+    ///
+    /// for theme in [Theme::dark(), Theme::orange(), Theme::roxy()] {
+    ///     let p = theme.palette;
+    ///     let style = theme.scrollbar_style();
+    ///     assert_eq!(style.track, Fill::new(p.background));
+    ///     assert_eq!(style.thumb, Fill::new(p.scrollbar_thumb).alpha(0.40));
+    ///     assert_eq!(style.border, Some(Fill::new(p.border)));
+    /// }
+    /// ```
     pub const fn scrollbar_style(&self) -> ScrollbarStyle {
         ScrollbarStyle::new(
             Fill::new(self.background),

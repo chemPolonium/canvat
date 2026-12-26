@@ -1,4 +1,23 @@
 //! Text attributes and cell styles.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Color, Mods, Style};
+//!
+//! let mut buf = Buffer::new(10, 1);
+//! let mut view = buf.view();
+//! view.print(
+//!     0,
+//!     0,
+//!     "ok",
+//!     Style::new().fg(Color::hex(0x3DD68C)).bold().underline(),
+//! );
+//! let cell = buf.cell(0, 0);
+//! assert_eq!(cell.ch, 'o');
+//! assert!(cell.style.mods.contains(Mods::BOLD));
+//! assert!(cell.style.mods.contains(Mods::UNDERLINE));
+//! ```
 
 use std::ops::BitOr;
 

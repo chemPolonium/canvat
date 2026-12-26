@@ -8,6 +8,32 @@
 //! active title; [`CommandPaletteState`] combines a query [`TextInputState`]
 //! with a filtered command list. Popups are positioned with
 //! [`MenuState::layout`] and drawn inside overlay layers.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, MenuItem, MenuState, PopupPlacement, PopupStyle, Rect};
+//!
+//! let mut menu = MenuState::new(vec![
+//!     MenuItem::action("Open"),
+//!     MenuItem::separator(),
+//!     MenuItem::action("Close").danger(),
+//! ]);
+//! let bounds = Rect::new(0, 0, 40, 10);
+//! let rect = menu.layout(
+//!     Rect::new(2, 1, 1, 1),
+//!     bounds,
+//!     20,
+//!     6,
+//!     PopupPlacement::Below,
+//!     0,
+//! );
+//! assert!(!rect.is_empty());
+//!
+//! let mut buf = Buffer::new(40, 10);
+//! let mut view = buf.view();
+//! menu.render(&mut view, rect, &PopupStyle::default());
+//! ```
 
 use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
 use crate::buffer::{View, text_width};

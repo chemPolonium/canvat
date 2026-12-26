@@ -433,6 +433,17 @@ impl<'a> TextInputOptions<'a> {
     /// Set a custom style for the cursor while the input is unfocused.
     /// Without an override, unfocused cursors derive a muted/gray static style
     /// from the placeholder, text and background styles.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use canvat::{Color, Style, TextInputOptions};
+    ///
+    /// let opts = TextInputOptions::default().unfocused_cursor_style(
+    ///     Style::new().fg(Color::hex(0xF4F6FB)).bg(Color::hex(0x8A93A6)),
+    /// );
+    /// assert!(opts.unfocused_cursor_style.is_some());
+    /// ```
     pub const fn unfocused_cursor_style(mut self, style: Style) -> Self {
         self.unfocused_cursor_style = Some(style);
         self
@@ -541,6 +552,32 @@ struct HitPoint {
 }
 
 /// Editable text input state.
+///
+/// # Example
+///
+/// ```
+/// use canvat::{Buffer, Color, Rect, Style, TextInputOptions, TextInputState};
+///
+/// let mut active = TextInputState::new(); // focused by default
+/// let mut inactive = TextInputState::new().focused(false);
+/// active.insert("EngineSpeed");
+/// inactive.insert("VehicleSpeed");
+///
+/// let opts = TextInputOptions::default()
+///     .styles(
+///         Style::new().fg(Color::hex(0x1B2233)),
+///         Style::new().reversed(),
+///         Style::new().fg(Color::hex(0x8A93A6)),
+///         Style::new().fg(Color::hex(0xFFFFFF)).bg(Color::hex(0x5D6BA8)),
+///     )
+///     .background(Style::new().bg(Color::hex(0xF4F6FB)));
+/// let mut buf = Buffer::new(24, 2);
+/// let mut view = buf.view();
+/// active.render(&mut view, Rect::new(0, 0, 16, 1), 0, &opts);
+/// inactive.render(&mut view, Rect::new(0, 1, 16, 1), 0, &opts);
+/// assert!(active.is_focused());
+/// assert!(!inactive.is_focused());
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextInputState {
     text: String,

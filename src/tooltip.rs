@@ -6,6 +6,29 @@
 //! tooltip using [`TooltipState::render`]. Tooltip placement, edge
 //! flipping/clamping and outside-click/Esc dismissal are handled by
 //! [`OverlaySpec::tooltip`] / [`OverlayPolicy::tooltip`].
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, LayerStack, Rect, TooltipState, TooltipStyle};
+//!
+//! let bounds = Rect::new(0, 0, 40, 10);
+//! let mut stack = LayerStack::<()>::new();
+//! let mut tip = TooltipState::new().delay_ticks(2).max_width(14);
+//! assert!(tip.hover(1, Rect::new(2, 2, 4, 1), "A helpful tooltip", 10));
+//! assert!(!tip.sync(11, bounds, &mut stack)); // still inside the delay
+//! assert!(tip.sync(12, bounds, &mut stack)); // now visible
+//! assert!(tip.is_visible());
+//! assert!(tip.layer().and_then(|id| stack.get(id)).is_some());
+//!
+//! let mut buf = Buffer::new(40, 10);
+//! let mut view = buf.view();
+//! tip.render(&mut view, &TooltipStyle::default());
+//!
+//! assert!(tip.clear());
+//! assert!(tip.sync(13, bounds, &mut stack));
+//! assert!(!tip.is_visible());
+//! ```
 
 use crate::buffer::{View, text_width};
 use crate::lines::Line;

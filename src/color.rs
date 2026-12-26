@@ -1,6 +1,21 @@
 //! Colors. `Reset` means "the window default"; inside drawing
 //! operations that overlay existing cells, `Reset` inherits the cell's
 //! existing foreground / background color.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Color, Rect, Style};
+//!
+//! let mut buf = Buffer::new(8, 1);
+//! let mut view = buf.view();
+//! view.fill_char(
+//!     Rect::new(0, 0, 8, 1),
+//!     ' ',
+//!     Style::new().fg(Color::hex(0xFFC857)).bg(Color::rgb(10, 20, 30)),
+//! );
+//! assert_eq!(buf.cell(0, 0).style.bg, Color::rgb(10, 20, 30));
+//! ```
 
 /// A character cell color.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]

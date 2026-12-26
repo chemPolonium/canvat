@@ -152,6 +152,43 @@ impl CompletionPopupLayout {
 /// navigation and drawing. Mouse-wheel events scroll the visible candidate
 /// window independently of the selected index; keyboard/hover/click selection
 /// keeps the selected item visible.
+///
+/// # Example
+///
+/// ```
+/// use canvat::{
+///     CompletionItem, CompletionOutcome, CompletionPopupState, MouseEvent, MouseKind, Rect,
+/// };
+///
+/// let items = (0..10)
+///     .map(|i| CompletionItem::new(format!("item{i}"), format!("insert{i}")))
+///     .collect();
+/// let mut popup = CompletionPopupState::with_items(items).with_max_rows(3);
+/// let anchor = Rect::new(2, 1, 1, 1);
+/// let bounds = Rect::new(0, 0, 40, 12);
+/// let rect = popup.popup_rect(anchor, bounds).unwrap();
+///
+/// // Wheel over the popup scrolls the candidate window by 3 rows; selection stays put.
+/// let wheel = MouseEvent {
+///     x: rect.x + 1,
+///     y: rect.y + 1,
+///     x_frac: 0,
+///     y_frac: 0,
+///     kind: MouseKind::ScrollDown,
+///     clicks: 0,
+///     ctrl: false,
+///     alt: false,
+///     shift: false,
+///     wheel_x: 0,
+///     wheel_y: 0,
+/// };
+/// assert_eq!(
+///     popup.handle_mouse(anchor, bounds, wheel),
+///     CompletionOutcome::Changed
+/// );
+/// assert_eq!(popup.selected(), 0);
+/// assert_eq!(popup.scroll_offset(), 3);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionPopupState {
     items: Vec<CompletionItem>,

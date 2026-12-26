@@ -1,5 +1,19 @@
 //! Grid rectangles and a tiny flex layout solver. All coordinates are in
 //! character cells; there are no pixels anywhere in the core.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Constraint, Rect, layout_h};
+//!
+//! let area = Rect::new(0, 0, 80, 24);
+//! assert!(area.contains(79, 23));
+//! assert_eq!(area.inset(1).right(), 79);
+//!
+//! let cols = layout_h(area, &[Constraint::Length(20), Constraint::Fill(1)], 1);
+//! assert_eq!(cols[0].w, 20);
+//! assert_eq!(cols[1].w, 59); // 80 - 20 - 1 gap
+//! ```
 
 use std::cmp::{max, min};
 

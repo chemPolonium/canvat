@@ -233,6 +233,63 @@
 //! [`attach_parent_console`] at startup; [`run_window`] also closes a console
 //! window owned solely by the process so it does not pop up over the GUI.
 //!
+//! ## Core concepts
+//!
+//! canvat follows a **state + render helper** model: the library owns editing,
+//! scrolling, selection, focus and geometry state plus plain rendering helpers,
+//! while the application owns layout, focus routing and the frame loop. There
+//! is no retained widget tree and no hidden global state.
+//!
+//! * **Cells, buffers and views** — a [`Buffer`] is the screen (a grid of
+//!   [`Cell`]s with style, rules, vectors, big text, text layers and images);
+//!   a [`View`] is a clipped window into it. All coordinates and sizes are
+//!   character cells, never pixels. See [`buffer`].
+//! * **Text and wrapping** — [`View::print`] handles overlay styles and wide
+//!   CJK glyphs; [`View::print_wrapped`] and [`wrap_text`] wrap CJK/Latin text
+//!   with kinsoku rules, [`TextSpan`] and ellipsis limits. See [`text`].
+//! * **Boundaries vs cells** — grid rules ([`View::hline`], [`View::vline`],
+//!   [`View::outline`], [`View::grid`]) live on cell boundaries and never
+//!   consume a character cell. See [`lines`].
+//! * **Vectors and rich layers** — [`View::vector`] creates real pixel-vector
+//!   layers (paths, lines, circles, fills/strokes) anchored to cells;
+//!   [`View::big_text`] and [`View::vector_text`] add pixel-rendered text
+//!   layers without touching the grid. See [`vector`], [`big_text`],
+//!   [`text_layer`].
+//! * **Stateful widgets** — controls, lists, tables, trees, split panes,
+//!   menus, overlays, text inputs and fields each expose `handle_key` /
+//!   `handle_mouse` / `render`-style methods. See [`widgets`], [`controls`],
+//!   [`menu`], [`table`], [`tree`], [`split`], [`overlay`], [`tooltip`],
+//!   [`dialog`], [`input`], [`field`], [`completion`] and [`editor`].
+//! * **Themes** — [`Theme::dark`], [`Theme::orange`] and [`Theme::roxy`]
+//!   bundle matching control/table/tree/dialog/tooltip/field/popup/markdown
+//!   styles and expose raw [`ThemePalette`] tokens, editor derivations and
+//!   [`Theme::scrollbar_style`] for custom-drawn chrome. See [`theme`].
+//! * **Runtime** — implement [`App`] and run [`run_window_with`] on Windows
+//!   (feature `window`), or use the same buffer/state APIs headlessly. See
+//!   [`app`] and [`window`].
+//!
+//! ## Module map
+//!
+//! * **Drawing & data**: [`buffer`], [`text`], [`lines`], [`vector`],
+//!   [`big_text`], [`text_layer`], [`image`], [`braille`], [`bar`],
+//!   [`scrollbar`], [`markdown`]
+//! * **Widgets & interaction**: [`widgets`], [`controls`], [`menu`],
+//!   [`split`], [`overlay`], [`tooltip`], [`dialog`], [`table`], [`tree`],
+//!   [`input`], [`field`], [`completion`], [`editor`]
+//! * **Styling & theme**: [`theme`], [`style`], [`color`], [`rect`]
+//! * **Runtime & platform**: [`app`], [`window`] (feature `window`),
+//!   [`error`]
+//!
+//! ## Testing & off-screen rendering
+//!
+//! State and render helpers write into a [`Buffer`] through a [`View`], so
+//! behavior can be asserted directly on [`Buffer::cell`] values, boundary rules
+//! ([`Buffer::horizontal_rule`] / [`Buffer::vertical_rule`]) and vector layers
+//! ([`Buffer::vectors`]). With the `window` feature, [`render_buffer`] and
+//! [`RenderOptions`] run the same Direct2D + DirectWrite drawing path
+//! off-screen (and [`save_buffer_png`] with `image`) for snapshots and visual
+//! regression checks without opening a window.
+//!
 //! ## Quick start
 //!
 //! ```

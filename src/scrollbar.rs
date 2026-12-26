@@ -59,6 +59,30 @@ use crate::vector::{Fill, Stroke};
 /// Drawing delegates to [`BarStyle`] / [`BarOrientation`]; use [`BarStyle`]
 /// directly for progress meters, multi-segment bars, or slim tracks with
 /// `inset` / `end_padding`.
+///
+/// # Example
+///
+/// ```
+/// use canvat::{Buffer, Fill, Rect, ScrollbarStyle, Theme, Color};
+///
+/// // Themed style: opaque page-background track, faint 40% thumb, theme border.
+/// let style = Theme::roxy().scrollbar_style();
+/// assert_eq!(style.thumb.alpha, 0.40);
+/// assert!(style.border.is_some());
+///
+/// // Or build a custom style (no border by default; add one with `with_border`).
+/// let custom = ScrollbarStyle::new(
+///     Fill::new(Color::hex(0xF4F6FB)),
+///     Fill::new(Color::hex(0x5D6BA8)).alpha(0.40),
+/// )
+/// .with_border(Fill::new(Color::hex(0xB9C3D6)));
+///
+/// let mut buf = Buffer::new(10, 4);
+/// let mut view = buf.view();
+/// style.draw_vertical(&mut view, Rect::new(9, 0, 1, 4), 0.5, 2.0);
+/// custom.draw_horizontal(&mut view, Rect::new(0, 3, 9, 1), 1.0, 4.0);
+/// assert_eq!(buf.vectors().len(), 2);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarStyle {
     /// Track rectangle fill (normally the theme page background).

@@ -6,6 +6,28 @@
 //! CJK line-break prohibition rules (kinsoku) are applied, tabs expand to
 //! configurable tab stops, combining marks / ZWJ sequences stay attached to
 //! their base character, and `\n` forces a line break.
+//!
+//! # Example
+//!
+//! ```
+//! use canvat::{Buffer, Style, WrapOptions, text_width, wrap_text};
+//!
+//! let lines = wrap_text("Hello 世界, wrapping test", 10);
+//! assert!(!lines.is_empty());
+//! assert!(lines.iter().all(|line| text_width(line) <= 10));
+//!
+//! let mut buf = Buffer::new(12, 3);
+//! let mut view = buf.view();
+//! let rows = view.print_wrapped(
+//!     0,
+//!     0,
+//!     10,
+//!     "one two three four",
+//!     Style::new(),
+//!     WrapOptions::new().max_lines(2),
+//! );
+//! assert!(rows <= 2);
+//! ```
 
 use crate::buffer::{View, char_width, text_width};
 use crate::style::Style;
