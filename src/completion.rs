@@ -5,7 +5,10 @@
 //! [`TextInputState`](crate::TextInputState), a command palette or a custom
 //! Signal Picker). The caller owns filtering and decides when to open/update
 //! the popup; the state owns the selected item, scroll window, visible
-//! candidate window, rendering and keyboard/mouse navigation.
+//! candidate window, rendering and keyboard/mouse navigation. Mouse wheel
+//! over the popup scrolls the visible candidate window by 3 rows without
+//! changing the selected index; keyboard/hover/click selection keeps the
+//! selected item visible.
 //!
 //! ```no_run
 //! use canvat::{
@@ -146,7 +149,9 @@ impl CompletionPopupLayout {
 ///
 /// Callers provide candidates and control when the list opens or is updated;
 /// the state tracks the selected index, scroll window, keyboard/mouse
-/// navigation and drawing.
+/// navigation and drawing. Mouse-wheel events scroll the visible candidate
+/// window independently of the selected index; keyboard/hover/click selection
+/// keeps the selected item visible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionPopupState {
     items: Vec<CompletionItem>,
@@ -154,6 +159,11 @@ pub struct CompletionPopupState {
     scroll: usize,
     max_rows: u16,
     open: bool,
+    /// True after mouse-wheel scrolling moved the visible window independently
+    /// of the selected item; layout then honors `scroll` instead of snapping
+    /// the selected item back into view. Any selection/keyboard/click/hover
+    /// navigation clears it and keeps the selected item visible again.
+    scroll_detached: bool,
 }
 
 impl Default for CompletionPopupState {
@@ -164,6 +174,7 @@ impl Default for CompletionPopupState {
             scroll: 0,
             max_rows: COMPLETION_MAX_ROWS,
             open: false,
+            scroll_detached: false,
         }
     }
 }
@@ -188,6 +199,7 @@ impl CompletionPopupState {
         self.items = items;
         self.selected = 0;
         self.scroll = 0;
+        self.scroll_detached = false;
         self.open = !self.items.is_empty();
         self.ensure_selected_visible_with(self.visible_capacity());
     }
@@ -200,6 +212,7 @@ impl CompletionPopupState {
             self.open = false;
             self.selected = 0;
             self.scroll = 0;
+            self.scroll_detached = false;
             return;
         }
         self.selected = self.selected.min(self.items.len() - 1);
@@ -244,6 +257,10 @@ impl CompletionPopupState {
     }
 
     /// First visible candidate index for the configured row capacity.
+    ///
+    /// Mouse-wheel scrolling can detach this window from the selected index;
+    /// keyboard, hover, click and programmatic selection keeps the selected
+    /// candidate visible again.
     pub fn scroll_offset(&self) -> usize {
         self.scroll
     }
@@ -286,6 +303,9 @@ impl CompletionPopupState {
     /// The popup is placed below the anchor when it fits, otherwise above;
     /// horizontally it starts at the anchor and flips/clamps inside bounds.
     /// Width adapts to the widest label + detail and is clamped to bounds.
+    /// After mouse-wheel scrolling the visible window honors the scrolled
+    /// offset independently of the selection; otherwise the window keeps the
+    /// selected candidate visible.
     pub fn layout(&self, anchor: Rect, bounds: Rect) -> Option<CompletionPopupLayout> {
         if !self.is_open() || bounds.is_empty() {
             return None;
@@ -335,13 +355,19 @@ impl CompletionPopupState {
         let rect = Rect::new(x, y, width, height);
         let visible_rows = height as usize;
         let max_start = self.items.len().saturating_sub(visible_rows);
-        let mut first = self.scroll.min(max_start);
-        if self.selected < first {
-            first = self.selected;
-        } else if self.selected >= first.saturating_add(visible_rows) {
-            first = self.selected + 1 - visible_rows;
-        }
-        let first_visible = first.min(max_start);
+        let first_visible = if self.scroll_detached {
+            // Mouse wheel scrolls the visible candidate window independently
+            // of the selected index; honor it verbatim (clamped to the list).
+            self.scroll.min(max_start)
+        } else {
+            let mut first = self.scroll.min(max_start);
+            if self.selected < first {
+                first = self.selected;
+            } else if self.selected >= first.saturating_add(visible_rows) {
+                first = self.selected + 1 - visible_rows;
+            }
+            first.min(max_start)
+        };
         Some(CompletionPopupLayout {
             rect,
             first_visible,
@@ -470,8 +496,11 @@ impl CompletionPopupState {
     /// * `Move` (and left `Drag`) over a row hovers/selects it.
     /// * `Down(Left)` on a row selects/completes it and closes, returning
     ///   `Accept(index)`.
-    /// * `ScrollUp` / `ScrollDown` over the popup moves selection by 3 rows
-    ///   and keeps it visible.
+    /// * `ScrollUp` / `ScrollDown` over the popup scrolls the visible candidate
+    ///   window by 3 rows (`WHEEL_STEP`, clamped to `0..=len - visible_rows`)
+    ///   without changing the selected index; the selected item may temporarily
+    ///   move outside the visible window until keyboard/hover/click selection
+    ///   brings it back into view.
     ///
     /// Events outside the popup return `Ignored` so the caller can dismiss or
     /// handle them.
@@ -518,7 +547,10 @@ impl CompletionPopupState {
                 } else {
                     WHEEL_STEP as i64
                 };
-                self.move_selected_by(delta, rows);
+                let max_start = self.items.len().saturating_sub(rows) as i64;
+                let next = (layout.first_visible as i64 + delta).clamp(0, max_start) as usize;
+                self.scroll = next;
+                self.scroll_detached = true;
                 CompletionOutcome::Changed
             }
             _ => CompletionOutcome::Ignored,
@@ -562,8 +594,10 @@ impl CompletionPopupState {
         if self.items.is_empty() {
             self.selected = 0;
             self.scroll = 0;
+            self.scroll_detached = false;
             return;
         }
+        self.scroll_detached = false;
         let rows = visible_rows.max(1).min(self.items.len());
         self.selected = self.selected.min(self.items.len() - 1);
         if self.selected < self.scroll {
@@ -851,6 +885,114 @@ mod tests {
     }
 
     #[test]
+    fn wheel_scrolls_candidate_list_clamps_and_keeps_selection() {
+        let bounds = Rect::new(0, 0, 30, 12);
+        let anchor = Rect::new(2, 1, 1, 1);
+        let mut popup = CompletionPopupState::with_items(items(10)).with_max_rows(3);
+        let layout = popup.layout(anchor, bounds).unwrap();
+        let (x, y) = (layout.rect.x + 1, layout.rect.y + 1);
+
+        // Up at the top clamps to 0 and leaves selection unchanged.
+        assert_eq!(
+            popup.handle_mouse(anchor, bounds, mouse(x, y, MouseKind::ScrollUp)),
+            CompletionOutcome::Changed
+        );
+        assert_eq!(popup.selected(), 0);
+        assert_eq!(popup.scroll_offset(), 0);
+
+        // Down scrolls by WHEEL_STEP=3: 3 -> 6 -> 7 (10 - 3 visible rows),
+        // then clamps at 7. Selection stays on 0 even when scrolled off-screen.
+        for expected in [3, 6, 7, 7] {
+            assert_eq!(
+                popup.handle_mouse(anchor, bounds, mouse(x, y, MouseKind::ScrollDown)),
+                CompletionOutcome::Changed
+            );
+            assert_eq!(popup.selected(), 0);
+            assert_eq!(popup.scroll_offset(), expected);
+            assert_eq!(
+                popup.layout(anchor, bounds).unwrap().first_visible,
+                expected
+            );
+        }
+
+        // Rendering honors the wheel-scrolled window and does not snap back
+        // to the selected item; the first visible row is item07.
+        let style = CompletionPopupStyle::default();
+        let mut buf = Buffer::new(30, 12);
+        let rendered = {
+            let mut view = buf.view();
+            popup
+                .render(&mut view, anchor, bounds, &style)
+                .expect("popup renders")
+        };
+        assert_eq!(rendered.first_visible, 7);
+        assert_eq!(popup.scroll_offset(), 7);
+        assert_eq!(popup.selected(), 0);
+        let first_label: String = (rendered.rect.x + 1..rendered.rect.x + 7)
+            .map(|x| buf.cell(x, rendered.rect.y).ch)
+            .collect();
+        assert_eq!(first_label, "item07");
+
+        // Hovering a row in the scrolled window selects that visible candidate.
+        let hover = mouse(rendered.rect.x + 1, rendered.rect.y, MouseKind::Move);
+        assert_eq!(
+            popup.handle_mouse(anchor, bounds, hover),
+            CompletionOutcome::Changed
+        );
+        assert_eq!(popup.selected(), 7);
+        assert_eq!(popup.scroll_offset(), 7);
+
+        // Wheel up steps back by 3 (7 -> 4 -> 1 -> 0) and clamps at 0.
+        for expected in [4, 1, 0, 0] {
+            assert_eq!(
+                popup.handle_mouse(anchor, bounds, mouse(x, y, MouseKind::ScrollUp)),
+                CompletionOutcome::Changed
+            );
+            assert_eq!(popup.selected(), 7);
+            assert_eq!(popup.scroll_offset(), expected);
+        }
+
+        // Keyboard navigation snaps the window back to keep selection visible.
+        let mut keyboard = CompletionPopupState::with_items(items(10)).with_max_rows(3);
+        let layout = keyboard.layout(anchor, bounds).unwrap();
+        assert_eq!(
+            keyboard.handle_mouse(
+                anchor,
+                bounds,
+                mouse(layout.rect.x + 1, layout.rect.y, MouseKind::ScrollDown),
+            ),
+            CompletionOutcome::Changed
+        );
+        assert_eq!(keyboard.selected(), 0);
+        assert_eq!(keyboard.scroll_offset(), 3);
+        assert_eq!(
+            keyboard.handle_key(key(Key::Down)),
+            CompletionOutcome::Changed
+        );
+        assert_eq!(keyboard.selected(), 1);
+        assert_eq!(keyboard.scroll_offset(), 1);
+        let layout = keyboard.layout(anchor, bounds).unwrap();
+        assert_eq!(layout.first_visible, 1);
+        assert!(layout.first_visible <= keyboard.selected());
+        assert!(keyboard.selected() < layout.first_visible + layout.visible_rows as usize);
+
+        // Lists shorter than the visible window clamp at offset 0.
+        let mut short = CompletionPopupState::with_items(items(2)).with_max_rows(8);
+        let layout = short.layout(anchor, bounds).unwrap();
+        assert_eq!(layout.visible_rows, 2);
+        assert_eq!(
+            short.handle_mouse(
+                anchor,
+                bounds,
+                mouse(layout.rect.x + 1, layout.rect.y, MouseKind::ScrollDown),
+            ),
+            CompletionOutcome::Changed
+        );
+        assert_eq!(short.selected(), 0);
+        assert_eq!(short.scroll_offset(), 0);
+    }
+
+    #[test]
     fn mouse_hover_click_wheel_and_hit_testing() {
         let bounds = Rect::new(0, 0, 30, 12);
         let anchor = Rect::new(2, 1, 1, 1);
@@ -882,22 +1024,27 @@ mod tests {
             CompletionOutcome::Ignored
         );
 
-        // Wheel scrolls selection by 3 and keeps it visible.
+        // Wheel scrolls the visible candidate window by 3 rows without
+        // changing the selected index.
         let over = (layout.rect.x + 1, layout.rect.y + 1);
         let down = mouse(over.0, over.1, MouseKind::ScrollDown);
         assert_eq!(
             popup.handle_mouse(anchor, bounds, down),
             CompletionOutcome::Changed
         );
-        assert_eq!(popup.selected(), 4);
-        assert_eq!(popup.scroll_offset(), 2);
+        assert_eq!(popup.selected(), 1);
+        assert_eq!(popup.scroll_offset(), 3);
+        let scrolled = popup.layout(anchor, bounds).unwrap();
+        assert_eq!(scrolled.first_visible, 3);
+        assert_eq!(scrolled.item_index_at(over.0, over.1), Some(4));
         let up = mouse(over.0, over.1, MouseKind::ScrollUp);
         assert_eq!(
             popup.handle_mouse(anchor, bounds, up),
             CompletionOutcome::Changed
         );
         assert_eq!(popup.selected(), 1);
-        assert_eq!(popup.scroll_offset(), 1);
+        assert_eq!(popup.scroll_offset(), 0);
+        assert_eq!(popup.layout(anchor, bounds).unwrap().first_visible, 0);
 
         // Wheel outside the popup is ignored.
         let outside = mouse(29, 11, MouseKind::ScrollDown);
@@ -906,6 +1053,7 @@ mod tests {
             CompletionOutcome::Ignored
         );
         assert_eq!(popup.selected(), 1);
+        assert_eq!(popup.scroll_offset(), 0);
 
         // Left click accepts the clicked row and closes.
         let click = mouse(
@@ -915,7 +1063,7 @@ mod tests {
         );
         assert_eq!(
             popup.handle_mouse(anchor, bounds, click),
-            CompletionOutcome::Accept(3) // first_visible is 1 after wheel-up
+            CompletionOutcome::Accept(2)
         );
         assert!(!popup.is_open());
         assert_eq!(

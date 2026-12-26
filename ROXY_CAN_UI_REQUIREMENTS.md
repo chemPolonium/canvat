@@ -51,6 +51,13 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-26：CompletionPopupState 滚轮改为滚动候选列表（基于 v0.13.0）
+
+- 问题：补全弹层中键滚轮原本移动选中项（每次 3 行），用户期望滚轮滚动候选列表而不是移动选择。
+- 修复：`CompletionPopupState::handle_mouse` 的 `ScrollUp` / `ScrollDown`（鼠标位于弹层内）现在把可见候选窗口按 `WHEEL_STEP = 3` 行滚动，偏移夹取到 `0..=items.len() - visible_rows`，`selected()` 选中索引保持不变。
+- 为避免 `layout()`/`render()` 自动把选中项拉回视口而抵消滚轮滚动，新增内部 `scroll_detached` 标志：滚轮后窗口按 `scroll_offset` 独立显示（选中项可暂时在窗口外）；键盘 Up/Down/PageUp/PageDown、hover/点击/`select()`/`set_items`/`set_max_rows`/`open` 等选择或容量变化会清除该标志并恢复"保持选中项可见"。弹层外滚轮仍返回 `Ignored`，弹层内滚轮仍返回 `Changed`（边界夹取时也消费事件）。
+- 测试：断言滚轮后 `selected()` 不变、`scroll_offset()` 3/6/7 夹取与回滚 4/1/0、`layout.first_visible` 与渲染首行 `item07` 随滚动窗口变化、滚动后 hover 选中当前可见项、键盘导航重新拉回选中项、短列表（项数 ≤ 可见行）夹取到 0；更新 README/CHANGELOG/ROXY 与 rustdoc。
+
 ## 2026-12-26：TextInputState 焦点状态与失焦静态灰色光标（基于 v0.12.0）
 
 - 问题：roxy-can 的 Graphic/Panel 双 filter 输入框都画相同闪烁光标，无法分辨当前活动输入。
@@ -160,8 +167,9 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   移动并自动滚动保持选中项可见，`Enter/Tab` 返回 `Accept(index)` 并关闭，`Esc`
   返回 `Close` 并关闭，其他键/带 Ctrl/Alt 返回 `Ignored`。
 - 鼠标：`handle_mouse(anchor, bounds, MouseEvent) -> CompletionOutcome`，弹层内
-  hover/拖动选择返回 `Changed`、左键点击返回 `Accept(index)` 并关闭、滚轮上下移动
-  3 行并保持选中可见；弹层外返回 `Ignored`（宿主可据此外部点击关闭/透传）。
+  hover/拖动选择返回 `Changed`、左键点击返回 `Accept(index)` 并关闭、滚轮上下滚动
+  可见候选窗口 3 行（选中索引不变，详见 2026-12-26 修订）；弹层外返回 `Ignored`
+  （宿主可据此外部点击关闭/透传）。
 - 几何/绘制：`layout(anchor, bounds)` / `popup_rect(anchor, bounds) -> Option<Rect>` /
   `hit(anchor, bounds, x, y) -> Option<usize>`；`CompletionPopupLayout` 含
   `rect`/`first_visible`/`visible_rows`/`label_width` 及 `row_rect`/`item_index_at`。

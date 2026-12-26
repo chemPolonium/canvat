@@ -3,6 +3,24 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Fixed
+- **CompletionPopupState mouse wheel scrolls candidates instead of moving
+  selection**: `CompletionPopupState::handle_mouse` `ScrollUp` / `ScrollDown`
+  over the popup now scrolls the visible candidate window by `WHEEL_STEP`
+  (3 rows, clamped to `0..=items.len() - visible_rows`) while keeping the
+  selected index unchanged. A `scroll_detached` flag lets `layout` / `render`
+  honor the wheel-scrolled window even when the selected candidate is outside
+  it; keyboard/hover/click/`select` navigation clears the flag and keeps the
+  selected item visible again. Outside-popup wheel events remain `Ignored`;
+  wheel events over the popup remain `Changed` even at clamp boundaries.
+  Updated rustdoc, README/README.en and ROXY requirements; tests assert
+  selection stays put, offsets step by 3 and clamp at both ends, rendered first
+  row follows the scrolled window, hover in the scrolled window selects the
+  visible item, keyboard navigation snaps back to selection, and short lists
+  clamp at offset 0.
+
 ## v0.13.0
 
 ### Added
