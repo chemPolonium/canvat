@@ -10,7 +10,11 @@
 //! backgrounds (`row_style` / `row_alt_style`), selected row/cell styles and
 //! default header-only vertical column/edge rules (`vertical_lines`,
 //! `vertical_body_lines`, `vertical_line`) drawn on cell boundaries through
-//! the rule layer.
+//! the rule layer. With scrollbar reservation enabled, the vertical lane width
+//! is reserved as before while the bottom horizontal lane is reserved and
+//! drawn only when scrollable columns actually overflow `body_w`; fitting
+//! columns reclaim that row for `body`/`vbar`, and `reserve_scrollbars(false)`
+//! reserves neither lane.
 //!
 //! # Example
 //!
@@ -226,7 +230,11 @@ pub struct TableLayout {
     pub body: Rect,
     /// Vertical scrollbar lane (may be empty).
     pub vbar: Rect,
-    /// Horizontal scrollbar lane (may be empty).
+    /// Horizontal scrollbar lane. Reserved and non-empty only when
+    /// [`TableState::reserve_scrollbars`](TableState::set_reserve_scrollbars)
+    /// is enabled and the scrollable columns actually overflow the body width
+    /// (taking fixed columns into account); otherwise empty and the bottom row
+    /// remains available to `body` / `vbar`.
     pub hbar: Rect,
     /// Width occupied by visible fixed columns inside the body.
     pub fixed_width: u16,
@@ -377,7 +385,12 @@ impl TableState {
         self
     }
 
-    /// Reserve scrollbar lanes when enough space is available.
+    /// Enable or disable scrollbar lane reservation (default `true`).
+    ///
+    /// When enabled, the vertical lane width is reserved as before, while the
+    /// horizontal lane is reserved and drawn only when fixed-column /
+    /// scrollable-column content actually overflows `body_w`. When disabled,
+    /// neither lane is reserved and more cells are given to the body.
     pub fn set_reserve_scrollbars(&mut self, reserve: bool) {
         self.reserve_scrollbars = reserve;
     }
@@ -720,6 +733,20 @@ impl TableState {
     /// layout calls do not pin scrolling to the selection: wheel, scrollbar
     /// and drag scrolling may move beyond the selected row while preserving
     /// the selection.
+    ///
+    /// With scrollbar reservation enabled, the vertical lane width is always
+    /// reserved when space allows (unchanged behavior), but the bottom
+    /// horizontal lane is reserved only when the scrollable columns actually
+    /// overflow the body width under the current [`fixed_columns`]
+    /// ([`set_fixed_columns`]) / scrollable-column semantics. When all columns
+    /// fit, `hbar` is empty and the recovered row is used by `body` and
+    /// `vbar`; `reserve_scrollbars(false)` reserves neither lane. This decision
+    /// is computed directly from `area` and the current columns, independent
+    /// of any previous layout, so column resizing or area changes do not lag
+    /// or oscillate across frames.
+    ///
+    /// [`fixed_columns`]: TableState::fixed_columns
+    /// [`set_fixed_columns`]: TableState::set_fixed_columns
     pub fn layout(&mut self, area: Rect) -> TableLayout {
         if area.is_empty() {
             let layout = TableLayout {
@@ -731,10 +758,21 @@ impl TableState {
         }
         let header_h = u16::from(self.show_header && area.h >= 1);
         let vbar_w = u16::from(self.reserve_scrollbars && area.w >= 4);
-        let hbar_h = u16::from(
-            self.reserve_scrollbars && area.h >= header_h.saturating_add(2) && area.w >= 2,
-        );
         let body_w = area.w.saturating_sub(vbar_w);
+        let fixed_n = self.fixed_columns.min(self.columns.len());
+        let fixed_total: u32 = self.columns[..fixed_n].iter().map(|c| c.width as u32).sum();
+        let fixed_vis = fixed_total.min(body_w as u32);
+        let scrollable_view_w = (body_w as u32).saturating_sub(fixed_vis);
+        let scrollable_total: u32 = self.columns[fixed_n..].iter().map(|c| c.width as u32).sum();
+        let has_h_overflow = self.columns.len().saturating_sub(fixed_n) > 0
+            && scrollable_view_w > 0
+            && scrollable_total > scrollable_view_w;
+        let hbar_h = u16::from(
+            self.reserve_scrollbars
+                && area.h >= header_h.saturating_add(2)
+                && area.w >= 2
+                && has_h_overflow,
+        );
         let body_h = area.h.saturating_sub(header_h).saturating_sub(hbar_h);
         let header = if header_h > 0 {
             Rect::new(area.x, area.y, body_w, 1)
@@ -752,9 +790,7 @@ impl TableState {
         } else {
             Rect::new(area.x, area.bottom(), body_w, 0)
         };
-        let fixed_n = self.fixed_columns.min(self.columns.len());
-        let fixed_total: u32 = self.columns[..fixed_n].iter().map(|c| c.width as u32).sum();
-        let fixed_width = fixed_total.min(body_w as u32) as u16;
+        let fixed_width = fixed_vis as u16;
 
         self.last_layout = TableLayout {
             area,
@@ -2333,6 +2369,141 @@ mod tests {
         }
         let plain: String = (0..12).map(|x| buf.cell(x, 0).ch).collect();
         assert!(!plain.contains('↑') && !plain.contains('↓'));
+    }
+
+    #[test]
+    fn horizontal_scrollbar_reserved_only_on_horizontal_overflow() {
+        // Fitting columns: no horizontal lane; the recovered bottom row goes
+        // to body and vertical scrollbar (vertical reservation is unchanged).
+        let columns = vec![TableColumn::new("A", 6), TableColumn::new("B", 6)];
+        let mut table = TableState::new(columns);
+        table.set_row_count(20);
+        let area = Rect::new(2, 3, 20, 5);
+        let layout = table.layout(area);
+        assert!(layout.hbar.is_empty());
+        assert_eq!(layout.hbar.h, 0);
+        assert_eq!(layout.header, Rect::new(2, 3, 19, 1));
+        assert_eq!(layout.body, Rect::new(2, 4, 19, 4));
+        assert_eq!(layout.vbar, Rect::new(21, 4, 1, 4));
+        assert_eq!(table.h_scroll_max(), 0);
+        assert_eq!(table.visible_rows().len(), 4);
+
+        // Rendering draws only the vertical vector lane (no empty hbar layer).
+        let style = TableStyle::default();
+        let mut buf = Buffer::new(22, 8);
+        {
+            let mut view = buf.view();
+            table.render_rows(&mut view, &layout, &style);
+            table.render_header(&mut view, &layout, &style);
+            table.render_scrollbars(&mut view, &layout, &style);
+        }
+        assert_eq!(buf.vectors().len(), 1);
+        assert_eq!(buf.vectors()[0].rect(), layout.vbar);
+
+        // Fixed column + scrollable columns: exact fit (fixed 10 + scrollable
+        // 20 = body_w 30 after the 1-cell vbar) needs no hbar; one cell less
+        // overflows and reserves the bottom row immediately.
+        let columns = vec![
+            TableColumn::new("F", 10),
+            TableColumn::new("S1", 10),
+            TableColumn::new("S2", 10),
+        ];
+        let mut table = TableState::new(columns);
+        table.set_fixed_columns(1);
+        table.set_row_count(3);
+
+        let exact = table.layout(Rect::new(0, 0, 31, 6));
+        assert_eq!(exact.body.w, 30);
+        assert_eq!(table.h_scroll_max(), 0);
+        assert!(exact.hbar.is_empty());
+        assert_eq!(exact.body.h, 5);
+        assert_eq!(exact.vbar.h, 5);
+
+        let overflow = table.layout(Rect::new(0, 0, 30, 6));
+        assert_eq!(table.h_scroll_max(), 1);
+        assert_eq!(overflow.hbar, Rect::new(0, 5, 29, 1));
+        assert_eq!(overflow.body, Rect::new(0, 1, 29, 4));
+        assert_eq!(overflow.vbar, Rect::new(29, 1, 1, 4));
+
+        // Switching width back and forth is immediate and stable: layout uses
+        // only the current area/columns, never the previous layout.
+        assert_eq!(table.layout(Rect::new(0, 0, 31, 6)), exact);
+        assert_eq!(table.layout(Rect::new(0, 0, 30, 6)), overflow);
+        for _ in 0..4 {
+            assert_eq!(table.layout(Rect::new(0, 0, 31, 6)), exact);
+            assert!(table.last_layout().hbar.is_empty());
+        }
+
+        // Fixed columns already fill body_w: no scrollable viewport exists
+        // (matching h_scroll_max's existing fixed_columns/body_w semantics),
+        // so no horizontal lane is reserved even with scrollable columns.
+        let mut filled =
+            TableState::new(vec![TableColumn::new("F", 12), TableColumn::new("S", 10)]);
+        filled.set_fixed_columns(1);
+        filled.set_row_count(5);
+        let filled_layout = filled.layout(Rect::new(0, 0, 12, 4));
+        assert_eq!(filled_layout.body.w, 11);
+        assert_eq!(filled_layout.fixed_width, 11);
+        assert_eq!(filled.h_scroll_max(), 0);
+        assert!(filled_layout.hbar.is_empty());
+        assert_eq!(filled_layout.body.h, 3);
+
+        // reserve_scrollbars(false) still reserves neither lane even when
+        // horizontal content overflows (scrolling APIs still work).
+        let columns = vec![
+            TableColumn::new("A", 10),
+            TableColumn::new("B", 10),
+            TableColumn::new("C", 10),
+        ];
+        let mut no_reserve = TableState::new(columns);
+        no_reserve.set_reserve_scrollbars(false);
+        no_reserve.set_row_count(20);
+        let area = Rect::new(0, 0, 25, 5);
+        let layout = no_reserve.layout(area);
+        assert!(layout.hbar.is_empty());
+        assert!(layout.vbar.is_empty());
+        assert_eq!(layout.body, Rect::new(0, 1, 25, 4));
+        assert!(no_reserve.h_scroll_max() > 0);
+
+        // With reservation enabled the same table draws the hbar only when
+        // rows/columns overflow; header + 2 rows is the minimum height for it.
+        let mut reserve = TableState::new(vec![
+            TableColumn::new("A", 10),
+            TableColumn::new("B", 10),
+            TableColumn::new("C", 10),
+        ]);
+        reserve.set_row_count(20);
+        let layout = reserve.layout(area);
+        assert_eq!(layout.hbar, Rect::new(0, 4, 24, 1));
+        assert_eq!(layout.body, Rect::new(0, 1, 24, 3));
+        assert_eq!(layout.vbar, Rect::new(24, 1, 1, 3));
+        let too_short = reserve.layout(Rect::new(0, 0, 25, 2));
+        assert!(too_short.hbar.is_empty());
+        assert_eq!(too_short.body.h, 1);
+
+        // Column resize changes overflow immediately on the next layout call
+        // without requiring a dummy layout pass or leaving stale body rows.
+        let mut resized = TableState::new(vec![TableColumn::new("A", 8), TableColumn::new("B", 8)]);
+        resized.set_row_count(10);
+        let area = Rect::new(0, 0, 20, 5); // body_w = 19 with vbar
+        let fit = resized.layout(area);
+        assert!(fit.hbar.is_empty());
+        assert_eq!(fit.body.h, 4);
+        resized.columns_mut()[1].width = 12; // 8 + 12 = 20 > 19
+        let overflow = resized.layout(area);
+        assert_eq!(resized.h_scroll_max(), 1);
+        assert_eq!(overflow.hbar, Rect::new(0, 4, 19, 1));
+        assert_eq!(overflow.body.h, 3);
+        assert_eq!(overflow.vbar.h, 3);
+        resized.columns_mut()[1].width = 8;
+        let fit_again = resized.layout(area);
+        assert!(fit_again.hbar.is_empty());
+        assert_eq!(fit_again.body.h, 4);
+        assert_eq!(fit_again.vbar.h, 4);
+        assert_eq!(resized.h_scroll_max(), 0);
+        for _ in 0..3 {
+            assert_eq!(resized.layout(area), fit_again);
+        }
     }
 
     #[test]

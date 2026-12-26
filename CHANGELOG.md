@@ -32,6 +32,24 @@ are allowed and expected between releases.
   visible item, keyboard navigation snaps back to selection, and short lists
   clamp at offset 0.
 
+- **TableState horizontal scrollbar lane only reserved on real overflow**:
+  `TableState::layout` with `reserve_scrollbars(true)` no longer always
+  reserves a bottom `hbar` row when all columns fit. The vertical lane
+  reservation is unchanged; the horizontal lane height/rect is now enabled
+  only when scrollable columns overflow `body_w` under existing
+  `fixed_columns` / scrollable-column semantics. When content fits, `hbar` is
+  empty and the recovered row is included in `body`/`vbar`;
+  `reserve_scrollbars(false)` still reserves neither lane. Overflow is
+  computed directly from the current `area`, columns and `fixed_columns` (no
+  dependence on `last_layout`), so column/area changes take effect on the very
+  next layout without lag or oscillation. `TableLayout::hbar`,
+  `set_reserve_scrollbars` and `layout` rustdocs plus README/README.en and
+  ROXY requirements updated; tests cover fitting columns with reclaimed rows
+  and vector rendering (vbar only), fixed-column exact-fit/overflow boundary,
+  fixed columns filling `body_w`, `reserve_scrollbars(false)`, short-height
+  guard, and immediate overflow/fit toggling on column resize without stale
+  layout state.
+
 ## v0.13.0
 
 ### Added

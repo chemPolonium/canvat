@@ -51,6 +51,13 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-26：TableState 横向滚动条按需预留（基于 v0.13.0）
+
+- 问题：`TableState::layout` 在 `reserve_scrollbars=true` 且高度足够时总预留 1 行 `hbar`，即使所有列装得下也在表格底部留下空白行。
+- 修复：仅当可滚列实际发生横向溢出（按现有 `fixed_columns` / 可滚列 / `body_w` 语义计算，等价于 `h_scroll_max() > 0`）且高度/宽度满足原有守卫时才预留并绘制 `hbar`；列宽总和装得下时 `hbar` 为空，`body` 与 `vbar` 使用恢复出来的那一行。纵向滚动条 `vbar` 的预留逻辑保持不变；`reserve_scrollbars(false)` 仍不预留横向/纵向车道。
+- 溢出判定在 `layout` 内直接由当前 `area`、列宽、`fixed_columns` 与 `body_w` 计算，不读取/依赖上一次 `last_layout`，列宽拖拽或面板尺寸变化在下一次 `layout` 立即生效，不会抖动或滞后一帧；`h_scroll_max()` / 拖拽 / 渲染仍使用同一套语义。
+- 测试：新增 `horizontal_scrollbar_reserved_only_on_horizontal_overflow`，覆盖：装得下时 `hbar` 为空、`body`/`vbar` 各恢复 1 行、`render_scrollbars` 只产生 1 个纵向矢量层；固定列+可滚列精确贴边无 `hbar`、仅少 1 格即出现 `hbar` 并压缩 `body`/`vbar`；固定列占满 `body_w` 时无可滚视口不预留；`reserve_scrollbars(false)` 两者皆空且仍可横向滚动；高度不足守卫；列宽改动后下一次 layout 立即在溢出/装得下间切换且多次调用稳定。原有表格测试全部保留通过。
+
 ## 2026-12-26：CompletionPopupState 滚轮改为滚动候选列表（基于 v0.13.0）
 
 - 问题：补全弹层中键滚轮原本移动选中项（每次 3 行），用户期望滚轮滚动候选列表而不是移动选择。
