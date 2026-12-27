@@ -5,6 +5,18 @@ are allowed and expected between releases.
 
 ## Unreleased
 
+### Changed
+- **Default primary font chain now appends `Consolas`**: `FONT_CANDIDATES`
+  is `["Sarasa Fixed SC", "SimHei", "Consolas"]`; `WindowConfig::font_family`
+  docs and README/README.en updated. Sarasa Fixed SC and SimHei still cover
+  Latin + CJK with a stable cell aspect ratio, while systems without SimHei
+  (non-Chinese Windows) fall back to Consolas so the grid remains usable;
+  missing glyphs/CJK still use DirectWrite system fallback (e.g. Segoe UI
+  Symbol), and cell metrics remain whole-pixel integer monospace advances
+  (`create_text_formats` nudge). Added assertions for the 3-entry candidate
+  order and integer cell metrics, while keeping the existing Consolas
+  missing-glyph grid-alignment test.
+
 ### Added
 - **Cascading submenus for menus, dropdown buttons and grip menus (breaking
   result API)**: `MenuItem` gains recursive

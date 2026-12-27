@@ -5,10 +5,12 @@
 //!
 //! * cell backgrounds and grid rules are Direct2D filled rectangles,
 //! * cell text is laid out and rendered by DirectWrite, preferring the
-//!   `Sarasa Fixed SC` → `SimHei` primary chain (both cover Latin and CJK in
-//!   one family, keeping the cell aspect ratio stable on every Windows
-//!   install). Missing symbols fall back to system symbol fonts such as
-//!   Segoe UI Symbol; no separate CJK fallback family is needed,
+//!   `Sarasa Fixed SC` → `SimHei` → `Consolas` primary chain (Sarasa/SimHei
+//!   cover Latin and CJK with a stable cell aspect ratio; Consolas provides a
+//!   standard Windows monospace fallback when SimHei is unavailable, for
+//!   example on non-Chinese systems). Missing symbols fall back to system
+//!   symbol fonts such as Segoe UI Symbol; no separate CJK fallback family is
+//!   needed,
 //! * block-element glyphs (half blocks, quadrants) and Braille dot glyphs are
 //!   Direct2D vector rectangles / dots (independent of font glyph coverage),
 //! * [`crate::vector`] layers are converted to real Direct2D path geometries
@@ -420,10 +422,12 @@ const WHEEL_DELTA: f32 = 120.0;
 const WHEEL_DELTA_I16: i16 = 120;
 
 /// Preferred primary families: Sarasa Fixed SC first (Latin + CJK in one
-/// family with stable cell aspect), then SimHei (ordinary Heiti guaranteed on
-/// Windows). Missing symbols after these use DirectWrite's system fallback
-/// (Segoe UI Symbol and similar); no further explicit fallback is chained.
-const FONT_CANDIDATES: [&str; 2] = ["Sarasa Fixed SC", "SimHei"];
+/// family with stable cell aspect), then SimHei (ordinary Heiti on Chinese
+/// Windows), then Consolas (standard Windows monospace fallback for systems
+/// without SimHei). Missing symbols after these use DirectWrite's system
+/// fallback (Segoe UI Symbol and similar); no further explicit fallback is
+/// chained.
+const FONT_CANDIDATES: [&str; 3] = ["Sarasa Fixed SC", "SimHei", "Consolas"];
 
 /// Horizontal width in cells of one borderless chrome control button.
 pub const BORDERLESS_CONTROL_CELLS: u16 = 3;
@@ -704,12 +708,14 @@ pub struct WindowConfig {
     /// pixels.
     pub font_height: i32,
     /// Preferred primary font family. `None` (default) picks the first
-    /// available family from the built-in candidate list: `Sarasa Fixed SC`
-    /// (Latin + CJK in one family), then `SimHei` (Heiti, guaranteed on
-    /// Windows). Both families cover Latin and CJK with a stable cell aspect
-    /// ratio; missing symbols use system fallback fonts such as Segoe UI
-    /// Symbol, with no further explicit chain. If the requested family is not
-    /// installed, the candidate list is used too.
+    /// available family from the built-in candidate list:
+    /// `Sarasa Fixed SC` (Latin + CJK in one family), then `SimHei` (Heiti on
+    /// Chinese Windows), then `Consolas` (standard Windows monospace fallback
+    /// when SimHei is unavailable on non-Chinese systems). The cell width is
+    /// kept at an integer monospace advance; missing symbols use system
+    /// fallback fonts such as Segoe UI Symbol, with no further explicit chain.
+    /// If the requested family is not installed, the candidate list is used
+    /// too.
     pub font_family: Option<String>,
     /// Minimum window width in character columns (default: 1).
     pub min_cols: u16,
@@ -1723,7 +1729,7 @@ fn choose_family(
 }
 
 fn choose_font_family(dwrite: &IDWriteFactory, requested: Option<&str>) -> String {
-    choose_family(dwrite, requested, &FONT_CANDIDATES, "SimHei")
+    choose_family(dwrite, requested, &FONT_CANDIDATES, "Consolas")
 }
 
 fn make_glyph_font(
@@ -5833,7 +5839,11 @@ mod tests {
 
     #[test]
     fn window_config_font_options() {
-        assert_eq!(super::FONT_CANDIDATES, ["Sarasa Fixed SC", "SimHei"]);
+        assert_eq!(
+            super::FONT_CANDIDATES,
+            ["Sarasa Fixed SC", "SimHei", "Consolas"]
+        );
+        assert_eq!(super::FONT_CANDIDATES.last(), Some(&"Consolas"));
         let cfg = WindowConfig::new("Test", 80, 24)
             .font_family("Consolas")
             .min_size(40, 12)
@@ -5888,6 +5898,25 @@ mod tests {
         assert!(defaults.icon_resource.is_none());
         assert_eq!(defaults.wheel_lines_per_notch, 1.0);
         assert_eq!(defaults.background, crate::Color::Reset);
+    }
+
+    #[test]
+    fn default_font_chain_appends_consolas_and_keeps_integer_cell_metrics() {
+        assert_eq!(
+            super::FONT_CANDIDATES,
+            ["Sarasa Fixed SC", "SimHei", "Consolas"]
+        );
+        let gfx = super::Gfx::new(14, 96, true, super::FontOptions { family: None }).unwrap();
+        assert!(super::FONT_CANDIDATES.contains(&gfx.fonts.family.as_str()));
+        assert!(gfx.fonts.cell_w >= 1);
+        assert!(gfx.fonts.cell_h >= 1);
+        // Cell metrics are whole pixels, so an off-screen image is an exact
+        // integer multiple of the buffer grid (monospace advance is nudged to
+        // an integer cell width in create_text_formats).
+        let buf = crate::Buffer::new(5, 3);
+        let img = super::render_buffer(&buf, &RenderOptions::new()).unwrap();
+        assert_eq!(img.width() % 5, 0);
+        assert_eq!(img.height() % 3, 0);
     }
 
     #[test]
