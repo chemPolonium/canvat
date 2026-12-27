@@ -5,6 +5,49 @@ are allowed and expected between releases.
 
 ## Unreleased
 
+### Added
+- **Cascading submenus for menus, dropdown buttons and grip menus (breaking
+  result API)**: `MenuItem` gains recursive
+  `Submenu { label, items: Vec<MenuItem>, disabled }` plus
+  `MenuItem::submenu(label, items)`, `submenu_items`, `is_submenu`,
+  `is_submenu_enabled` and `is_selectable`; `.disabled()` works on actions and
+  submenus, and `selectable_count` counts enabled actions/submenus.
+  `MenuState` now tracks an open level chain (root plus arbitrary-depth
+  submenus), an active keyboard level and one `ScrollState` per level.
+  `layout(anchor, bounds, max_width, max_rows, placement, gap)` lays out every
+  open submenu attached to its parent item row, expands right, flips left when
+  the right side lacks room, clamps horizontally/vertically inside bounds and
+  limits each level to `max_rows` independently. `render(view, root_rect,
+  &PopupStyle)` draws root + all open levels with animated `▸` arrows on
+  submenu rows, full-row highlights (parents remain highlighted while their
+  child is open), borders and per-level scrolling.
+  Mouse `handle_mouse` hit-tests every expanded level (`MenuState::contains_point`);
+  hovering/pressing/dragging an enabled submenu expands it without activating
+  the parent, moving to a sibling switches/closes old subtrees, moving from a
+  parent into its child does not dismiss it, wheel scrolls the hovered level,
+  releasing a leaf action closes the whole chain, releasing outside the chain
+  closes, and disabled/section/separator rows never activate. Keyboard
+  Right/Enter/Space expand and enter submenus, Left returns to the parent,
+  Esc closes submenus one level at a time before the root, and
+  Up/Down/Home/End/PageUp/PageDown/typeahead act only on the active level while
+  skipping unavailable items. New `MenuPath { root_index, leaf_index, indices,
+  into_indices, ... }` identifies full root→leaf paths and
+  `MenuState::{active_level, active_highlighted, active_scroll_offset,
+  highlighted_at, scroll_offset_at, level_rect, open_submenu_path,
+  active_path, item_at_path}` inspect the cascade. **Breaking outcome
+  payloads**: `MenuOutcome::Activate(MenuPath)`,
+  `DropdownOutcome::Activate(MenuPath)`, `SplitEvent::GripMenuAction(MenuPath)`
+  and `SplitState::handle_grip_menu_key -> Option<MenuPath>` replace root-only
+  indices (single-level callers use `MenuPath::root_index`); `DropdownButton`
+  and `SplitState` hit-testing/rendering cover all expanded submenu rects.
+  Added tests for layout flip/clamp, 3+-level rendering/arrows/highlights,
+  keyboard paths/Esc layering/typeahead, mouse hover/press/drag/release/outside
+  close, independent per-level wheel scrolling with stable re-layout, exposed
+  disabled submenus, full nested paths through `DropdownButton`/grip menus, and
+  all existing single-level menu/dropdown/split behavior. Updated rustdoc,
+  README/README.en and ROXY requirements; examples/showcase updated for
+  `MenuPath`.
+
 ### Documentation
 - Expanded rustdoc coverage with a new crate-level "Core concepts", "Module
   map" and "Testing & off-screen rendering" guide, added runnable examples to

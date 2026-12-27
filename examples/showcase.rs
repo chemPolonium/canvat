@@ -325,17 +325,18 @@ impl ShowcaseApp {
             SplitEvent::Collapsed(collapsed) => {
                 format!("{which} 折叠 / collapsed = {collapsed}")
             }
-            SplitEvent::GripMenuAction(index) => {
-                self.handle_grip_menu_action(which, index);
+            SplitEvent::GripMenuAction(path) => {
+                self.handle_grip_menu_action(which, &path);
                 return;
             }
         };
     }
 
-    fn handle_grip_menu_action(&mut self, which: &str, index: usize) {
+    fn handle_grip_menu_action(&mut self, which: &str, path: &canvat::MenuPath) {
         let is_x = which == "左右";
-        self.last_action = match index {
-            0 => {
+        let index = path.root_index().unwrap_or(usize::MAX);
+        self.last_action = match (path.indices(), index) {
+            ([0], _) => {
                 if is_x {
                     self.split_x.reset();
                 } else {
@@ -343,10 +344,12 @@ impl ShowcaseApp {
                 }
                 format!("{which} 把手菜单：重置分栏 / Reset split")
             }
-            2 => format!("{which} 把手菜单：最小化（宿主语义） / Minimize (host-defined)"),
-            3 => format!("{which} 把手菜单：最大化（宿主语义） / Maximize (host-defined)"),
-            5 => format!("{which} 把手菜单：关闭面板（宿主语义） / Close (host-defined)"),
-            other => format!("{which} 把手菜单项 [{other}] / Grip menu item"),
+            ([2], _) => format!("{which} 把手菜单：最小化（宿主语义） / Minimize (host-defined)"),
+            ([3], _) => format!("{which} 把手菜单：最大化（宿主语义） / Maximize (host-defined)"),
+            ([5], _) => format!("{which} 把手菜单：关闭面板（宿主语义） / Close (host-defined)"),
+            (indices, other) => {
+                format!("{which} 把手菜单项 {indices:?} [{other}] / Grip menu item")
+            }
         };
     }
 
@@ -413,15 +416,14 @@ impl ShowcaseApp {
                     self.dropdown_focused = true;
                     self.last_action = "下拉菜单打开 / Dropdown opened".into();
                 }
-                DropdownOutcome::Activate(index) => {
+                DropdownOutcome::Activate(path) => {
                     let label = self
                         .dropdown
                         .menu()
-                        .items()
-                        .get(index)
+                        .item_at_path(&path)
                         .and_then(|item| item.label())
                         .unwrap_or("?");
-                    self.last_action = format!("菜单项 / Menu item [{index}]: {label}");
+                    self.last_action = format!("菜单项 / Menu item {:?}: {label}", path.indices());
                 }
                 DropdownOutcome::Close => {
                     self.last_action = "下拉菜单关闭 / Dropdown closed".into();
@@ -547,14 +549,14 @@ impl App for ShowcaseApp {
         match event {
             Event::Key(ev) => {
                 if self.split_x.is_grip_menu_open() {
-                    if let Some(index) = self.split_x.handle_grip_menu_key(ev.key) {
-                        self.on_split_event("左右", SplitEvent::GripMenuAction(index));
+                    if let Some(path) = self.split_x.handle_grip_menu_key(ev.key) {
+                        self.on_split_event("左右", SplitEvent::GripMenuAction(path));
                     }
                     return;
                 }
                 if self.split_y.is_grip_menu_open() {
-                    if let Some(index) = self.split_y.handle_grip_menu_key(ev.key) {
-                        self.on_split_event("上下", SplitEvent::GripMenuAction(index));
+                    if let Some(path) = self.split_y.handle_grip_menu_key(ev.key) {
+                        self.on_split_event("上下", SplitEvent::GripMenuAction(path));
                     }
                     return;
                 }
@@ -570,15 +572,15 @@ impl App for ShowcaseApp {
                 if self.dropdown.is_open() {
                     let outcome = self.dropdown.handle_key(ev.key);
                     match outcome {
-                        DropdownOutcome::Activate(index) => {
+                        DropdownOutcome::Activate(path) => {
                             let label = self
                                 .dropdown
                                 .menu()
-                                .items()
-                                .get(index)
+                                .item_at_path(&path)
                                 .and_then(|item| item.label())
                                 .unwrap_or("?");
-                            self.last_action = format!("菜单项 / Menu item [{index}]: {label}");
+                            self.last_action =
+                                format!("菜单项 / Menu item {:?}: {label}", path.indices());
                         }
                         DropdownOutcome::Close => {
                             self.last_action = "菜单关闭 / Menu closed".into();

@@ -90,12 +90,15 @@
 //!   ([`Backdrop`] none/dim/opaque/full or layer-local opaque,
 //!   [`View::cover`]) and focus restoration;
 //!   [`SelectState`] / [`MultiSelectState`] searchable
-//!   dropdown/checklist; [`MenuState`] (native-style press/drag/release
-//!   selection with `is_pressed`, release outside dismissal and
-//!   trigger-opened drag capture), [`DropdownButton`] / [`DropdownOutcome`]
-//!   (complete reusable trigger + popup menu-button interaction with full
-//!   trigger-hit rect, plain-click release keep-open, press-drag-release item
-//!   selection including drag-away/back-to-item and outside-cancel), [`MenuBarState`] and
+//!   dropdown/checklist; [`MenuState`] / [`MenuItem`] (native-style
+//!   press/drag/release selection with `is_pressed`, release outside
+//!   dismissal, trigger-opened drag capture and arbitrary-depth cascading
+//!   submenus via [`MenuItem::submenu`]: arrows, right/left flip + bounds
+//!   clamping, per-level scrolling and full root→leaf [`MenuPath`] results),
+//!   [`DropdownButton`] / [`DropdownOutcome`] (complete reusable trigger +
+//!   popup menu-button interaction with full trigger-hit rect, plain-click
+//!   release keep-open, nested press-drag-release item selection including
+//!   drag-away/back-to-item and outside-cancel), [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
 //!   [`TableStyle`] for column geometry, fixed header/leading columns,
@@ -437,7 +440,7 @@ pub use lines::{Line, LineWeight};
 pub use markdown::{LinkRegion, MarkdownDocument, MarkdownLayout, MarkdownStyle, render_markdown};
 pub use menu::{
     CommandItem, CommandPaletteState, DropdownButton, DropdownOutcome, MenuBarOutcome,
-    MenuBarState, MenuItem, MenuOutcome, MenuState, PaletteOutcome,
+    MenuBarState, MenuItem, MenuOutcome, MenuPath, MenuState, PaletteOutcome,
 };
 pub use overlay::{
     Backdrop, ClosedLayer, LayerId, LayerStack, OverlayKind, OverlayLayer, OverlayPolicy,

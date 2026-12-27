@@ -1,13 +1,17 @@
 //! Menus, menu bars and command palette primitives.
 //!
-//! [`MenuItem`] / [`MenuState`] drive both top menu bar dropdowns and
-//! right-click context menus; [`MenuState::handle_mouse`] owns native-style
-//! press/drag/release selection (highlight on press/drag, activate on release
-//! over an enabled item, dismiss on release outside, including captures that
-//! began on the trigger outside the menu); [`MenuBarState`] tracks the top bar's
-//! active title; [`CommandPaletteState`] combines a query [`TextInputState`]
-//! with a filtered command list. Popups are positioned with
-//! [`MenuState::layout`] and drawn inside overlay layers.
+//! [`MenuItem`] / [`MenuState`] drive top menu bar dropdowns and right-click
+//! context menus, including arbitrary-depth cascading submenus
+//! ([`MenuItem::submenu`]) with per-level scrolling, right-side expansion with
+//! left flip/clamping, keyboard Right/Left/Esc level navigation and full
+//! root→leaf [`MenuPath`] activation results. [`MenuState::handle_mouse`] owns
+//! native-style press/drag/release selection across the whole expanded menu
+//! chain (highlight on press/drag, activate a leaf action on release, dismiss
+//! on release outside, including captures that began on the trigger outside
+//! the menu); [`MenuBarState`] tracks the top bar's active title;
+//! [`CommandPaletteState`] combines a query [`TextInputState`] with a filtered
+//! command list. Popups are positioned with [`MenuState::layout`] and drawn
+//! inside overlay layers.
 //!
 //! # Example
 //!
@@ -16,6 +20,10 @@
 //!
 //! let mut menu = MenuState::new(vec![
 //!     MenuItem::action("Open"),
+//!     MenuItem::submenu(
+//!         "Export",
+//!         vec![MenuItem::action("CSV"), MenuItem::action("PNG")],
+//!     ),
 //!     MenuItem::separator(),
 //!     MenuItem::action("Close").danger(),
 //! ]);
@@ -33,6 +41,9 @@
 //! let mut buf = Buffer::new(40, 10);
 //! let mut view = buf.view();
 //! menu.render(&mut view, rect, &PopupStyle::default());
+//!
+//! // Nested activation reports the full root → leaf path:
+//! // let path = MenuPath::new([1, 0]); // Export → CSV
 //! ```
 
 use crate::app::{Key, KeyEvent, MouseButton, MouseEvent, MouseKind};
@@ -58,6 +69,17 @@ pub enum MenuItem {
         /// Destructive / danger styling.
         danger: bool,
     },
+    /// Selectable submenu row; opens nested `items` to the right of the parent
+    /// menu (or to the left when there is not enough space). Disabled
+    /// submenus cannot be expanded.
+    Submenu {
+        /// Display label.
+        label: String,
+        /// Nested child items (arbitrary depth).
+        items: Vec<MenuItem>,
+        /// Disabled submenus are skipped by keyboard and cannot expand.
+        disabled: bool,
+    },
     /// Non-selectable group heading row (styled by [`PopupStyle::section`]).
     Section {
         /// Heading label.
@@ -79,6 +101,15 @@ impl MenuItem {
         }
     }
 
+    /// Create an enabled submenu item with nested `items`.
+    pub fn submenu(label: impl Into<String>, items: Vec<MenuItem>) -> Self {
+        Self::Submenu {
+            label: label.into(),
+            items,
+            disabled: false,
+        }
+    }
+
     /// Create a non-selectable group heading / section item.
     pub fn section(label: impl Into<String>) -> Self {
         Self::Section {
@@ -96,7 +127,7 @@ impl MenuItem {
         Self::Separator
     }
 
-    /// Add a right-aligned shortcut / hint.
+    /// Add a right-aligned shortcut / hint (action items only).
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         if let Self::Action { hint: h, .. } = &mut self {
             *h = Some(hint.into());
@@ -104,10 +135,13 @@ impl MenuItem {
         self
     }
 
-    /// Mark this action as disabled.
+    /// Mark this action or submenu as disabled.
     pub fn disabled(mut self) -> Self {
-        if let Self::Action { disabled, .. } = &mut self {
-            *disabled = true;
+        match &mut self {
+            Self::Action { disabled, .. } | Self::Submenu { disabled, .. } => {
+                *disabled = true;
+            }
+            _ => {}
         }
         self
     }
@@ -120,11 +154,21 @@ impl MenuItem {
         self
     }
 
-    /// Label of an action or section item (`None` for separators).
+    /// Label of an action, submenu or section item (`None` for separators).
     pub fn label(&self) -> Option<&str> {
         match self {
-            Self::Action { label, .. } | Self::Section { label } => Some(label),
+            Self::Action { label, .. } | Self::Submenu { label, .. } | Self::Section { label } => {
+                Some(label)
+            }
             Self::Separator => None,
+        }
+    }
+
+    /// Nested items of a submenu (`None` for non-submenu items).
+    pub fn submenu_items(&self) -> Option<&[MenuItem]> {
+        match self {
+            Self::Submenu { items, .. } => Some(items),
+            _ => None,
         }
     }
 
@@ -138,6 +182,22 @@ impl MenuItem {
         matches!(self, Self::Section { .. })
     }
 
+    /// True for submenu items (enabled or disabled).
+    pub const fn is_submenu(&self) -> bool {
+        matches!(self, Self::Submenu { .. })
+    }
+
+    /// True for enabled submenu items that can be expanded.
+    pub const fn is_submenu_enabled(&self) -> bool {
+        matches!(
+            self,
+            Self::Submenu {
+                disabled: false,
+                ..
+            }
+        )
+    }
+
     /// True if this is an enabled action.
     pub const fn is_action_enabled(&self) -> bool {
         matches!(
@@ -149,39 +209,165 @@ impl MenuItem {
         )
     }
 
+    /// True if this item can be highlighted/selected: an enabled action or
+    /// an enabled submenu.
+    pub const fn is_selectable(&self) -> bool {
+        self.is_action_enabled() || self.is_submenu_enabled()
+    }
+
     /// True for danger items.
     pub const fn is_danger(&self) -> bool {
         matches!(self, Self::Action { danger: true, .. })
     }
 }
 
+/// Full path from the root menu to a menu item, one item index per level.
+///
+/// A top-level item has a one-element path ([`MenuPath::root`]); an item
+/// inside a submenu contains the parent item index followed by the child item
+/// index, and so on for any nesting depth. [`MenuOutcome::Activate`] and
+/// [`DropdownOutcome::Activate`] return this path so nested actions remain
+/// distinguishable.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MenuPath(Vec<usize>);
+
+impl MenuPath {
+    /// Create a path from item indices ordered root → leaf.
+    pub fn new(indices: impl IntoIterator<Item = usize>) -> Self {
+        Self(indices.into_iter().collect())
+    }
+
+    /// Create a root-level path for item index `index`.
+    pub fn root(index: usize) -> Self {
+        Self(vec![index])
+    }
+
+    /// Item indices ordered root → leaf.
+    pub fn indices(&self) -> &[usize] {
+        &self.0
+    }
+
+    /// Root-level item index (`None` only for an empty path).
+    pub fn root_index(&self) -> Option<usize> {
+        self.0.first().copied()
+    }
+
+    /// Final leaf item index (`None` only for an empty path).
+    pub fn leaf_index(&self) -> Option<usize> {
+        self.0.last().copied()
+    }
+
+    /// Number of menu levels in this path.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// True if the path contains no indices.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Consume the path and return its indices.
+    pub fn into_indices(self) -> Vec<usize> {
+        self.0
+    }
+}
+
+impl From<usize> for MenuPath {
+    fn from(index: usize) -> Self {
+        Self::root(index)
+    }
+}
+
+impl From<Vec<usize>> for MenuPath {
+    fn from(indices: Vec<usize>) -> Self {
+        Self(indices)
+    }
+}
+
+impl From<&[usize]> for MenuPath {
+    fn from(indices: &[usize]) -> Self {
+        Self(indices.to_vec())
+    }
+}
+
+impl FromIterator<usize> for MenuPath {
+    fn from_iter<I: IntoIterator<Item = usize>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl AsRef<[usize]> for MenuPath {
+    fn as_ref(&self) -> &[usize] {
+        &self.0
+    }
+}
+
 /// Result of a key or mouse interaction with [`MenuState`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuOutcome {
     /// Nothing changed / not handled.
     Ignored,
-    /// Highlight or scroll changed; keep the menu open.
+    /// Highlight, active level, submenu chain or scroll changed; keep the menu
+    /// open.
     Changed,
-    /// Requested close via `Esc` or a left-button release outside the menu
-    /// (already closed in state).
+    /// Requested close via `Esc` (root closed) or a left-button release
+    /// outside the whole menu chain (already closed in state).
     Close,
-    /// Action at this item index was activated (menu closed in state).
-    Activate(usize),
+    /// Leaf action at this full root→leaf path was activated (the whole menu
+    /// chain is closed in state).
+    Activate(MenuPath),
 }
 
-/// State for a dropdown/popup/context menu (single-level).
+/// One open menu level (root or an expanded submenu).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MenuLevel {
+    /// Item index in the parent level that opened this submenu (`None` for root).
+    parent_item: Option<usize>,
+    highlighted: Option<usize>,
+    scroll: ScrollState,
+    rect: Rect,
+    /// True after mouse-wheel scrolling moved this level independently of the
+    /// highlight; layout does not snap the highlight back into view until the
+    /// highlight is changed by keyboard/hover/click/selection.
+    wheel_scrolled: bool,
+}
+
+const SUBMENU_ARROW: char = '▸';
+const SUBMENU_ARROW_WIDTH: u16 = 1;
+
+/// State for a dropdown/popup/context menu with arbitrary-depth cascading
+/// submenus.
 ///
 /// The menu items and keyboard/mouse behavior are shared by top menu bar
 /// dropdowns and right-click context menus. Pair it with
 /// [`LayerStack`](crate::LayerStack) (popup policy closes on outside click,
 /// `Esc`, resize and blur).
+///
+/// Call [`MenuState::layout`] each frame with the anchor and bounds before
+/// [`MenuState::render`] or [`MenuState::handle_mouse`] when cascading
+/// submenus are used: submenus are laid out relative to their parent item row,
+/// flipped to the left when there is not enough room on the right, clamped to
+/// bounds, and each level owns an independent [`ScrollState`]. Root-level
+/// `highlighted()` / `scroll_offset()` remain available for single-level
+/// callers; use [`MenuState::active_level`], [`MenuState::active_highlighted`],
+/// [`MenuState::active_scroll_offset`], [`MenuState::level_rect`],
+/// [`MenuState::open_submenu_path`] and [`MenuState::contains_point`] for
+/// cascade inspection/hit testing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuState {
     items: Vec<MenuItem>,
-    highlighted: Option<usize>,
-    scroll: ScrollState,
     open: bool,
     pressed: bool,
+    /// Open level chain: `levels[0]` is the root; `levels[1..]` are open
+    /// submenus, each recording the parent item index that opened it.
+    levels: Vec<MenuLevel>,
+    /// Currently active level for keyboard navigation and typeahead (`0` root).
+    active_level: usize,
+    /// Layout context stored by [`MenuState::layout`] for submenu placement.
+    layout_bounds: Rect,
+    layout_max_width: u16,
+    layout_max_rows: u16,
 }
 
 impl Default for MenuState {
@@ -190,34 +376,77 @@ impl Default for MenuState {
     }
 }
 
+fn menu_items_width(items: &[MenuItem]) -> u16 {
+    let mut width = 12u16;
+    for item in items {
+        match item {
+            MenuItem::Action { label, hint, .. } => {
+                let mut w = text_width(label).saturating_add(4);
+                if let Some(h) = hint {
+                    w = w.saturating_add(text_width(h)).saturating_add(2);
+                }
+                width = width.max(w);
+            }
+            MenuItem::Submenu { label, .. } => {
+                width = width.max(
+                    text_width(label)
+                        .saturating_add(4)
+                        .saturating_add(SUBMENU_ARROW_WIDTH)
+                        .saturating_add(1),
+                );
+            }
+            MenuItem::Section { label } => {
+                width = width.max(text_width(label).saturating_add(4));
+            }
+            MenuItem::Separator => {
+                width = width.max(4);
+            }
+        }
+    }
+    width
+}
+
 impl MenuState {
     /// Create a closed menu with `items`.
     pub fn new(items: Vec<MenuItem>) -> Self {
-        let mut state = Self {
-            items,
+        let mut root = MenuLevel {
+            parent_item: None,
             highlighted: None,
             scroll: ScrollState::new(),
+            rect: Rect::default(),
+            wheel_scrolled: false,
+        };
+        root.scroll.set_len(items.len());
+        Self {
+            items,
             open: false,
             pressed: false,
-        };
-        state.scroll.set_len(state.items.len());
-        state
+            levels: vec![root],
+            active_level: 0,
+            layout_bounds: Rect::default(),
+            layout_max_width: u16::MAX,
+            layout_max_rows: 8,
+        }
     }
 
-    /// Replace the items (resets highlight/scroll if closed).
+    /// Replace the items (resets open submenus; if closed resets
+    /// highlight/scroll too).
     pub fn set_items(&mut self, items: Vec<MenuItem>) {
         self.items = items;
-        self.scroll.set_len(self.items.len());
+        self.levels.truncate(1);
+        self.active_level = 0;
+        self.levels[0].wheel_scrolled = false;
+        self.levels[0].scroll.set_len(self.items.len());
         if self.open {
-            let valid = self
+            let valid = self.levels[0]
                 .highlighted
-                .filter(|&i| i < self.items.len() && self.items[i].is_action_enabled());
-            self.highlighted = valid.or_else(|| self.first_enabled());
+                .filter(|&i| self.items.get(i).is_some_and(MenuItem::is_selectable));
+            self.levels[0].highlighted = valid.or_else(|| Self::first_selectable(&self.items));
         } else {
-            self.highlighted = None;
+            self.levels[0].highlighted = None;
+            self.levels[0].scroll.scroll_to(0);
             self.pressed = false;
         }
-        self.scroll.set_len(self.items.len());
     }
 
     /// Menu items.
@@ -225,21 +454,21 @@ impl MenuState {
         &self.items
     }
 
-    /// Number of item rows (actions, sections and separators).
+    /// Number of root item rows (actions, submenus, sections and separators).
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
-    /// Number of enabled selectable actions. Sections, separators and
-    /// disabled actions are not counted.
+    /// Number of enabled selectable root items (enabled actions and enabled
+    /// submenus). Sections, separators and disabled items are not counted.
     pub fn selectable_count(&self) -> usize {
         self.items
             .iter()
-            .filter(|item| item.is_action_enabled())
+            .filter(|item| item.is_selectable())
             .count()
     }
 
-    /// True if there are no items.
+    /// True if there are no root items.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -256,48 +485,196 @@ impl MenuState {
         self.pressed
     }
 
-    /// Highlighted item index.
-    pub const fn highlighted(&self) -> Option<usize> {
-        self.highlighted
+    /// Highlighted root-level item index.
+    pub fn highlighted(&self) -> Option<usize> {
+        self.levels[0].highlighted
     }
 
-    /// First visible item index.
-    pub const fn scroll_offset(&self) -> usize {
-        self.scroll.offset()
+    /// First visible root-level item index.
+    pub fn scroll_offset(&self) -> usize {
+        self.levels[0].scroll.offset()
     }
 
-    fn first_enabled(&self) -> Option<usize> {
-        self.items.iter().position(|item| item.is_action_enabled())
+    /// Active level for keyboard navigation (`0` root, `1` first submenu, ...).
+    pub fn active_level(&self) -> usize {
+        self.active_level
     }
 
-    fn last_enabled(&self) -> Option<usize> {
-        self.items.iter().rposition(|item| item.is_action_enabled())
+    /// Highlighted item index in the active level.
+    pub fn active_highlighted(&self) -> Option<usize> {
+        self.levels
+            .get(self.active_level)
+            .and_then(|l| l.highlighted)
     }
 
-    /// Open the menu, highlighting the first enabled action.
+    /// First visible item index in the active level.
+    pub fn active_scroll_offset(&self) -> usize {
+        self.levels
+            .get(self.active_level)
+            .map(|l| l.scroll.offset())
+            .unwrap_or(0)
+    }
+
+    /// Highlighted item index at `level` (`0` root), if that level is open.
+    pub fn highlighted_at(&self, level: usize) -> Option<usize> {
+        self.levels.get(level).and_then(|l| l.highlighted)
+    }
+
+    /// First visible item index at `level` (`0` root); `0` when absent.
+    pub fn scroll_offset_at(&self, level: usize) -> usize {
+        self.levels
+            .get(level)
+            .map(|l| l.scroll.offset())
+            .unwrap_or(0)
+    }
+
+    /// Resolved popup rectangle for `level` (`0` root, `1+` submenus), if that
+    /// level is open and has been laid out.
+    pub fn level_rect(&self, level: usize) -> Option<Rect> {
+        self.levels.get(level).map(|l| l.rect)
+    }
+
+    /// Full path of the currently open submenu chain (parent item indices from
+    /// root down to the deepest open submenu); empty when only the root is open.
+    pub fn open_submenu_path(&self) -> MenuPath {
+        self.levels
+            .iter()
+            .skip(1)
+            .filter_map(|level| level.parent_item)
+            .collect()
+    }
+
+    /// Full path of the highlighted item in the active level, if any.
+    pub fn active_path(&self) -> Option<MenuPath> {
+        let level = self.active_level;
+        let idx = self.levels.get(level)?.highlighted?;
+        Some(self.path_for(level, idx))
+    }
+
+    /// True if `(x, y)` lies inside any open level rectangle (root or expanded
+    /// submenu). Requires [`MenuState::layout`] / event rects to be current.
+    pub fn contains_point(&self, x: u16, y: u16) -> bool {
+        self.levels.iter().any(|level| level.rect.contains(x, y))
+    }
+
+    /// Resolve a full root→leaf [`MenuPath`] back to its [`MenuItem`].
+    pub fn item_at_path(&self, path: &MenuPath) -> Option<&MenuItem> {
+        let indices = path.indices();
+        if indices.is_empty() {
+            return None;
+        }
+        let mut items = self.items.as_slice();
+        let mut current = None;
+        for (pos, &index) in indices.iter().enumerate() {
+            let item = items.get(index)?;
+            current = Some(item);
+            if pos + 1 < indices.len() {
+                items = item.submenu_items()?;
+            }
+        }
+        current
+    }
+
+    fn items_at_level(&self, level: usize) -> &[MenuItem] {
+        if level == 0 {
+            return &self.items;
+        }
+        let Some(parent_item) = self.levels.get(level).and_then(|level| level.parent_item) else {
+            return &[];
+        };
+        let parent_items = self.items_at_level(level.saturating_sub(1));
+        match parent_items.get(parent_item) {
+            Some(MenuItem::Submenu { items, .. }) => items.as_slice(),
+            _ => &[],
+        }
+    }
+
+    fn path_for(&self, level: usize, index: usize) -> MenuPath {
+        let mut indices = Vec::with_capacity(level + 1);
+        for ancestor in 1..=level {
+            if let Some(parent) = self
+                .levels
+                .get(ancestor)
+                .and_then(|level| level.parent_item)
+            {
+                indices.push(parent);
+            }
+        }
+        indices.push(index);
+        MenuPath(indices)
+    }
+
+    fn first_selectable(items: &[MenuItem]) -> Option<usize> {
+        items.iter().position(MenuItem::is_selectable)
+    }
+
+    fn last_selectable(items: &[MenuItem]) -> Option<usize> {
+        items.iter().rposition(MenuItem::is_selectable)
+    }
+
+    fn close_descendants_below(&mut self, level: usize) -> bool {
+        if self.levels.len() > level.saturating_add(1) {
+            self.levels.truncate(level.saturating_add(1));
+            if self.active_level > level {
+                self.active_level = level;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn close_deepest_submenu(&mut self) -> bool {
+        if self.levels.len() > 1 {
+            let new_len = self.levels.len() - 1;
+            self.levels.truncate(new_len);
+            if self.active_level >= new_len {
+                self.active_level = new_len - 1;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Open the menu, highlighting the first enabled action/submenu and
+    /// resetting all open submenus.
     pub fn open(&mut self) -> bool {
         if self.open {
             return false;
         }
         self.open = true;
         self.pressed = false;
-        self.scroll.scroll_to(0);
-        self.highlighted = self.first_enabled();
-        if let Some(i) = self.highlighted {
-            self.scroll.ensure_visible(i);
+        let root_rect = self.levels.first().map(|l| l.rect).unwrap_or_default();
+        let mut root = MenuLevel {
+            parent_item: None,
+            highlighted: Self::first_selectable(&self.items),
+            scroll: ScrollState::new(),
+            rect: root_rect,
+            wheel_scrolled: false,
+        };
+        root.scroll.set_len(self.items.len());
+        if let Some(i) = root.highlighted {
+            root.scroll.ensure_visible(i);
         }
+        self.levels.clear();
+        self.levels.push(root);
+        self.active_level = 0;
         true
     }
 
-    /// Close the menu.
+    /// Close the menu and all open submenus.
     pub fn close(&mut self) -> bool {
         if !self.open {
             return false;
         }
         self.open = false;
         self.pressed = false;
-        self.highlighted = None;
-        self.scroll.scroll_to(0);
+        self.levels.truncate(1);
+        self.levels[0].highlighted = None;
+        self.levels[0].scroll.scroll_to(0);
+        self.levels[0].wheel_scrolled = false;
+        self.active_level = 0;
         true
     }
 
@@ -306,168 +683,480 @@ impl MenuState {
         if self.open { self.close() } else { self.open() }
     }
 
-    /// Clear the current highlight without closing the menu. Returns `true`
-    /// if an item was highlighted. Useful after opening a menu via
-    /// [`MenuState::open`] when the host wants no initial highlight (for
-    /// example top-menu-bar hover switching); the next `Key::Down` starts at
-    /// the first enabled action.
+    /// Clear the current highlight and open submenus without closing the menu.
+    /// Returns `true` if anything was highlighted or expanded. Useful after
+    /// opening a menu via [`MenuState::open`] when the host wants no initial
+    /// highlight (for example top-menu-bar hover switching); the next
+    /// `Key::Down` starts at the first enabled selectable item.
     pub fn clear_highlight(&mut self) -> bool {
-        let had = self.highlighted.is_some();
-        self.highlighted = None;
+        let had =
+            self.levels.iter().any(|level| level.highlighted.is_some()) || self.levels.len() > 1;
+        self.levels.truncate(1);
+        self.active_level = 0;
+        self.levels[0].highlighted = None;
         had
     }
 
-    fn move_highlight(&mut self, delta: i32) -> bool {
-        let n = self.items.len();
+    fn set_highlight_in_level(&mut self, level: usize, index: usize) -> bool {
+        let Some(target) = self.levels.get_mut(level) else {
+            return false;
+        };
+        let changed = target.highlighted != Some(index);
+        target.highlighted = Some(index);
+        target.wheel_scrolled = false;
+        target.scroll.ensure_visible(index);
+        changed
+    }
+
+    fn move_highlight_in_level(&mut self, level: usize, delta: i32) -> bool {
+        let n = self.items_at_level(level).len();
         if n == 0 {
             return false;
         }
-        let mut idx = match self.highlighted {
+        let current = self.levels.get(level).and_then(|l| l.highlighted);
+        let mut idx = match current {
             Some(i) => i as i32,
             None if delta >= 0 => -1,
             None => n as i32,
         };
+        let mut target = None;
         for _ in 0..n {
             idx = (idx + delta).rem_euclid(n as i32);
             let p = idx as usize;
-            if self.items[p].is_action_enabled() {
-                let changed = self.highlighted != Some(p);
-                self.highlighted = Some(p);
-                self.scroll.ensure_visible(p);
-                return changed;
+            if self.items_at_level(level)[p].is_selectable() {
+                target = Some(p);
+                break;
             }
         }
-        false
+        let Some(p) = target else {
+            return false;
+        };
+        let changed = self.set_highlight_in_level(level, p);
+        let closed = self.close_descendants_below(level);
+        changed || closed
     }
 
-    fn move_highlight_saturating(&mut self, delta: i32) -> bool {
-        let n = self.items.len();
+    fn move_highlight_saturating_in_level(&mut self, level: usize, delta: i32) -> bool {
+        let n = self.items_at_level(level).len();
         if n == 0 {
             return false;
         }
         let target = self
-            .highlighted
+            .levels
+            .get(level)
+            .and_then(|l| l.highlighted)
             .map(|i| i as i32 + delta)
             .unwrap_or(if delta >= 0 { 0 } else { n as i32 - 1 })
             .clamp(0, n as i32 - 1) as usize;
-        let iter: Box<dyn Iterator<Item = usize>> = if delta >= 0 {
-            Box::new(target..n)
+        let mut found = None;
+        if delta >= 0 {
+            for i in target..n {
+                if self.items_at_level(level)[i].is_selectable() {
+                    found = Some(i);
+                    break;
+                }
+            }
         } else {
-            Box::new((0..=target).rev())
-        };
-        for i in iter {
-            if self.items[i].is_action_enabled() {
-                let changed = self.highlighted != Some(i);
-                self.highlighted = Some(i);
-                self.scroll.ensure_visible(i);
-                return changed;
+            for i in (0..=target).rev() {
+                if self.items_at_level(level)[i].is_selectable() {
+                    found = Some(i);
+                    break;
+                }
             }
         }
-        false
+        let Some(p) = found else {
+            return false;
+        };
+        let changed = self.set_highlight_in_level(level, p);
+        let closed = self.close_descendants_below(level);
+        changed || closed
     }
 
-    fn typeahead(&mut self, ch: char) -> bool {
+    fn typeahead_in_level(&mut self, level: usize, ch: char) -> bool {
         if !ch.is_alphanumeric() {
             return false;
         }
         let needle = ch.to_lowercase().next().unwrap_or(ch);
-        let start = self.highlighted.map(|i| i + 1).unwrap_or(0);
-        let n = self.items.len();
+        let current = self.levels.get(level).and_then(|l| l.highlighted);
+        let start = current.map(|i| i + 1).unwrap_or(0);
+        let n = self.items_at_level(level).len();
+        let mut found = None;
         for step in 0..n {
             let i = (start + step) % n;
-            if let MenuItem::Action {
-                label,
-                disabled: false,
-                ..
-            } = &self.items[i]
-                && label.to_lowercase().starts_with(needle)
-            {
-                let changed = self.highlighted != Some(i);
-                self.highlighted = Some(i);
-                self.scroll.ensure_visible(i);
-                return changed;
+            let item = &self.items_at_level(level)[i];
+            let matches = match item {
+                MenuItem::Action {
+                    label,
+                    disabled: false,
+                    ..
+                }
+                | MenuItem::Submenu {
+                    label,
+                    disabled: false,
+                    ..
+                } => label.to_lowercase().starts_with(needle),
+                _ => false,
+            };
+            if matches {
+                found = Some(i);
+                break;
             }
         }
-        false
+        let Some(p) = found else {
+            return false;
+        };
+        let changed = self.set_highlight_in_level(level, p);
+        let closed = self.close_descendants_below(level);
+        changed || closed
+    }
+
+    /// Recompute geometry for all currently open submenu levels relative to
+    /// their parent level/item rectangle, within `bounds`.
+    fn layout_open_submenus(&mut self, bounds: Rect, max_width: u16, max_rows: u16) {
+        if bounds.is_empty() {
+            return;
+        }
+        let mut level = 1usize;
+        while level < self.levels.len() {
+            let parent_rect = self.levels[level - 1].rect;
+            let Some(parent_index) = self.levels[level].parent_item else {
+                self.levels.truncate(level);
+                break;
+            };
+            let parent_offset = self.levels[level - 1].scroll.offset();
+            if parent_index < parent_offset {
+                self.levels.truncate(level);
+                break;
+            }
+            let row = parent_index - parent_offset;
+            if row >= parent_rect.h as usize {
+                self.levels.truncate(level);
+                break;
+            }
+            let row_y = parent_rect.y.saturating_add(row as u16);
+            let child_info = {
+                let parent_items = self.items_at_level(level - 1);
+                let Some(MenuItem::Submenu {
+                    items: children,
+                    disabled: false,
+                    ..
+                }) = parent_items.get(parent_index)
+                else {
+                    self.levels.truncate(level);
+                    break;
+                };
+                (
+                    menu_items_width(children),
+                    children.len(),
+                    Self::first_selectable(children),
+                )
+            };
+            let (natural_w, child_len, child_first) = child_info;
+            let child_w = natural_w.min(max_width.max(1)).min(bounds.w.max(1)).max(1);
+            let child_h = child_len
+                .max(1)
+                .min(max_rows.max(1) as usize)
+                .min(bounds.h.max(1) as usize) as u16;
+            let right_x = parent_rect.right();
+            let x = if right_x.saturating_add(child_w) <= bounds.right() {
+                right_x
+            } else {
+                parent_rect.x.saturating_sub(child_w).max(bounds.x)
+            };
+            let max_x = bounds.right().saturating_sub(child_w).max(bounds.x);
+            let x = x.min(max_x).max(bounds.x);
+            let max_y = bounds.bottom().saturating_sub(child_h).max(bounds.y);
+            let y = row_y.min(max_y).max(bounds.y);
+            let rect = Rect::new(x, y, child_w, child_h);
+            let level_data = &mut self.levels[level];
+            level_data.rect = rect;
+            level_data.scroll.set_len(child_len);
+            level_data.scroll.set_viewport(rect.h);
+            if level_data.highlighted.is_none() {
+                level_data.highlighted = child_first;
+            }
+            if !level_data.wheel_scrolled
+                && let Some(h) = level_data.highlighted
+            {
+                level_data.scroll.ensure_visible(h);
+            }
+            level += 1;
+        }
+        if self.active_level >= self.levels.len() {
+            self.active_level = self.levels.len().saturating_sub(1);
+        }
+    }
+
+    /// Expand the submenu item `index` at `level` (enabled submenus only).
+    /// Returns `true` if a new child level was opened; an already-open child
+    /// for the same item is left in place and returns `false`.
+    fn open_submenu(&mut self, level: usize, index: usize) -> bool {
+        let valid = matches!(
+            self.items_at_level(level).get(index),
+            Some(MenuItem::Submenu {
+                disabled: false,
+                ..
+            })
+        );
+        if !valid {
+            return false;
+        }
+        let already = self.levels.len() > level.saturating_add(1)
+            && self.levels[level + 1].parent_item == Some(index);
+        if already {
+            return false;
+        }
+        self.levels.truncate(level.saturating_add(1));
+        if self.active_level > level {
+            self.active_level = level;
+        }
+        let (len, first) = {
+            let children = self.items_at_level(level)[index]
+                .submenu_items()
+                .unwrap_or(&[]);
+            (children.len(), Self::first_selectable(children))
+        };
+        let mut scroll = ScrollState::new();
+        scroll.set_len(len);
+        self.levels.push(MenuLevel {
+            parent_item: Some(index),
+            highlighted: first,
+            scroll,
+            rect: Rect::default(),
+            wheel_scrolled: false,
+        });
+        self.layout_open_submenus(
+            self.layout_bounds,
+            self.layout_max_width,
+            self.layout_max_rows,
+        );
+        true
+    }
+
+    /// Open (if needed) and enter the submenu item at `level`/`index` for
+    /// keyboard Right/Enter/Space. Returns `true` when the active state or
+    /// submenu chain changed.
+    fn enter_submenu_at(&mut self, level: usize, index: usize) -> bool {
+        let already = self.levels.len() > level.saturating_add(1)
+            && self.levels[level + 1].parent_item == Some(index);
+        if !already && !self.open_submenu(level, index) {
+            return false;
+        }
+        let child_level = level + 1;
+        let changed = self.active_level != child_level;
+        self.active_level = child_level;
+        changed || !already
+    }
+
+    /// Hover/drag/press update for the item at `level`/`index`:
+    /// * enabled action highlights it and closes old subtrees;
+    /// * enabled submenu highlights it and expands its child;
+    /// * non-selectable rows close old subtrees without changing the highlight.
+    fn pointer_update_item(&mut self, level: usize, index: usize, open_submenu: bool) -> bool {
+        let old_active = self.active_level;
+        self.active_level = level;
+        let mut changed = old_active != level;
+        let kind = match self.items_at_level(level).get(index) {
+            Some(MenuItem::Action {
+                disabled: false, ..
+            }) => 1u8,
+            Some(MenuItem::Submenu {
+                disabled: false, ..
+            }) => 2u8,
+            _ => 0u8,
+        };
+        match kind {
+            1 => {
+                changed |= self.set_highlight_in_level(level, index);
+                changed |= self.close_descendants_below(level);
+            }
+            2 => {
+                changed |= self.set_highlight_in_level(level, index);
+                if open_submenu {
+                    changed |= self.open_submenu(level, index);
+                } else {
+                    changed |= self.close_descendants_below(level);
+                }
+            }
+            _ => {
+                changed |= self.close_descendants_below(level);
+            }
+        }
+        changed
+    }
+
+    fn level_hit(&self, x: u16, y: u16) -> Option<(usize, Option<usize>)> {
+        for level in (0..self.levels.len()).rev() {
+            let rect = self.levels[level].rect;
+            if rect.contains(x, y) {
+                let row = (y - rect.y) as usize;
+                let idx = self.levels[level].scroll.offset() + row;
+                let item = (idx < self.items_at_level(level).len()).then_some(idx);
+                return Some((level, item));
+            }
+        }
+        None
+    }
+
+    fn clear_hover_outside(&mut self) -> bool {
+        let mut changed = false;
+        if self.levels.len() > 1 {
+            self.levels.truncate(1);
+            self.active_level = 0;
+            changed = true;
+        }
+        if self.levels[0].highlighted.take().is_some() {
+            changed = true;
+        }
+        changed
     }
 
     /// Handle a key while the menu is open.
+    ///
+    /// `Up` / `Down` / `Home` / `End` / `PageUp` / `PageDown` / typeahead act
+    /// on the active level (root or deepest entered submenu) and skip
+    /// sections, separators and disabled items. `Right` / `Enter` / `Space`
+    /// on an enabled submenu expands and enters it; `Left` leaves a submenu for
+    /// its parent; `Esc` closes submenus one level at a time and only returns
+    /// [`MenuOutcome::Close`] when the root closes. `Enter` / `Space` on an
+    /// enabled leaf action closes the whole chain and returns
+    /// [`MenuOutcome::Activate`] with its full root→leaf [`MenuPath`].
     pub fn handle_key(&mut self, key: Key) -> MenuOutcome {
         if !self.open {
             return MenuOutcome::Ignored;
         }
         match key {
             Key::Esc => {
-                self.close();
-                MenuOutcome::Close
+                if self.close_deepest_submenu() {
+                    MenuOutcome::Changed
+                } else {
+                    self.close();
+                    MenuOutcome::Close
+                }
+            }
+            Key::Left => {
+                if self.active_level > 0 {
+                    self.levels.truncate(self.active_level);
+                    self.active_level -= 1;
+                    MenuOutcome::Changed
+                } else if self.close_deepest_submenu() {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
+            }
+            Key::Right => {
+                let level = self.active_level;
+                let Some(index) = self.levels.get(level).and_then(|l| l.highlighted) else {
+                    return MenuOutcome::Ignored;
+                };
+                let enabled_submenu = matches!(
+                    self.items_at_level(level).get(index),
+                    Some(MenuItem::Submenu {
+                        disabled: false,
+                        ..
+                    })
+                );
+                if enabled_submenu && self.enter_submenu_at(level, index) {
+                    MenuOutcome::Changed
+                } else {
+                    MenuOutcome::Ignored
+                }
             }
             Key::Up => {
-                if self.move_highlight(-1) {
+                let level = self.active_level;
+                if self.move_highlight_in_level(level, -1) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::Down => {
-                if self.move_highlight(1) {
+                let level = self.active_level;
+                if self.move_highlight_in_level(level, 1) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::Home => {
-                let next = self.first_enabled();
-                if let Some(next) = next
-                    && self.highlighted != Some(next)
-                {
-                    self.highlighted = Some(next);
-                    self.scroll.ensure_visible(next);
-                    MenuOutcome::Changed
+                let level = self.active_level;
+                let next = Self::first_selectable(self.items_at_level(level));
+                if let Some(next) = next {
+                    let changed = self.set_highlight_in_level(level, next);
+                    let closed = self.close_descendants_below(level);
+                    if changed || closed {
+                        MenuOutcome::Changed
+                    } else {
+                        MenuOutcome::Ignored
+                    }
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::End => {
-                let next = self.last_enabled();
-                if let Some(next) = next
-                    && self.highlighted != Some(next)
-                {
-                    self.highlighted = Some(next);
-                    self.scroll.ensure_visible(next);
-                    MenuOutcome::Changed
+                let level = self.active_level;
+                let next = Self::last_selectable(self.items_at_level(level));
+                if let Some(next) = next {
+                    let changed = self.set_highlight_in_level(level, next);
+                    let closed = self.close_descendants_below(level);
+                    if changed || closed {
+                        MenuOutcome::Changed
+                    } else {
+                        MenuOutcome::Ignored
+                    }
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::PageUp => {
-                let step = self.scroll.viewport().max(1) as i32;
-                if self.move_highlight_saturating(-step) {
+                let level = self.active_level;
+                let step = self
+                    .levels
+                    .get(level)
+                    .map(|l| l.scroll.viewport().max(1))
+                    .unwrap_or(1) as i32;
+                if self.move_highlight_saturating_in_level(level, -step) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::PageDown => {
-                let step = self.scroll.viewport().max(1) as i32;
-                if self.move_highlight_saturating(step) {
+                let level = self.active_level;
+                let step = self
+                    .levels
+                    .get(level)
+                    .map(|l| l.scroll.viewport().max(1))
+                    .unwrap_or(1) as i32;
+                if self.move_highlight_saturating_in_level(level, step) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::Enter | Key::Char(' ') => {
-                if let Some(i) = self.highlighted
-                    && i < self.items.len()
-                    && self.items[i].is_action_enabled()
-                {
+                let level = self.active_level;
+                let Some(index) = self.levels.get(level).and_then(|l| l.highlighted) else {
+                    return MenuOutcome::Ignored;
+                };
+                let (is_action, is_submenu) = match self.items_at_level(level).get(index) {
+                    Some(item) => (item.is_action_enabled(), item.is_submenu_enabled()),
+                    None => (false, false),
+                };
+                if is_action {
+                    let path = self.path_for(level, index);
                     self.close();
-                    MenuOutcome::Activate(i)
+                    MenuOutcome::Activate(path)
+                } else if is_submenu && self.enter_submenu_at(level, index) {
+                    MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
                 }
             }
             Key::Char(ch) => {
-                if self.typeahead(ch) {
+                let level = self.active_level;
+                if self.typeahead_in_level(level, ch) {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
@@ -477,53 +1166,75 @@ impl MenuState {
         }
     }
 
-    fn row_at(&self, rect: Rect, x: u16, y: u16) -> Option<usize> {
-        if !rect.contains(x, y) {
-            return None;
-        }
-        let row = (y - rect.y) as usize;
-        let idx = self.scroll.offset() + row;
-        (idx < self.items.len()).then_some(idx)
-    }
-
-    /// Handle a mouse event directed at the open menu using native-style
-    /// press/drag/release selection.
+    /// Handle a mouse event directed at the open menu chain (root plus any
+    /// expanded submenus) using native-style press/drag/release selection.
     ///
-    /// Hosts should forward every event inside `rect`, and should also forward
-    /// left-button `Drag` / `Up` events while the menu is open even when the
-    /// pointer leaves `rect` (for example capture the press that opened the
-    /// menu from a trigger button and keep forwarding the same gesture). The
-    /// gesture works even if no `Down(Left)` was delivered inside the menu,
-    /// such as when the press began on the trigger that opened it.
+    /// `rect` is the root menu rectangle returned by [`MenuState::layout`];
+    /// expanded submenu rectangles come from the last layout and cover hit
+    /// testing for hover/click/drag/wheel. Hosts should forward every event
+    /// inside any open level, and should also forward left-button `Drag` /
+    /// `Up` events while the menu is open even when the pointer leaves the
+    /// rect (for example capture the press that opened the menu from a trigger
+    /// button and keep forwarding the same gesture). The gesture works even if
+    /// no `Down(Left)` was delivered inside the menu, such as when the press
+    /// began on the trigger that opened it.
     ///
     /// Semantics:
-    /// * `Down(Left)` inside arms the press and highlights an enabled action
-    ///   without activating.
-    /// * `Move` / `Drag(Left)` over an enabled action highlights it; moving or
-    ///   dragging outside clears the highlight (returns [`MenuOutcome::Changed`]
-    ///   when the highlight changed).
-    /// * `Up(Left)` over an enabled action closes the menu and returns
-    ///   [`MenuOutcome::Activate`] for that item (a plain `Down` + `Up` click
-    ///   still activates once).
-    /// * `Up(Left)` outside the menu rect closes the menu and returns
-    ///   [`MenuOutcome::Close`] without activating; releasing inside a
-    ///   non-selectable row does not activate and keeps the menu open.
-    /// * Wheel scrolling works inside `rect` as before.
+    /// * `Down(Left)` inside any open level arms the press and highlights an
+    ///   enabled action without activating; hovering/pressing/dragging over an
+    ///   enabled submenu item highlights it and expands its child submenu.
+    ///   Moving to a sibling switches/closes the old subtree; moving from a
+    ///   parent row into its child submenu keeps the chain open.
+    /// * `Move` / `Drag(Left)` over an enabled item updates the hovered level
+    ///   and highlight; leaving all open level rectangles clears highlights and
+    ///   closes submenus (returns [`MenuOutcome::Changed`] when something
+    ///   changed).
+    /// * `Up(Left)` over an enabled leaf action closes the whole chain and
+    ///   returns [`MenuOutcome::Activate`] with its full root→leaf [`MenuPath`];
+    ///   releasing over an enabled submenu expands it and keeps the menu open;
+    ///   releasing inside a non-selectable row does not activate and keeps the
+    ///   menu open; releasing outside every open level rect closes the whole
+    ///   chain and returns [`MenuOutcome::Close`].
+    /// * Wheel scrolling scrolls the hovered level's own [`ScrollState`] by one
+    ///   row per event and makes that level active for keyboard input.
     pub fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> MenuOutcome {
         if !self.open {
             return MenuOutcome::Ignored;
         }
-        let inside = rect.contains(event.x, event.y);
-        match event.kind {
-            MouseKind::ScrollUp if inside => {
-                if self.scroll.scroll_by(-1) {
-                    MenuOutcome::Changed
-                } else {
-                    MenuOutcome::Ignored
-                }
+        if self.levels[0].rect != rect {
+            self.levels[0].rect = rect;
+            if self.levels.len() > 1 {
+                self.layout_open_submenus(
+                    self.layout_bounds,
+                    self.layout_max_width,
+                    self.layout_max_rows,
+                );
             }
-            MouseKind::ScrollDown if inside => {
-                if self.scroll.scroll_by(1) {
+        }
+        let hit = self.level_hit(event.x, event.y);
+        match event.kind {
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                let Some((level, _)) = hit else {
+                    return MenuOutcome::Ignored;
+                };
+                let old_active = self.active_level;
+                self.active_level = level;
+                let scrolled = if matches!(event.kind, MouseKind::ScrollUp) {
+                    self.levels[level].scroll.scroll_by(-1)
+                } else {
+                    self.levels[level].scroll.scroll_by(1)
+                };
+                if scrolled {
+                    self.levels[level].wheel_scrolled = true;
+                    if self.levels.len() > 1 && !self.layout_bounds.is_empty() {
+                        self.layout_open_submenus(
+                            self.layout_bounds,
+                            self.layout_max_width,
+                            self.layout_max_rows,
+                        );
+                    }
+                }
+                if scrolled || old_active != level {
                     MenuOutcome::Changed
                 } else {
                     MenuOutcome::Ignored
@@ -533,47 +1244,79 @@ impl MenuState {
                 if matches!(event.kind, MouseKind::Drag(MouseButton::Left)) {
                     self.pressed = true;
                 }
-                if inside {
-                    let Some(idx) = self.row_at(rect, event.x, event.y) else {
-                        return MenuOutcome::Ignored;
-                    };
-                    if self.items[idx].is_action_enabled() && self.highlighted != Some(idx) {
-                        self.highlighted = Some(idx);
-                        MenuOutcome::Changed
-                    } else {
-                        MenuOutcome::Ignored
+                match hit {
+                    Some((level, Some(idx))) => {
+                        if self.pointer_update_item(level, idx, true) {
+                            MenuOutcome::Changed
+                        } else {
+                            MenuOutcome::Ignored
+                        }
                     }
-                } else if self.highlighted.take().is_some() {
-                    MenuOutcome::Changed
-                } else {
-                    MenuOutcome::Ignored
+                    Some((level, None)) => {
+                        let changed = self.active_level != level;
+                        self.active_level = level;
+                        if changed {
+                            MenuOutcome::Changed
+                        } else {
+                            MenuOutcome::Ignored
+                        }
+                    }
+                    None => {
+                        if self.clear_hover_outside() {
+                            MenuOutcome::Changed
+                        } else {
+                            MenuOutcome::Ignored
+                        }
+                    }
                 }
             }
-            MouseKind::Down(MouseButton::Left) if inside => {
-                self.pressed = true;
-                let Some(idx) = self.row_at(rect, event.x, event.y) else {
+            MouseKind::Down(MouseButton::Left) => {
+                let Some((level, item)) = hit else {
                     return MenuOutcome::Ignored;
                 };
-                if self.items[idx].is_action_enabled() && self.highlighted != Some(idx) {
-                    self.highlighted = Some(idx);
-                    MenuOutcome::Changed
-                } else {
-                    MenuOutcome::Ignored
+                self.pressed = true;
+                match item {
+                    Some(idx) => {
+                        if self.pointer_update_item(level, idx, true) {
+                            MenuOutcome::Changed
+                        } else {
+                            MenuOutcome::Ignored
+                        }
+                    }
+                    None => {
+                        let changed = self.active_level != level;
+                        self.active_level = level;
+                        if changed {
+                            MenuOutcome::Changed
+                        } else {
+                            MenuOutcome::Ignored
+                        }
+                    }
                 }
             }
             MouseKind::Up(MouseButton::Left) => {
                 self.pressed = false;
-                if !inside {
+                let Some((level, item)) = hit else {
                     self.close();
                     return MenuOutcome::Close;
-                }
-                let Some(idx) = self.row_at(rect, event.x, event.y) else {
+                };
+                let Some(idx) = item else {
                     return MenuOutcome::Ignored;
                 };
-                if self.items[idx].is_action_enabled() {
-                    self.highlighted = Some(idx);
+                let (is_action, is_submenu) = match self.items_at_level(level).get(idx) {
+                    Some(item) => (item.is_action_enabled(), item.is_submenu_enabled()),
+                    None => (false, false),
+                };
+                if is_action {
+                    let path = self.path_for(level, idx);
                     self.close();
-                    MenuOutcome::Activate(idx)
+                    MenuOutcome::Activate(path)
+                } else if is_submenu {
+                    if self.pointer_update_item(level, idx, true) {
+                        MenuOutcome::Changed
+                    } else {
+                        MenuOutcome::Ignored
+                    }
                 } else {
                     MenuOutcome::Ignored
                 }
@@ -582,7 +1325,14 @@ impl MenuState {
         }
     }
 
-    /// Compute the menu rectangle inside `bounds`, updating scroll viewport.
+    /// Compute the root menu rectangle inside `bounds` and lay out any open
+    /// submenu chain, updating each level's scroll viewport. Call each frame
+    /// before drawing or handling events when cascading submenus are used.
+    ///
+    /// Submenus open to the right of their parent level aligned with the
+    /// parent item row, flip left when the right side lacks room, and are
+    /// clamped inside `bounds`; each level scrolls independently using the
+    /// same `max_rows`/`max_width` limits.
     pub fn layout(
         &mut self,
         anchor: Rect,
@@ -592,24 +1342,7 @@ impl MenuState {
         placement: PopupPlacement,
         gap: u16,
     ) -> Rect {
-        let mut width = 12u16;
-        for item in &self.items {
-            match item {
-                MenuItem::Action { label, hint, .. } => {
-                    let mut w = text_width(label).saturating_add(4);
-                    if let Some(h) = hint {
-                        w = w.saturating_add(text_width(h)).saturating_add(2);
-                    }
-                    width = width.max(w);
-                }
-                MenuItem::Section { label } => {
-                    width = width.max(text_width(label).saturating_add(4));
-                }
-                MenuItem::Separator => {
-                    width = width.max(4);
-                }
-            }
-        }
+        let width = menu_items_width(&self.items);
         let w = width.min(max_width.max(1)).min(bounds.w.max(1)).max(1);
         let rows = self
             .items
@@ -618,31 +1351,40 @@ impl MenuState {
             .min(max_rows.max(1) as usize)
             .min(bounds.h.max(1) as usize) as u16;
         let rect = place_overlay(anchor, (w, rows), bounds, placement, gap);
-        self.scroll.set_len(self.items.len());
-        self.scroll.set_viewport(rect.h);
-        if let Some(i) = self.highlighted {
-            self.scroll.ensure_visible(i);
+        self.layout_bounds = bounds;
+        self.layout_max_width = max_width;
+        self.layout_max_rows = max_rows;
+        self.levels[0].rect = rect;
+        self.levels[0].scroll.set_len(self.items.len());
+        self.levels[0].scroll.set_viewport(rect.h);
+        if !self.levels[0].wheel_scrolled
+            && let Some(i) = self.levels[0].highlighted
+        {
+            self.levels[0].scroll.ensure_visible(i);
         }
+        self.layout_open_submenus(bounds, max_width, max_rows);
         rect
     }
 
-    /// Render the open menu inside `rect`.
-    pub fn render(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
+    fn render_level(&self, view: &mut View<'_>, level: usize, rect: Rect, style: &PopupStyle) {
         if rect.is_empty() {
             return;
         }
+        let items = self.items_at_level(level);
+        let level_state = &self.levels[level];
         let mut field = view.region(rect);
         field.fill_char(field.rect(), ' ', style.background);
         field.outline(field.rect(), style.border);
-        if self.items.is_empty() {
+        if items.is_empty() {
             field.print(1, 0, "(empty)", style.muted);
             return;
         }
         for row in 0..rect.h {
-            let pos = self.scroll.offset() + row as usize;
-            let Some(item) = self.items.get(pos) else {
+            let pos = level_state.scroll.offset() + row as usize;
+            let Some(item) = items.get(pos) else {
                 break;
             };
+            let highlighted = item.is_selectable() && level_state.highlighted == Some(pos);
             match item {
                 MenuItem::Section { label } => {
                     if rect.w > 2 {
@@ -662,7 +1404,6 @@ impl MenuState {
                     disabled,
                     danger,
                 } => {
-                    let highlighted = !*disabled && self.highlighted == Some(pos);
                     let eff = if *disabled {
                         style.disabled
                     } else if highlighted {
@@ -691,13 +1432,61 @@ impl MenuState {
                         field.print_clipped(w.saturating_sub(hint_w + 2), row, hint_w, h, eff);
                     }
                 }
+                MenuItem::Submenu {
+                    label, disabled, ..
+                } => {
+                    let eff = if *disabled {
+                        style.disabled
+                    } else if highlighted {
+                        style.selected
+                    } else {
+                        style.text
+                    };
+                    if highlighted {
+                        field.fill_char(Rect::new(0, row, rect.w, 1), ' ', style.selected);
+                    }
+                    let w = rect.w;
+                    let label_w = w.saturating_sub(4 + SUBMENU_ARROW_WIDTH + 1).max(1);
+                    if w > 2 {
+                        field.print_clipped(1, row, label_w, label, eff);
+                    }
+                    if w >= 3 {
+                        let mut buf = [0u8; 4];
+                        field.print(
+                            w.saturating_sub(2),
+                            row,
+                            SUBMENU_ARROW.encode_utf8(&mut buf),
+                            eff,
+                        );
+                    }
+                }
             }
+        }
+    }
+
+    /// Render the open menu and any expanded submenus using the resolved
+    /// geometry from the last [`MenuState::layout`] call. `rect` is the root
+    /// popup rectangle returned by `layout`.
+    pub fn render(&self, view: &mut View<'_>, rect: Rect, style: &PopupStyle) {
+        if rect.is_empty() {
+            return;
+        }
+        for level in 0..self.levels.len() {
+            let level_rect = if level == 0 {
+                rect
+            } else {
+                self.levels[level].rect
+            };
+            if level_rect.is_empty() {
+                continue;
+            }
+            self.render_level(view, level, level_rect, style);
         }
     }
 }
 
 /// Outcome of a [`DropdownButton`] mouse or keyboard interaction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropdownOutcome {
     /// Event was not relevant to the dropdown (closed and outside the trigger,
     /// non-left mouse buttons, or unchanged highlight outside the popup).
@@ -707,8 +1496,9 @@ pub enum DropdownOutcome {
     /// Highlight/scroll changed, or the trigger press was released on the
     /// trigger while keeping the menu open.
     Changed,
-    /// Menu item at this index was activated (menu closed in state).
-    Activate(usize),
+    /// Leaf menu action at this full root→leaf [`MenuPath`] was activated
+    /// (the whole menu chain closed in state).
+    Activate(MenuPath),
     /// Menu closed without activation (outside press/release, trigger click
     /// toggle, or `Esc`; menu closed in state).
     Close,
@@ -815,13 +1605,13 @@ impl DropdownButton {
         self.trigger_pressed
     }
 
-    /// Highlighted menu item index while open.
-    pub const fn highlighted(&self) -> Option<usize> {
+    /// Highlighted root-level menu item index while open.
+    pub fn highlighted(&self) -> Option<usize> {
         self.menu.highlighted()
     }
 
-    /// First visible menu item index.
-    pub const fn scroll_offset(&self) -> usize {
+    /// First visible root-level menu item index.
+    pub fn scroll_offset(&self) -> usize {
         self.menu.scroll_offset()
     }
 
@@ -915,7 +1705,7 @@ impl DropdownButton {
             MenuOutcome::Ignored => DropdownOutcome::Ignored,
             MenuOutcome::Changed => DropdownOutcome::Changed,
             MenuOutcome::Close => DropdownOutcome::Close,
-            MenuOutcome::Activate(index) => DropdownOutcome::Activate(index),
+            MenuOutcome::Activate(path) => DropdownOutcome::Activate(path),
         }
     }
 
@@ -946,20 +1736,22 @@ impl DropdownButton {
     ///   item). A drag confined to the trigger rectangle counts as jitter and
     ///   is not treated as drag selection.
     /// * Once a `Drag(Left)` leaves the trigger rectangle, the press becomes an
-    ///   explicit drag. Releasing over any enabled visible popup item
-    ///   ([`DropdownOutcome::Activate`]`(index)`) — including an item in a
-    ///   clamped popup that overlaps the trigger rectangle, even after
-    ///   dragging away and back — activates it. Releasing outside the popup
-    ///   after dragging cancels ([`DropdownOutcome::Close`]), including over
-    ///   the trigger area not covered by the popup.
+    ///   explicit drag. Releasing over any enabled visible leaf action
+    ///   ([`DropdownOutcome::Activate`]) — including an item in a clamped
+    ///   popup or cascaded submenu overlapping the trigger rectangle, even
+    ///   after dragging away and back — activates it and returns its full
+    ///   root→leaf [`MenuPath`]. Releasing outside the whole expanded popup
+    ///   chain after dragging cancels ([`DropdownOutcome::Close`]), including
+    ///   over the trigger area not covered by the popup.
     /// * A second `Down(Left)` on the trigger while open toggles it closed
-    ///   only when the point is outside the visible popup (a visible popup hit
-    ///   takes precedence even if the popup overlaps the trigger rectangle);
-    ///   `Down(Left)` outside the popup/trigger also closes; releases outside
-    ///   close without activation.
+    ///   only when the point is outside the visible popup chain (a visible
+    ///   popup/submenu hit takes precedence even if the popup overlaps the
+    ///   trigger rectangle); `Down(Left)` outside the chain/trigger also
+    ///   closes; releases outside close without activation.
     /// * While open, menu clicks/drags/releases/wheel are delegated to
-    ///   [`MenuState::handle_mouse`]; right/middle clicks are ignored so
-    ///   context menus are unaffected.
+    ///   [`MenuState::handle_mouse`] and hit testing covers all expanded
+    ///   submenu rectangles; right/middle clicks are ignored so context menus
+    ///   are unaffected.
     pub fn handle_mouse(&mut self, event: MouseEvent) -> DropdownOutcome {
         if !self.menu.is_open() {
             self.trigger_pressed = false;
@@ -980,7 +1772,8 @@ impl DropdownButton {
         }
 
         let in_trigger = self.trigger_rect.contains(event.x, event.y);
-        let in_popup = self.popup_rect.contains(event.x, event.y);
+        let in_popup = self.popup_rect.contains(event.x, event.y)
+            || self.menu.contains_point(event.x, event.y);
         if self.trigger_pressed {
             return match event.kind {
                 MouseKind::Up(MouseButton::Left) => {
@@ -1072,7 +1865,8 @@ impl DropdownButton {
     ///
     /// While open, keys are delegated to [`MenuState::handle_key`] (`Up` /
     /// `Down` / `Home` / `End` / `PageUp` / `PageDown` / typeahead /
-    /// `Enter` / `Space` / `Esc`). While closed, `Down`, `Enter` or `Space`
+    /// `Enter` / `Space` / `Right` / `Left` / `Esc`) for the active menu level,
+    /// including cascaded submenus. While closed, `Down`, `Enter` or `Space`
     /// opens the menu.
     pub fn handle_key(&mut self, key: Key) -> DropdownOutcome {
         if !self.menu.is_open() {
@@ -1771,7 +2565,10 @@ mod tests {
         assert_eq!(menu.highlighted(), Some(0));
         assert_eq!(menu.handle_key(Key::Char('r')), MenuOutcome::Changed);
         assert_eq!(menu.highlighted(), Some(3));
-        assert_eq!(menu.handle_key(Key::Enter), MenuOutcome::Activate(3));
+        assert_eq!(
+            menu.handle_key(Key::Enter),
+            MenuOutcome::Activate(MenuPath::root(3))
+        );
         assert!(!menu.is_open());
     }
 
@@ -1809,7 +2606,7 @@ mod tests {
             rect,
             mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left)),
         );
-        assert_eq!(click, MenuOutcome::Activate(0));
+        assert_eq!(click, MenuOutcome::Activate(MenuPath::root(0)));
         assert!(!menu.is_open());
         assert!(!menu.is_pressed());
 
@@ -2094,7 +2891,7 @@ mod tests {
                 rect,
                 mouse(rect.x + 1, rect.y + 3, MouseKind::Up(MouseButton::Left))
             ),
-            MenuOutcome::Activate(3)
+            MenuOutcome::Activate(MenuPath::root(3))
         );
         assert!(!menu.is_open());
         assert!(!menu.is_pressed());
@@ -2116,7 +2913,7 @@ mod tests {
                 rect,
                 mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left))
             ),
-            MenuOutcome::Activate(0)
+            MenuOutcome::Activate(MenuPath::root(0))
         );
         assert!(!menu.is_open());
 
@@ -2162,7 +2959,7 @@ mod tests {
                 rect,
                 mouse(rect.x + 1, rect.y + 3, MouseKind::Up(MouseButton::Left))
             ),
-            MenuOutcome::Activate(3)
+            MenuOutcome::Activate(MenuPath::root(3))
         );
         assert!(!menu.is_open());
 
@@ -2205,7 +3002,7 @@ mod tests {
                 rect,
                 mouse(rect.x + 1, rect.y + 3, MouseKind::Up(MouseButton::Left))
             ),
-            MenuOutcome::Activate(3)
+            MenuOutcome::Activate(MenuPath::root(3))
         );
         assert!(!menu.is_open());
 
@@ -2217,7 +3014,7 @@ mod tests {
                 rect,
                 mouse(rect.x + 1, rect.y, MouseKind::Up(MouseButton::Left))
             ),
-            MenuOutcome::Activate(0)
+            MenuOutcome::Activate(MenuPath::root(0))
         );
         assert!(!menu.is_open());
         assert!(!menu.is_pressed());
@@ -2284,7 +3081,7 @@ mod tests {
         let _ = dropdown.handle_mouse(mouse(item_x, item_y, MouseKind::Down(MouseButton::Left)));
         assert_eq!(
             dropdown.handle_mouse(mouse(item_x, item_y, MouseKind::Up(MouseButton::Left))),
-            DropdownOutcome::Activate(0)
+            DropdownOutcome::Activate(MenuPath::root(0))
         );
         assert!(!dropdown.is_open());
     }
@@ -2309,7 +3106,7 @@ mod tests {
         let release3 = mouse(popup.x + 1, popup.y + 3, MouseKind::Up(MouseButton::Left));
         assert_eq!(
             dropdown.handle_mouse(release3),
-            DropdownOutcome::Activate(3)
+            DropdownOutcome::Activate(MenuPath::root(3))
         );
         assert!(!dropdown.is_open());
         assert!(!dropdown.is_trigger_pressed());
@@ -2412,7 +3209,7 @@ mod tests {
         assert_eq!(dropdown.handle_key(Key::Char(' ')), DropdownOutcome::Open);
         assert_eq!(
             dropdown.handle_key(Key::Enter),
-            DropdownOutcome::Activate(0)
+            DropdownOutcome::Activate(MenuPath::root(0))
         );
         assert!(!dropdown.is_open());
 
@@ -2482,7 +3279,7 @@ mod tests {
         let _ = dropdown.handle_mouse(item2);
         assert_eq!(
             dropdown.handle_mouse(item2_release),
-            DropdownOutcome::Activate(2)
+            DropdownOutcome::Activate(MenuPath::root(2))
         );
         assert!(!dropdown.is_open());
 
@@ -2509,7 +3306,7 @@ mod tests {
         assert_eq!(overlap_click.highlighted(), Some(5));
         assert_eq!(
             overlap_click.handle_mouse(overlap_up),
-            DropdownOutcome::Activate(5)
+            DropdownOutcome::Activate(MenuPath::root(5))
         );
         assert!(!overlap_click.is_open());
 
@@ -2540,7 +3337,7 @@ mod tests {
         assert_eq!(dragged.highlighted(), Some(2));
         assert_eq!(
             dragged.handle_mouse(item2_release),
-            DropdownOutcome::Activate(2)
+            DropdownOutcome::Activate(MenuPath::root(2))
         );
         assert!(!dragged.is_open());
 
@@ -2605,7 +3402,7 @@ mod tests {
         assert_eq!(away_back.highlighted(), Some(2));
         assert_eq!(
             away_back.handle_mouse(item2_release),
-            DropdownOutcome::Activate(2)
+            DropdownOutcome::Activate(MenuPath::root(2))
         );
         assert!(!away_back.is_open());
 
@@ -2624,7 +3421,7 @@ mod tests {
         assert_eq!(away_overlap.highlighted(), Some(5));
         assert_eq!(
             away_overlap.handle_mouse(release),
-            DropdownOutcome::Activate(5)
+            DropdownOutcome::Activate(MenuPath::root(5))
         );
         assert!(!away_overlap.is_open());
 
@@ -2641,7 +3438,10 @@ mod tests {
             DropdownOutcome::Changed
         );
         assert_eq!(returned.highlighted(), Some(5));
-        assert_eq!(returned.handle_mouse(release), DropdownOutcome::Activate(5));
+        assert_eq!(
+            returned.handle_mouse(release),
+            DropdownOutcome::Activate(MenuPath::root(5))
+        );
         assert!(!returned.is_open());
 
         // Narrow clamped popup leaves part of the trigger outside the popup:
@@ -2844,6 +3644,624 @@ mod tests {
             let mut v = buf.view();
             bar.render(&mut v, rect, &ControlStyle::default());
         }
+    }
+
+    fn cascade_items() -> Vec<MenuItem> {
+        vec![
+            MenuItem::section("Root"),
+            MenuItem::action("Open"),
+            MenuItem::submenu(
+                "More",
+                vec![
+                    MenuItem::action("Alpha"),
+                    MenuItem::separator(),
+                    MenuItem::submenu(
+                        "Deeper",
+                        vec![
+                            MenuItem::action("One"),
+                            MenuItem::action("Two"),
+                            MenuItem::submenu("Deepest", vec![MenuItem::action("Leaf")]),
+                            MenuItem::action("Three").disabled(),
+                        ],
+                    ),
+                    MenuItem::action("Beta").hint("Ctrl+B"),
+                    MenuItem::action("Blocked").disabled(),
+                ],
+            ),
+            MenuItem::action("Delete").disabled(),
+            MenuItem::submenu("Blocked submenu", vec![MenuItem::action("Never")]).disabled(),
+            MenuItem::action("Quit"),
+        ]
+    }
+
+    const CASCADE_BOUNDS: Rect = Rect::new(0, 0, 80, 20);
+    const CASCADE_ANCHOR: Rect = Rect::new(2, 1, 4, 1);
+
+    #[test]
+    fn submenu_layout_keyboard_paths_and_esc_layering() {
+        let mut menu = MenuState::new(cascade_items());
+        assert_eq!(menu.selectable_count(), 3); // Open, More, Quit
+        assert!(menu.items()[2].is_submenu());
+        assert!(menu.items()[2].is_submenu_enabled());
+        assert_eq!(menu.items()[2].label(), Some("More"));
+        assert_eq!(
+            menu.items()[2].submenu_items().map(<[MenuItem]>::len),
+            Some(5)
+        );
+        assert!(menu.items()[4].is_submenu());
+        assert!(!menu.items()[4].is_submenu_enabled());
+        assert!(!menu.items()[4].is_selectable());
+        assert_eq!(
+            menu.item_at_path(&MenuPath::new([2, 2, 2, 0]))
+                .and_then(MenuItem::label),
+            Some("Leaf")
+        );
+        assert!(menu.item_at_path(&MenuPath::new([2, 9])).is_none());
+
+        assert!(menu.open());
+        assert_eq!(menu.highlighted(), Some(1));
+        let root = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        assert_eq!(menu.level_rect(0), Some(root));
+
+        // Right on a leaf action is ignored; Down skips disabled/section rows.
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Ignored);
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(2)); // More
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2]));
+        let child = menu.level_rect(1).expect("child submenu rect");
+        assert_eq!(child.x, root.right());
+        assert_eq!(child.y, root.y + 2); // aligned with parent More row
+        assert_eq!(menu.highlighted_at(1), Some(0)); // Alpha
+        assert_eq!(menu.highlighted_at(0), Some(2)); // parent stays highlighted
+
+        // Down in active child skips separator; Enter/Space expand submenu.
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted_at(1), Some(2)); // Deeper
+        assert_eq!(menu.handle_key(Key::Enter), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 2);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2, 2]));
+        let grand = menu.level_rect(2).expect("grandchild rect");
+        assert_eq!(grand.x, child.right());
+        assert_eq!(grand.y, child.y + 2);
+        assert_eq!(menu.highlighted_at(2), Some(0)); // One
+
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted_at(2), Some(1)); // Two
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted_at(2), Some(2)); // Deepest
+        // Space enters nested submenu too.
+        assert_eq!(menu.handle_key(Key::Char(' ')), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 3);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2, 2, 2]));
+        let leaf_rect = menu.level_rect(3).expect("fourth level rect");
+        assert_eq!(leaf_rect.x, grand.right());
+        assert_eq!(leaf_rect.y, grand.y + 2);
+        assert_eq!(menu.highlighted_at(3), Some(0)); // Leaf
+
+        // Activating a leaf returns the full root→leaf path and closes all.
+        assert_eq!(
+            menu.handle_key(Key::Enter),
+            MenuOutcome::Activate(MenuPath::new([2, 2, 2, 0]))
+        );
+        assert!(!menu.is_open());
+        assert_eq!(menu.active_level(), 0);
+        assert_eq!(menu.level_rect(1), None);
+
+        // Left returns to the parent level and closes the current subtree.
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let _ = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 2);
+        assert_eq!(menu.handle_key(Key::Left), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2]));
+        assert_eq!(menu.level_rect(2), None);
+        assert_eq!(menu.highlighted_at(1), Some(2));
+        assert_eq!(menu.handle_key(Key::Left), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 0);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([]));
+        assert_eq!(menu.level_rect(1), None);
+        assert_eq!(menu.handle_key(Key::Left), MenuOutcome::Ignored);
+
+        // Esc closes one open submenu per key and returns Close on the root.
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let _ = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Esc), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2]));
+        assert!(menu.is_open());
+        assert_eq!(menu.handle_key(Key::Esc), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 0);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([]));
+        assert!(menu.is_open());
+        assert_eq!(menu.handle_key(Key::Esc), MenuOutcome::Close);
+        assert!(!menu.is_open());
+
+        // Keyboard navigation/typeahead act only on the active level.
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let _ = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        assert_eq!(menu.handle_key(Key::Home), MenuOutcome::Ignored);
+        assert_eq!(menu.handle_key(Key::End), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(5)); // Quit, disabled submenu skipped
+        assert_eq!(menu.handle_key(Key::Home), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(1));
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Char('b')), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted_at(1), Some(3)); // Beta
+        assert_eq!(menu.highlighted_at(0), Some(2)); // root unchanged
+        assert_eq!(menu.handle_key(Key::Left), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Char('q')), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted(), Some(5)); // Quit in root
+
+        // Disabled submenu/action rows cannot be expanded or selected by mouse.
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let root = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        let disabled_sub = mouse(root.x + 1, root.y + 4, MouseKind::Move);
+        assert_eq!(menu.handle_mouse(root, disabled_sub), MenuOutcome::Ignored);
+        assert_eq!(menu.highlighted(), Some(1));
+        assert_eq!(menu.level_rect(1), None);
+        let disabled_action = mouse(root.x + 1, root.y + 3, MouseKind::Down(MouseButton::Left));
+        assert_eq!(
+            menu.handle_mouse(root, disabled_action),
+            MenuOutcome::Ignored
+        );
+        assert_eq!(menu.level_rect(1), None);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([]));
+    }
+
+    #[test]
+    fn submenu_layout_flips_clamps_and_renders_cascade() {
+        let style = high_contrast_popup();
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let root = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        for key in [
+            Key::Down,
+            Key::Right,
+            Key::Down,
+            Key::Right,
+            Key::Down,
+            Key::Down,
+            Key::Right,
+        ] {
+            assert_eq!(menu.handle_key(key), MenuOutcome::Changed);
+        }
+        assert_eq!(menu.active_level(), 3);
+        let child = menu.level_rect(1).unwrap();
+        let grand = menu.level_rect(2).unwrap();
+        let leaf_rect = menu.level_rect(3).unwrap();
+        assert_eq!(child.x, root.right());
+        assert_eq!(grand.x, child.right());
+        assert_eq!(leaf_rect.x, grand.right());
+        assert_eq!(child.y, root.y + 2);
+        assert_eq!(grand.y, child.y + 2);
+        assert_eq!(leaf_rect.y, grand.y + 2);
+
+        let mut buf = Buffer::new(80, 20);
+        {
+            let mut v = buf.view();
+            menu.render(&mut v, root, &style);
+        }
+        // Every open level is drawn with the same border and full-row highlight
+        // on its parent/active row; every submenu row shows a right arrow.
+        assert_eq!(buf.cell(root.x + root.w - 2, root.y + 2).ch, '▸');
+        assert_eq!(buf.cell(child.x + child.w - 2, child.y + 2).ch, '▸');
+        assert_eq!(buf.cell(grand.x + grand.w - 2, grand.y + 2).ch, '▸');
+        for x in root.x..root.right() {
+            assert_eq!(buf.cell(x, root.y + 2).style.bg, style.selected.bg);
+        }
+        for x in child.x..child.right() {
+            assert_eq!(buf.cell(x, child.y + 2).style.bg, style.selected.bg);
+        }
+        for x in grand.x..grand.right() {
+            assert_eq!(buf.cell(x, grand.y + 2).style.bg, style.selected.bg);
+        }
+        assert_eq!(buf.horizontal_rule(child.x, child.y), Some(style.border));
+        assert_eq!(buf.horizontal_rule(grand.x, grand.y), Some(style.border));
+        assert_eq!(
+            buf.horizontal_rule(leaf_rect.x, leaf_rect.y),
+            Some(style.border)
+        );
+        assert_eq!(buf.cell(leaf_rect.x + 1, leaf_rect.y).ch, 'L'); // Leaf
+
+        // Right edge: child flips to the left of the parent and stays clamped.
+        let mut right_menu = MenuState::new(cascade_items());
+        assert!(right_menu.open());
+        let bounds = Rect::new(0, 0, 40, 12);
+        let anchor = Rect::new(34, 1, 4, 1);
+        let root = right_menu.layout(anchor, bounds, 30, 8, PopupPlacement::Below, 0);
+        assert_eq!(right_menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(right_menu.handle_key(Key::Right), MenuOutcome::Changed);
+        let child = right_menu.level_rect(1).unwrap();
+        assert!(child.x < root.x);
+        assert!(child.right() <= root.x);
+        assert!(child.x >= bounds.x);
+        assert!(child.right() <= bounds.right());
+        assert!(child.bottom() <= bounds.bottom());
+
+        // Bottom edge: tall submenu is clamped inside bounds while covering the
+        // parent item row.
+        let mut bottom_menu = MenuState::new(cascade_items());
+        assert!(bottom_menu.open());
+        let bounds = Rect::new(0, 0, 60, 6);
+        let root = bottom_menu.layout(
+            Rect::new(2, 1, 4, 1),
+            bounds,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        assert_eq!(bottom_menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(bottom_menu.handle_key(Key::Right), MenuOutcome::Changed);
+        let child = bottom_menu.level_rect(1).unwrap();
+        assert!(child.y >= bounds.y);
+        assert!(child.bottom() <= bounds.bottom());
+        assert!(child.y <= root.y + 2);
+        assert!(child.bottom() > root.y + 2);
+
+        // Narrow bounds clamp both root and child inside bounds even when
+        // neither side has full room.
+        let mut narrow = MenuState::new(cascade_items());
+        assert!(narrow.open());
+        let bounds = Rect::new(4, 3, 18, 8);
+        let root = narrow.layout(
+            Rect::new(4, 3, 2, 1),
+            bounds,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        assert!(root.x >= bounds.x && root.right() <= bounds.right());
+        assert_eq!(narrow.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(narrow.handle_key(Key::Right), MenuOutcome::Changed);
+        let child = narrow.level_rect(1).unwrap();
+        assert!(child.x >= bounds.x && child.right() <= bounds.right());
+        assert!(child.y >= bounds.y && child.bottom() <= bounds.bottom());
+    }
+
+    #[test]
+    fn submenu_mouse_hover_press_drag_release_and_outside_close() {
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let root = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        let more = (root.x + 1, root.y + 2);
+
+        // Hovering a submenu row expands its child but keeps the parent highlighted.
+        assert_eq!(
+            menu.handle_mouse(root, mouse(more.0, more.1, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), Some(2));
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2]));
+        let child = menu.level_rect(1).expect("child opened by hover");
+        assert_eq!(child.x, root.right());
+        assert_eq!(menu.active_level(), 0);
+
+        // Moving from the parent row into its child submenu does not close it.
+        let deeper = (child.x + 1, child.y + 2);
+        assert_eq!(
+            menu.handle_mouse(root, mouse(deeper.0, deeper.1, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2, 2]));
+        let grand = menu.level_rect(2).expect("grandchild opened by hover");
+        assert_eq!(child.x, root.right());
+        assert_eq!(menu.highlighted(), Some(2));
+        assert_eq!(menu.highlighted_at(1), Some(2));
+
+        // Moving into the grandchild keeps the whole chain open.
+        assert_eq!(
+            menu.handle_mouse(root, mouse(grand.x + 1, grand.y, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.active_level(), 2);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2, 2]));
+        assert_eq!(menu.highlighted_at(2), Some(0));
+
+        // Moving to a sibling action in the child closes the old grandchild.
+        let beta = (child.x + 1, child.y + 3);
+        assert_eq!(
+            menu.handle_mouse(root, mouse(beta.0, beta.1, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.highlighted_at(1), Some(3));
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2]));
+        assert_eq!(menu.level_rect(2), None);
+
+        // Moving back to the parent row keeps the child open; moving to a
+        // sibling root action closes the whole subtree.
+        assert_eq!(
+            menu.handle_mouse(root, mouse(more.0, more.1, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([2]));
+        assert_eq!(menu.active_level(), 0);
+        let open = (root.x + 1, root.y + 1);
+        assert_eq!(
+            menu.handle_mouse(root, mouse(open.0, open.1, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), Some(1));
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([]));
+        assert_eq!(menu.level_rect(1), None);
+
+        // Moving outside every open level clears the hover and closes submenus.
+        assert_eq!(
+            menu.handle_mouse(root, mouse(more.0, more.1, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert!(!menu.open_submenu_path().is_empty());
+        assert_eq!(
+            menu.handle_mouse(root, mouse(79, 19, MouseKind::Move)),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted(), None);
+        assert_eq!(menu.open_submenu_path(), MenuPath::new([]));
+
+        // Press/drag over a submenu row opens it without activating/closing.
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let root = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        let more = (root.x + 1, root.y + 2);
+        assert_eq!(
+            menu.handle_mouse(
+                root,
+                mouse(more.0, more.1, MouseKind::Down(MouseButton::Left))
+            ),
+            MenuOutcome::Changed
+        );
+        assert!(menu.is_pressed());
+        assert!(menu.is_open());
+        assert_eq!(menu.highlighted(), Some(2));
+        let child = menu.level_rect(1).unwrap();
+        // Releasing on the submenu row itself keeps it open, does not activate.
+        let _ = menu.handle_mouse(
+            root,
+            mouse(more.0, more.1, MouseKind::Up(MouseButton::Left)),
+        );
+        assert!(menu.is_open());
+        assert!(!menu.is_pressed());
+        assert_eq!(menu.highlighted(), Some(2));
+
+        // Drag from the parent row into a child leaf and release activates the
+        // full nested path and closes the whole chain.
+        let leaf = (child.x + 1, child.y); // Alpha at child row 0
+        assert_eq!(
+            menu.handle_mouse(
+                root,
+                mouse(leaf.0, leaf.1, MouseKind::Drag(MouseButton::Left))
+            ),
+            MenuOutcome::Changed
+        );
+        assert_eq!(menu.highlighted_at(1), Some(0));
+        assert_eq!(
+            menu.handle_mouse(
+                root,
+                mouse(leaf.0, leaf.1, MouseKind::Up(MouseButton::Left))
+            ),
+            MenuOutcome::Activate(MenuPath::new([2, 0]))
+        );
+        assert!(!menu.is_open());
+        assert!(!menu.is_pressed());
+
+        // Releasing outside the whole chain (root + expanded child) closes it.
+        let mut menu = MenuState::new(cascade_items());
+        assert!(menu.open());
+        let root = menu.layout(
+            CASCADE_ANCHOR,
+            CASCADE_BOUNDS,
+            30,
+            8,
+            PopupPlacement::Below,
+            0,
+        );
+        let _ = menu.handle_mouse(root, mouse(more.0, more.1, MouseKind::Move));
+        assert!(!menu.open_submenu_path().is_empty());
+        assert_eq!(
+            menu.handle_mouse(root, mouse(79, 19, MouseKind::Up(MouseButton::Left))),
+            MenuOutcome::Close
+        );
+        assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn submenu_levels_scroll_independently_and_layout_is_stable() {
+        let level2: Vec<MenuItem> = (0..10)
+            .map(|i| MenuItem::action(format!("Two {i}")))
+            .collect();
+        let mut level1_items = vec![MenuItem::submenu("Nested", level2)];
+        for i in 0..8 {
+            level1_items.push(MenuItem::action(format!("One {i}")));
+        }
+        let mut menu = MenuState::new(vec![
+            MenuItem::action("Top"),
+            MenuItem::submenu("Main", level1_items),
+        ]);
+        assert!(menu.open());
+        let bounds = Rect::new(0, 0, 60, 12);
+        let anchor = Rect::new(2, 1, 4, 1);
+        let root = menu.layout(anchor, bounds, 24, 3, PopupPlacement::Below, 0);
+        assert_eq!(menu.handle_key(Key::Down), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.handle_key(Key::Right), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 2);
+        let level1_rect = menu.level_rect(1).unwrap();
+        let level2_rect = menu.level_rect(2).unwrap();
+        assert_eq!(level1_rect.h, 3);
+        assert_eq!(level2_rect.h, 3);
+        assert_eq!(menu.highlighted_at(2), Some(0));
+        assert_eq!(menu.scroll_offset_at(2), 0);
+
+        // Wheel over level 2 scrolls only level 2; selection stays put and the
+        // offset survives the next frame's layout call.
+        let over_l2 = mouse(level2_rect.x + 1, level2_rect.y + 1, MouseKind::ScrollDown);
+        assert_eq!(menu.handle_mouse(root, over_l2), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 2);
+        assert_eq!(menu.scroll_offset_at(2), 1);
+        assert_eq!(menu.scroll_offset_at(1), 0);
+        assert_eq!(menu.scroll_offset_at(0), 0);
+        assert_eq!(menu.highlighted_at(2), Some(0));
+        let _ = menu.layout(anchor, bounds, 24, 3, PopupPlacement::Below, 0);
+        assert_eq!(menu.scroll_offset_at(2), 1);
+        for _ in 0..12 {
+            let _ = menu.handle_mouse(root, over_l2);
+        }
+        assert_eq!(menu.scroll_offset_at(2), 7); // 10 items - 3 rows
+        assert_eq!(menu.highlighted_at(2), Some(0));
+        let up_l2 = mouse(level2_rect.x + 1, level2_rect.y + 1, MouseKind::ScrollUp);
+        for _ in 0..12 {
+            let _ = menu.handle_mouse(root, up_l2);
+        }
+        assert_eq!(menu.scroll_offset_at(2), 0);
+
+        // Wheel over level 1 scrolls only level 1 and makes it active.
+        let over_l1 = mouse(level1_rect.x + 1, level1_rect.y + 1, MouseKind::ScrollDown);
+        assert_eq!(menu.handle_mouse(root, over_l1), MenuOutcome::Changed);
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.scroll_offset_at(1), 1);
+        assert_eq!(menu.scroll_offset_at(2), 0);
+        assert_eq!(menu.scroll_offset_at(0), 0);
+        assert_eq!(menu.highlighted_at(1), Some(0)); // Nested stays highlighted
+
+        // Keyboard Page/Up/Down act on the active level (level 1) and keep its
+        // selection visible without touching other levels.
+        let before_root = menu.scroll_offset_at(0);
+        assert_eq!(menu.handle_key(Key::PageDown), MenuOutcome::Changed);
+        assert!(menu.highlighted_at(1).unwrap() >= 1);
+        assert_eq!(menu.active_level(), 1);
+        assert_eq!(menu.scroll_offset_at(0), before_root);
+        assert_eq!(menu.scroll_offset_at(2), 0);
+        assert_eq!(menu.handle_key(Key::Home), MenuOutcome::Changed);
+        assert_eq!(menu.highlighted_at(1), Some(0));
+        assert_eq!(menu.scroll_offset_at(1), 0);
+    }
+
+    #[test]
+    fn dropdown_button_cascades_submenus_and_returns_full_paths() {
+        let mut dropdown = DropdownButton::new(cascade_items());
+        let trigger = Rect::new(2, 1, 20, 1);
+        let bounds = Rect::new(0, 0, 80, 20);
+        let popup = dropdown.layout(trigger, bounds, 30, 8, PopupPlacement::Below, 0);
+        let press = mouse(trigger.x + 1, trigger.y, MouseKind::Down(MouseButton::Left));
+        let release = mouse(trigger.x + 1, trigger.y, MouseKind::Up(MouseButton::Left));
+        assert_eq!(dropdown.handle_mouse(press), DropdownOutcome::Open);
+        assert_eq!(dropdown.handle_mouse(release), DropdownOutcome::Changed);
+        assert!(dropdown.is_open());
+
+        // Hovering into a child submenu outside the root popup rect works and
+        // clicks in the child are routed to the menu chain, not treated as
+        // outside clicks.
+        let more = (popup.x + 1, popup.y + 2);
+        assert_eq!(
+            dropdown.handle_mouse(mouse(more.0, more.1, MouseKind::Move)),
+            DropdownOutcome::Changed
+        );
+        let child = dropdown.menu().level_rect(1).expect("child rect");
+        assert!(child.x >= popup.right());
+        assert!(dropdown.menu().contains_point(child.x, child.y));
+        let leaf = (child.x + 1, child.y); // Alpha
+        let _ = dropdown.handle_mouse(mouse(leaf.0, leaf.1, MouseKind::Down(MouseButton::Left)));
+        assert_eq!(
+            dropdown.handle_mouse(mouse(leaf.0, leaf.1, MouseKind::Up(MouseButton::Left))),
+            DropdownOutcome::Activate(MenuPath::new([2, 0]))
+        );
+        assert!(!dropdown.is_open());
+
+        // Press-drag-release across levels activates only the leaf action.
+        let mut dragged = DropdownButton::new(cascade_items());
+        let popup = dragged.layout(trigger, bounds, 30, 8, PopupPlacement::Below, 0);
+        assert_eq!(dragged.handle_mouse(press), DropdownOutcome::Open);
+        let more = (popup.x + 1, popup.y + 2);
+        assert_eq!(
+            dragged.handle_mouse(mouse(more.0, more.1, MouseKind::Drag(MouseButton::Left))),
+            DropdownOutcome::Changed
+        );
+        let child = dragged.menu().level_rect(1).expect("child rect");
+        let leaf = (child.x + 1, child.y);
+        assert_eq!(
+            dragged.handle_mouse(mouse(leaf.0, leaf.1, MouseKind::Drag(MouseButton::Left))),
+            DropdownOutcome::Changed
+        );
+        assert_eq!(
+            dragged.handle_mouse(mouse(leaf.0, leaf.1, MouseKind::Up(MouseButton::Left))),
+            DropdownOutcome::Activate(MenuPath::new([2, 0]))
+        );
+        assert!(!dragged.is_open());
+        assert!(!dragged.is_trigger_pressed());
     }
 
     fn key(key: Key) -> KeyEvent {

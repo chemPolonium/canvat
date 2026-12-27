@@ -39,7 +39,7 @@ use crate::buffer::View;
 use crate::color::Color;
 use crate::controls::PopupStyle;
 use crate::lines::Line;
-use crate::menu::{MenuItem, MenuOutcome, MenuState};
+use crate::menu::{MenuItem, MenuOutcome, MenuPath, MenuState};
 use crate::overlay::PopupPlacement;
 use crate::rect::Rect;
 use crate::style::Style;
@@ -131,7 +131,7 @@ pub struct SplitLayout {
 }
 
 /// Result of handling an interaction on a [`SplitState`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SplitEvent {
     /// The divider was dragged or resized and the pane size changed.
     Resized,
@@ -139,9 +139,10 @@ pub enum SplitEvent {
     Reset,
     /// The collapsed state changed.
     Collapsed(bool),
-    /// An item in the grip's right-click context menu was activated; the
-    /// payload is the selected item index.
-    GripMenuAction(usize),
+    /// A leaf action in the grip's right-click context menu was activated; the
+    /// payload is the full root→leaf [`MenuPath`] (use
+    /// [`MenuPath::root_index`] for a single-level menu item).
+    GripMenuAction(MenuPath),
 }
 
 /// Visual styles for the split divider in idle, hovered and dragging states.
@@ -504,18 +505,19 @@ impl SplitState {
     /// Handle a key while the grip context menu is open.
     ///
     /// Delegates navigation/typeahead to [`MenuState::handle_key`]: `Esc`
-    /// closes the menu, arrows/Page/Home/End move highlight, and
-    /// `Enter`/`Space` activate the highlighted enabled item. Returns the
-    /// selected item index when an action was activated (the menu closes in
-    /// that case); returns `None` for ignored/changed keys or close.
-    pub fn handle_grip_menu_key(&mut self, key: Key) -> Option<usize> {
+    /// closes submenus one level at a time then the root, arrows/Page/Home/End
+    /// move highlight (Right enters, Left leaves submenus), and
+    /// `Enter`/`Space` activate leaf actions or enter submenus. Returns the
+    /// full root→leaf [`MenuPath`] when an action was activated (the menu
+    /// closes in that case); returns `None` for ignored/changed keys or close.
+    pub fn handle_grip_menu_key(&mut self, key: Key) -> Option<MenuPath> {
         if !self.grip_menu.is_open() {
             return None;
         }
         match self.grip_menu.handle_key(key) {
-            MenuOutcome::Activate(index) => {
+            MenuOutcome::Activate(path) => {
                 self.grip_menu_rect = Rect::default();
-                Some(index)
+                Some(path)
             }
             MenuOutcome::Close => {
                 self.grip_menu_rect = Rect::default();
@@ -830,7 +832,7 @@ impl SplitState {
     /// the grip opens it instead of starting a drag and returns `None`; while
     /// open, mouse events are routed through [`MenuState`], outside clicks
     /// close it, and an activated item returns
-    /// [`SplitEvent::GripMenuAction`] with its index. Use
+    /// [`SplitEvent::GripMenuAction`] with its full [`MenuPath`]. Use
     /// [`SplitState::handle_grip_menu_key`] for keys while the menu is open.
     ///
     /// Returns a [`SplitEvent`] when the divider/pane size changed or a menu
@@ -846,7 +848,8 @@ impl SplitState {
 
     fn handle_open_grip_menu_mouse(&mut self, area: Rect, event: MouseEvent) -> Option<SplitEvent> {
         let rect = self.layout_grip_menu(area)?;
-        let inside = rect.contains(event.x, event.y);
+        let inside =
+            rect.contains(event.x, event.y) || self.grip_menu.contains_point(event.x, event.y);
         match event.kind {
             MouseKind::Down(_) if !inside => {
                 self.close_grip_menu();
@@ -855,9 +858,9 @@ impl SplitState {
             _ => {
                 let outcome = self.grip_menu.handle_mouse(rect, event);
                 match outcome {
-                    MenuOutcome::Activate(index) => {
+                    MenuOutcome::Activate(path) => {
                         self.grip_menu_rect = Rect::default();
-                        Some(SplitEvent::GripMenuAction(index))
+                        Some(SplitEvent::GripMenuAction(path))
                     }
                     MenuOutcome::Close => {
                         self.grip_menu_rect = Rect::default();
@@ -2099,7 +2102,7 @@ mod tests {
                 area,
                 mouse(rect.x + 1, item_row, MouseKind::Up(MouseButton::Left), 0)
             ),
-            Some(SplitEvent::GripMenuAction(2))
+            Some(SplitEvent::GripMenuAction(MenuPath::root(2)))
         );
         assert!(!split.is_grip_menu_open());
         assert_eq!(split.grip_menu_rect(), None);
@@ -2136,7 +2139,7 @@ mod tests {
                 area,
                 mouse(rect.x + 1, rect.y + 1, MouseKind::Up(MouseButton::Left), 0)
             ),
-            Some(SplitEvent::GripMenuAction(1))
+            Some(SplitEvent::GripMenuAction(MenuPath::root(1)))
         );
         assert!(!split.is_grip_menu_open());
 
@@ -2146,6 +2149,68 @@ mod tests {
         assert_eq!(
             split.handle_mouse_low_priority(area, right_down, false),
             None
+        );
+        assert!(!split.is_grip_menu_open());
+    }
+
+    #[test]
+    fn grip_menu_supports_cascading_submenus_and_full_paths() {
+        let area = Rect::new(0, 0, 60, 16);
+        let items = vec![MenuItem::submenu(
+            "More",
+            vec![MenuItem::action("Leaf"), MenuItem::action("Other")],
+        )];
+        let mut split = SplitState::horizontal(10)
+            .overlay_divider(true)
+            .resize_grip(true)
+            .grip_menu(items);
+        let right_down = mouse_frac(9, 0, 128, 128, MouseKind::Down(MouseButton::Right), 1);
+
+        // Keyboard: Right enters the submenu, Enter returns the full path.
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, true),
+            None
+        );
+        assert!(split.is_grip_menu_open());
+        assert_eq!(split.handle_grip_menu_key(Key::Right), None);
+        assert_eq!(
+            split.grip_menu_state().open_submenu_path(),
+            MenuPath::new([0])
+        );
+        let child = split
+            .grip_menu_state()
+            .level_rect(1)
+            .expect("submenu opened by Right");
+        assert!(!child.is_empty());
+        assert_eq!(
+            split.handle_grip_menu_key(Key::Enter),
+            Some(MenuPath::new([0, 0]))
+        );
+        assert!(!split.is_grip_menu_open());
+
+        // Mouse: hit testing covers the expanded child even outside the root
+        // popup rectangle; releasing over the leaf returns the full path.
+        assert_eq!(
+            split.handle_mouse_low_priority(area, right_down, true),
+            None
+        );
+        let root = split.grip_menu_rect().expect("root rect");
+        assert_eq!(
+            split.handle_mouse(area, mouse(root.x + 1, root.y, MouseKind::Move, 0)),
+            None
+        );
+        let child = split
+            .grip_menu_state()
+            .level_rect(1)
+            .expect("submenu opened by hover");
+        assert!(!root.contains(child.x + 1, child.y));
+        assert!(split.grip_menu_state().contains_point(child.x + 1, child.y));
+        assert_eq!(
+            split.handle_mouse(
+                area,
+                mouse(child.x + 1, child.y, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            Some(SplitEvent::GripMenuAction(MenuPath::new([0, 0])))
         );
         assert!(!split.is_grip_menu_open());
     }
@@ -2173,7 +2238,10 @@ mod tests {
         );
         assert!(split.is_grip_menu_open());
         assert_eq!(split.handle_grip_menu_key(Key::Down), None);
-        assert_eq!(split.handle_grip_menu_key(Key::Enter), Some(1));
+        assert_eq!(
+            split.handle_grip_menu_key(Key::Enter),
+            Some(MenuPath::root(1))
+        );
         assert!(!split.is_grip_menu_open());
         assert_eq!(split.grip_menu_rect(), None);
 

@@ -51,6 +51,47 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-27：MenuState 多级/级联子菜单（破坏性结果路径，基于 v0.13.0）
+
+- `MenuItem` 新增递归 `Submenu { label, items: Vec<MenuItem>, disabled }` 与构造 `MenuItem::submenu(label, items)`；任意层级嵌套，支持 `MenuItem::disabled()`（禁用子菜单不可展开）、`is_submenu` / `is_submenu_enabled` / `submenu_items` / `is_selectable`；section/separator/hint/danger action 保持原行为，`selectable_count` 计入启用的 action 与 submenu。
+- `MenuState` 支持多级级联：
+  - `layout(anchor, bounds, max_width, max_rows, placement, gap)` 为所有已展开层级计算几何：子菜单相对父项右侧弹出并与父项行对齐，右侧空间不足自动翻到左侧，上下/左右均夹取在 bounds 内；每层独立 `ScrollState`（同 `max_rows` 限制，超出可滚轮/键盘滚动）。每帧先 `layout` 再 `render` / `handle_mouse`。
+  - `render(view, root_rect, &PopupStyle)` 绘制根层与全部已展开子菜单：子菜单项右侧显示 `▸` 箭头；父项在子菜单打开时保持层级高亮；子菜单使用同一 `PopupStyle`/边框/整行高亮。
+  - 鼠标 `handle_mouse` 命中通过新 `MenuState::contains_point` 覆盖所有已展开层级；悬停/按下/拖动可用的子菜单项展开子菜单且不激活/关闭父项；指针从父项移入子菜单不会误关闭；移到兄弟项切换或关闭旧子树；仅叶子 action 在 `Up(Left)` 时激活并关闭整条菜单链，禁用项/分隔线/section 不响应；菜单链外部点击/释放关闭；滚轮滚动当前悬停层级。
+  - 键盘只作用于当前活动层级：`Up/Down/Home/End/PageUp/PageDown` 与 typeahead 跳过不可用项；`Right`/`Enter`/`Space` 在可用子菜单项上展开并进入子菜单；`Left` 从子菜单返回父层级；`Esc` 逐层关闭（子菜单先关，最后根菜单才返回 `MenuOutcome::Close` 关闭）。根层 `highlighted()` / `scroll_offset()` 保持原语义。
+  - 新增检查 API：`MenuState::{active_level, active_highlighted, active_scroll_offset, highlighted_at, scroll_offset_at, level_rect, open_submenu_path, active_path, contains_point, item_at_path}`。
+- **破坏性结果 API（alpha）**：新增 `MenuPath`（完整根→叶索引路径：`MenuPath::new([root, child, ...])` / `MenuPath::root(i)` / `root_index()` / `leaf_index()` / `indices()` / `into_indices()`），`MenuOutcome::Activate(MenuPath)`、`DropdownOutcome::Activate(MenuPath)`、`SplitEvent::GripMenuAction(MenuPath)` 以及 `SplitState::handle_grip_menu_key(...) -> Option<MenuPath>`。单级菜单调用方可用 `path.root_index().unwrap()`；showcase 示例已更新。
+- **roxy-can 调用示例**：
+  ```rust
+  let mut menu = canvat::MenuState::new(vec![
+      canvat::MenuItem::action("Open"),
+      canvat::MenuItem::submenu("Export", vec![
+          canvat::MenuItem::action("CSV"),
+          canvat::MenuItem::submenu("Image", vec![
+              canvat::MenuItem::action("PNG"),
+              canvat::MenuItem::action("JPEG"),
+          ]),
+      ]),
+      canvat::MenuItem::submenu("Disabled", vec![canvat::MenuItem::action("Never")]).disabled(),
+  ]);
+  menu.open();
+  let root_rect = menu.layout(anchor, bounds, 28, 8, canvat::PopupPlacement::Below, 0);
+  // events: menu.handle_key(Key::Right / Key::Down / Key::Left / Key::Esc ...)
+  //         menu.handle_mouse(root_rect, mouse_event)
+  match menu.handle_key(key) {
+      canvat::MenuOutcome::Activate(path) => {
+          assert!(path.indices().len() >= 2); // e.g. Export → Image → PNG = [1, 1, 0]
+          let item = menu.item_at_path(&path).unwrap();
+          let leaf = item.label().unwrap_or("?");
+      }
+      canvat::MenuOutcome::Close => { /* root closed */ }
+      canvat::MenuOutcome::Changed | canvat::MenuOutcome::Ignored => {}
+  }
+  menu.render(view, root_rect, &popup_style);
+  ```
+  `DropdownButton` 返回 `DropdownOutcome::Activate(MenuPath)`；`SplitState` grip 菜单返回 `SplitEvent::GripMenuAction(MenuPath)` / `handle_grip_menu_key -> Option<MenuPath>`。
+- 测试：覆盖 4 层 layout（箭头/父项保持高亮/同 PopupStyle 边框）、右边缘自动翻左与上下/窄 bounds 夹取、Right/Enter/Space/Left/Esc 逐层路径与 typeahead/Home/End/Page 仅作用活动层级、悬停/按下/拖动展开子菜单、父→子不误关、兄弟切换/关闭旧子树、叶子激活完整路径、菜单外释放关闭、禁用子菜单/禁用 action 不响应、每层独立滚轮滚动且重复 layout 不回落、DropdownButton 与 SplitState grip 菜单级联路径与子菜单命中；既有全部单级菜单/DropdownButton/Split 测试保留通过。
+
 ## 2026-12-26：TableState 横向滚动条按需预留（基于 v0.13.0）
 
 - 问题：`TableState::layout` 在 `reserve_scrollbars=true` 且高度足够时总预留 1 行 `hbar`，即使所有列装得下也在表格底部留下空白行。
@@ -371,9 +412,9 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   `content_claimed`（显式把手优先于页眉等控件），把手外仍保持可点击内容优先，
   已开始拖动时无论是否认领都继续捕获。
 - 可选右键菜单（默认禁用，roxy-can 暂时可不启用）：`.grip_menu(Vec<MenuItem>)` /
-  `set_grip_menu(items)` 复用 `MenuState` / `MenuItem` 语义；`Down(Right)` 命中把手
-  时打开菜单而不开始拖动，选中项通过 `SplitEvent::GripMenuAction(usize)` 或
-  `handle_grip_menu_key(key) -> Option<usize>` 交给宿主处理；菜单打开时
+  `set_grip_menu(items)` 复用 `MenuState` / `MenuItem` 语义（支持级联子菜单）；`Down(Right)` 命中把手
+  时打开菜单而不开始拖动，选中项通过 `SplitEvent::GripMenuAction(MenuPath)` 或
+  `handle_grip_menu_key(key) -> Option<MenuPath>` 交给宿主处理（单级可用 `path.root_index()`）；菜单打开时
   `handle_mouse` / `handle_mouse_low_priority` 经 `MenuState` 路由，`Esc`/点击外部
   关闭，左键拖动与双击重置在菜单关闭时不受影响。`render_grip_menu(view,
   &PopupStyle)` 绘制弹窗，`layout_grip_menu(area)` / `grip_menu_rect()` /
