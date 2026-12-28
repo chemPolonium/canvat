@@ -3,7 +3,7 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
-## Unreleased
+## v0.14.0
 
 ### Changed
 - **Default primary font chain now appends `Consolas`**: `FONT_CANDIDATES`
