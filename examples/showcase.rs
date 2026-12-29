@@ -914,24 +914,21 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
                 continue;
             }
             for col in 0..app.table.column_count() {
-                let Some(cell) = app.table.cell_rect(&table_layout, row, col) else {
-                    continue;
-                };
                 let text = row_selector(row, col);
                 let style = if app.table.selection() == Some((row, col)) {
                     st(AMBER).bold()
                 } else {
                     st(TEXT)
                 };
-                match app.table.columns()[col].align {
-                    Align::Right => {
-                        view.print_aligned(cell.x, cell.y, cell.w, text, Align::Right, style)
-                    }
-                    Align::Center => {
-                        view.print_aligned(cell.x, cell.y, cell.w, text, Align::Center, style)
-                    }
-                    Align::Left => view.print_clipped(cell.x, cell.y, cell.w, text, style),
-                };
+                app.table.render_cell_text_ellipsis(
+                    view,
+                    &table_layout,
+                    row,
+                    col,
+                    text,
+                    style,
+                    "…",
+                );
             }
         }
         app.table.render_header(view, &table_layout, &table_style);

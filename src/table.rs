@@ -3,10 +3,14 @@
 //! [`TableState`] owns column definitions, row count, vertical/horizontal
 //! scroll, row/cell selection and sort state. Content remains application
 //! drawn: use [`TableState::layout`], [`TableState::visible_rows`],
-//! [`TableState::cell_rect`] / [`TableState::row_rect`] and the provided
-//! [`TableState::render_rows`] / [`TableState::render_header`] /
-//! [`TableState::render_scrollbars`] helpers to draw only visible rows and
-//! columns (10,000+ rows are fine). [`TableStyle`] owns alternating row
+//! [`TableState::cell_span`] / [`TableState::row_rect`] and the provided
+//! [`TableState::render_rows`] / [`TableState::render_cell_text`] /
+//! [`TableState::render_header`] / [`TableState::render_scrollbars`] helpers
+//! to draw only visible rows and columns (10,000+ rows are fine).
+//! [`TableState::cell_rect`] returns the clipped visible rectangle; use
+//! [`TableState::cell_span`] / [`TableState::column_span`] /
+//! [`TableState::header_cell_span`] (or [`TableState::render_cell_text`]) when
+//! drawing text so clipped columns scroll/align against their full width. [`TableStyle`] owns alternating row
 //! backgrounds (`row_style` / `row_alt_style`), selected row/cell styles and
 //! default header-only vertical column/edge rules (`vertical_lines`,
 //! `vertical_body_lines`, `vertical_line`) drawn on cell boundaries through
@@ -74,8 +78,7 @@
 //!
 //! // Only visible rows are materialized; application draws each cell's text.
 //! for row in table.visible_rows() {
-//!     let rect = table.cell_rect(&layout, row, 0).unwrap();
-//!     view.print(rect.x + 1, rect.y, "SPX", style.row_style);
+//!     table.render_cell_text(&mut view, &layout, row, 0, "SPX", style.row_style);
 //! }
 //! assert_eq!(table.visible_rows().count(), layout.body.h as usize);
 //! assert!(!layout.vbar.is_empty());
@@ -84,7 +87,7 @@
 use std::ops::Range;
 
 use crate::app::{Context, Key, MouseButton, MouseEvent, MouseKind, PointerShape};
-use crate::buffer::{View, text_width};
+use crate::buffer::{View, char_width, text_width};
 use crate::color::Color;
 use crate::lines::Line;
 use crate::rect::{Align, Rect};
@@ -162,6 +165,181 @@ impl TableColumn {
         self.max_width = if width == 0 { 1 } else { width };
         self
     }
+}
+
+/// Horizontal clipping geometry for a visible table column, header cell or
+/// data cell.
+///
+/// Existing rectangle helpers ([`TableState::column_rect`],
+/// [`TableState::header_cell_rect`], [`TableState::cell_rect`]) return only the
+/// clipped visible rectangle (`visible`). Hosts that draw aligned or custom
+/// cell content need the unclipped column width and how many cells are clipped
+/// off each side; they are exposed here by [`TableState::column_span`],
+/// [`TableState::header_cell_span`] and [`TableState::cell_span`].
+///
+/// `full_x` is the unclipped content origin in table/view coordinates: it can
+/// be negative (or smaller than the fixed-column boundary) when the column is
+/// scrolled off the left edge, and `full_x + full_width` is the unclipped right
+/// edge. `clip_left + visible.w + clip_right == full_width`. Text aligned
+/// within the full width and then clipped to `visible` should use
+/// [`TableColumnSpan::render_text`] /
+/// [`TableColumnSpan::render_text_ellipsis`] rather than aligning in
+/// `visible.w` (which makes text stick to the viewport edge while scrolling).
+///
+/// # Example
+///
+/// ```
+/// use canvat::{Buffer, Rect, Style, TableColumn, TableState, TableStyle};
+///
+/// let mut table = TableState::new(vec![TableColumn::new("0123456789", 20)]);
+/// table.set_row_count(1);
+/// let area = Rect::new(0, 0, 12, 4); // body_w = 11 (vbar reserved)
+/// let _ = table.layout(area);
+/// assert!(table.scroll_h_to(3));
+/// let layout = table.layout(area);
+/// let span = table.cell_span(&layout, 0, 0).unwrap();
+/// assert_eq!(span.full_width, 20);
+/// assert_eq!(span.clip_left, 3);
+/// assert_eq!(span.visible, Rect::new(0, 1, 11, 1));
+///
+/// let mut buf = Buffer::new(12, 4);
+/// let mut view = buf.view();
+/// table.render_rows(&mut view, &layout, &TableStyle::default());
+/// table.render_cell_text(&mut view, &layout, 0, 0, "0123456789abcdefghij", Style::new());
+/// assert_eq!(buf.cell(0, 1).ch, '3');
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableColumnSpan {
+    /// Visible clipped rectangle in table/view coordinates (header, body
+    /// column or single data cell vertical range).
+    pub visible: Rect,
+    /// Unclipped left edge x of the full column in table/view coordinates.
+    /// May be negative or lie under fixed columns when partially scrolled off.
+    pub full_x: i32,
+    /// Full unclipped column width in cells.
+    pub full_width: u16,
+    /// Cells clipped off the left edge of the full column (kept off-screen,
+    /// past the scrollable viewport or under fixed columns).
+    pub clip_left: u16,
+    /// Cells clipped off the right edge of the full column (past the viewport
+    /// or fixed-column clip boundary).
+    pub clip_right: u16,
+}
+
+impl TableColumnSpan {
+    /// Unclipped right edge x of the full column (`full_x + full_width`).
+    pub const fn full_right(&self) -> i32 {
+        self.full_x.saturating_add(self.full_width as i32)
+    }
+
+    /// Draw `text` in this span, aligned in the full unclipped column width
+    /// and clipped on both left/right to [`TableColumnSpan::visible`].
+    ///
+    /// The visible first line of the span is first cleared to spaces while
+    /// preserving existing cell styles (so stale glyphs from previous frames
+    /// do not remain), then `text` is drawn with overlay style semantics.
+    /// Text wider than `full_width` is truncated at the column's right edge;
+    /// opaque wide characters that straddle a clip boundary are skipped.
+    /// Returns the visible rectangle.
+    pub fn render_text(&self, view: &mut View<'_>, text: &str, align: Align, style: Style) -> Rect {
+        self.render_text_inner(view, text, align, style, None);
+        self.visible
+    }
+
+    /// Same as [`TableColumnSpan::render_text`], but appends `ellipsis` when
+    /// `text` exceeds `full_width` (ignored if the marker itself is wider
+    /// than `full_width`). The ellipsis is placed at the full column's right
+    /// edge and is clipped together with the text while scrolling.
+    pub fn render_text_ellipsis(
+        &self,
+        view: &mut View<'_>,
+        text: &str,
+        align: Align,
+        style: Style,
+        ellipsis: &str,
+    ) -> Rect {
+        self.render_text_inner(view, text, align, style, Some(ellipsis));
+        self.visible
+    }
+
+    fn render_text_inner(
+        &self,
+        view: &mut View<'_>,
+        text: &str,
+        align: Align,
+        style: Style,
+        ellipsis: Option<&str>,
+    ) {
+        if self.visible.is_empty() || self.full_width == 0 {
+            return;
+        }
+        let mut vis = view.region(Rect::new(self.visible.x, self.visible.y, self.visible.w, 1));
+        let clear_w = vis.width();
+        if clear_w == 0 {
+            return;
+        }
+        vis.clear_glyphs(Rect::new(0, 0, clear_w, 1));
+
+        let truncated = ellipsis
+            .filter(|e| !e.is_empty())
+            .and_then(|e| ellipsize_text(text, self.full_width, e));
+        let source = truncated.as_deref().unwrap_or(text);
+        let tw = text_width(source).min(self.full_width);
+        let offset = match align {
+            Align::Left => 0,
+            Align::Center => (self.full_width - tw) / 2,
+            Align::Right => self.full_width - tw,
+        };
+        let full_w = self.full_width as u32;
+        let clip_start = self.clip_left as u32;
+        let clip_end = clip_start + self.visible.w as u32;
+        let mut pos = offset as u32;
+        for ch in source.chars() {
+            let w = char_width(ch) as u32;
+            if w == 0 {
+                continue;
+            }
+            if pos + w > full_w {
+                break;
+            }
+            if pos >= clip_end {
+                break;
+            }
+            if pos >= clip_start && pos + w <= clip_end {
+                let lx = (pos - clip_start) as u16;
+                if !vis.put_overlay(lx, 0, ch, style) {
+                    break;
+                }
+            }
+            pos += w;
+        }
+    }
+}
+
+fn ellipsize_text(text: &str, width: u16, ellipsis: &str) -> Option<String> {
+    if text_width(text) <= width {
+        return None;
+    }
+    let ell_w = text_width(ellipsis);
+    if ell_w == 0 || ell_w > width {
+        return None;
+    }
+    let target = width - ell_w;
+    let mut out = String::new();
+    let mut used = 0u16;
+    for ch in text.chars() {
+        let w = char_width(ch);
+        if w == 0 {
+            continue;
+        }
+        if used.saturating_add(w) > target {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push_str(ellipsis);
+    Some(out)
 }
 
 /// Current sort column/direction.
@@ -352,8 +530,32 @@ enum Drag {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ColumnSlice {
+    x: u16,
+    w: u16,
+    full_x: i32,
+    full_width: u16,
+    clip_left: u16,
+    clip_right: u16,
+}
+
+impl ColumnSlice {
+    fn span(self, y: u16, h: u16) -> TableColumnSpan {
+        TableColumnSpan {
+            visible: Rect::new(self.x, y, self.w, h),
+            full_x: self.full_x,
+            full_width: self.full_width,
+            clip_left: self.clip_left,
+            clip_right: self.clip_right,
+        }
+    }
+}
+
 /// Virtualized table state: columns, rows, selection, sorting, scrolling and
-/// hit-testing/events; cell contents are drawn by the application.
+/// hit-testing/events; cell contents are drawn by the application (use
+/// [`TableState::cell_span`] / [`TableState::render_cell_text`] for
+/// clipping-correct horizontal scrolling and fixed-column boundaries).
 #[derive(Clone, Debug)]
 pub struct TableState {
     columns: Vec<TableColumn>,
@@ -1035,15 +1237,17 @@ impl TableState {
         ctx.set_cursor(self.pointer_shape_at_mouse(layout, event));
     }
 
-    fn column_span(&self, layout: &TableLayout, col: usize) -> Option<(u16, u16)> {
-        if col >= self.columns.len() {
+    fn column_slice(&self, layout: &TableLayout, col: usize) -> Option<ColumnSlice> {
+        let column = self.columns.get(col)?;
+        let full_width = column.width;
+        if full_width == 0 {
             return None;
         }
         let body_w = layout.body.w.max(layout.header.w);
         if body_w == 0 {
             return None;
         }
-        let body_x = layout.body.x;
+        let body_x = layout.body.x as u32;
         let fixed_n = self.fixed_columns.min(self.columns.len());
         if col < fixed_n {
             let start: u32 = self.columns[..col].iter().map(|c| c.width as u32).sum();
@@ -1051,47 +1255,84 @@ impl TableState {
             if start >= fixed_vis {
                 return None;
             }
-            let end = (start + self.columns[col].width as u32).min(fixed_vis);
+            let end = start.saturating_add(full_width as u32).min(fixed_vis);
             let w = end.saturating_sub(start) as u16;
-            return (w > 0).then(|| (body_x + start as u16, w));
+            if w == 0 {
+                return None;
+            }
+            let x = (body_x + start) as u16;
+            return Some(ColumnSlice {
+                x,
+                w,
+                full_x: x as i32,
+                full_width,
+                clip_left: 0,
+                clip_right: full_width.saturating_sub(w),
+            });
         }
         let scrollable_view_w = body_w.saturating_sub(layout.fixed_width) as u32;
         if scrollable_view_w == 0 {
             return None;
         }
-        let fixed_n = self.fixed_columns.min(self.columns.len());
         let start: u32 = self.columns[fixed_n..col]
             .iter()
             .map(|c| c.width as u32)
             .sum();
-        let end = start.saturating_add(self.columns[col].width as u32);
-        let scroll_off = self.h_offset as u32;
-        let view_start = scroll_off;
-        let view_end = scroll_off.saturating_add(scrollable_view_w);
-        let vis_start = start.max(view_start);
-        let vis_end = end.min(view_end);
+        let viewport_left = body_x as i64 + layout.fixed_width as i64;
+        let viewport_right = body_x as i64 + body_w as i64;
+        let full_start = viewport_left + start as i64 - self.h_offset as i64;
+        let full_end = full_start + full_width as i64;
+        let vis_start = full_start.max(viewport_left);
+        let vis_end = full_end.min(viewport_right);
         if vis_end <= vis_start {
             return None;
         }
-        let rel = vis_start - view_start;
+        let clip_left = (vis_start - full_start).clamp(0, u16::MAX as i64) as u16;
+        let clip_right = (full_end - vis_end).clamp(0, u16::MAX as i64) as u16;
         let w = (vis_end - vis_start) as u16;
-        Some((body_x + layout.fixed_width + rel as u16, w))
+        Some(ColumnSlice {
+            x: vis_start as u16,
+            w,
+            full_x: full_start.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            full_width,
+            clip_left,
+            clip_right,
+        })
+    }
+
+    /// Clipping-aware horizontal geometry of column `col` over the body, or
+    /// `None` if the column is hidden/scrolled out horizontally.
+    ///
+    /// Unlike [`TableState::column_rect`], this exposes the full unclipped
+    /// width, full content origin `full_x` and left/right clipped cell counts
+    /// so host renderers can align text in the full column width and clip it
+    /// to `visible` while horizontally scrolling or behind fixed columns.
+    pub fn column_span(&self, layout: &TableLayout, col: usize) -> Option<TableColumnSpan> {
+        self.column_slice(layout, col)
+            .map(|slice| slice.span(layout.body.y, layout.body.h))
+    }
+
+    /// Clipping-aware horizontal geometry of header cell `col`, or `None` if
+    /// the header is hidden or the column is scrolled out horizontally.
+    pub fn header_cell_span(&self, layout: &TableLayout, col: usize) -> Option<TableColumnSpan> {
+        if layout.header.is_empty() {
+            return None;
+        }
+        self.column_slice(layout, col)
+            .map(|slice| slice.span(layout.header.y, 1))
     }
 
     /// Visible rectangle of column `col` in the body (width clipped at the
     /// viewport edges), or `None` if hidden/scrolled out.
     pub fn column_rect(&self, layout: &TableLayout, col: usize) -> Option<Rect> {
-        let (x, w) = self.column_span(layout, col)?;
-        Some(Rect::new(x, layout.body.y, w, layout.body.h))
+        self.column_span(layout, col).map(|span| span.visible)
     }
 
-    /// Visible rectangle of header cell `col`.
+    /// Visible rectangle of header cell `col` (clipped at the viewport edges
+    /// and fixed-column boundary). Use [`TableState::header_cell_span`] when
+    /// you need the unclipped width/clip offsets.
     pub fn header_cell_rect(&self, layout: &TableLayout, col: usize) -> Option<Rect> {
-        if layout.header.is_empty() {
-            return None;
-        }
-        let (x, w) = self.column_span(layout, col)?;
-        Some(Rect::new(x, layout.header.y, w, 1))
+        self.header_cell_span(layout, col).map(|span| span.visible)
     }
 
     /// Row rectangle across the visible body width for a visible data row.
@@ -1122,27 +1363,91 @@ impl TableState {
         self.row_rect(layout, row)
     }
 
+    /// Clipping-aware geometry of data cell `(row, col)`, or `None` if the
+    /// row is outside the visible vertical range or the column is outside the
+    /// horizontal viewport.
+    ///
+    /// Use this (or [`TableState::render_cell_text`]) instead of
+    /// [`TableState::cell_rect`] when drawing text: `visible` is clipped to
+    /// the viewport/fixed boundary, while `full_width`/`clip_left` preserve
+    /// the unclipped column geometry so content moves with horizontal scroll
+    /// and aligns against the full column instead of sticking to the clipped
+    /// rectangle.
+    pub fn cell_span(
+        &self,
+        layout: &TableLayout,
+        row: usize,
+        col: usize,
+    ) -> Option<TableColumnSpan> {
+        let row_r = self.row_rect(layout, row)?;
+        let slice = self.column_slice(layout, col)?;
+        Some(slice.span(row_r.y, row_r.h))
+    }
+
     /// Visible rectangle of data cell `(row, col)` (clipped at the body and
     /// horizontal viewport edges), or `None` if row/column is not visible.
     pub fn cell_rect(&self, layout: &TableLayout, row: usize, col: usize) -> Option<Rect> {
-        let row_r = self.row_rect(layout, row)?;
-        let (x, w) = self.column_span(layout, col)?;
-        Some(Rect::new(x, row_r.y, w, row_r.h))
+        self.cell_span(layout, row, col).map(|span| span.visible)
+    }
+
+    /// Render single-line cell text for `(row, col)` using the column's
+    /// alignment, clipping it correctly to the visible cell span.
+    ///
+    /// The text is aligned within the full unclipped column width and clipped
+    /// on both sides to the visible portion (respecting fixed columns and
+    /// continuous horizontal scroll), so partially clipped columns scroll
+    /// smoothly and never overwrite fixed columns or neighbouring columns.
+    /// The visible cell row is first cleared to spaces while preserving its
+    /// existing style (row background/selection), then text is drawn with
+    /// `style` overlay semantics. Returns the visible rectangle, or `None` if
+    /// the row/column is currently not visible. Text wider than the column is
+    /// clipped; see [`TableState::render_cell_text_ellipsis`] for an ellipsis
+    /// marker.
+    pub fn render_cell_text(
+        &self,
+        view: &mut View<'_>,
+        layout: &TableLayout,
+        row: usize,
+        col: usize,
+        text: &str,
+        style: Style,
+    ) -> Option<Rect> {
+        let span = self.cell_span(layout, row, col)?;
+        let align = self.columns[col].align;
+        Some(span.render_text(view, text, align, style))
+    }
+
+    /// Same as [`TableState::render_cell_text`], but appends `ellipsis` when
+    /// `text` exceeds the full column width.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_cell_text_ellipsis(
+        &self,
+        view: &mut View<'_>,
+        layout: &TableLayout,
+        row: usize,
+        col: usize,
+        text: &str,
+        style: Style,
+        ellipsis: &str,
+    ) -> Option<Rect> {
+        let span = self.cell_span(layout, row, col)?;
+        let align = self.columns[col].align;
+        Some(span.render_text_ellipsis(view, text, align, style, ellipsis))
     }
 
     /// Indices of currently visible columns.
     pub fn visible_columns(&self, layout: &TableLayout) -> Vec<usize> {
         (0..self.columns.len())
-            .filter(|&c| self.column_span(layout, c).is_some())
+            .filter(|&c| self.column_slice(layout, c).is_some())
             .collect()
     }
 
     /// Resolve which column covers body x coordinate `x`.
     pub fn column_at(&self, layout: &TableLayout, x: u16) -> Option<usize> {
         for col in 0..self.columns.len() {
-            if let Some((cx, cw)) = self.column_span(layout, col)
-                && x >= cx
-                && x < cx.saturating_add(cw)
+            if let Some(span) = self.column_span(layout, col)
+                && x >= span.visible.x
+                && x < span.visible.right()
             {
                 return Some(col);
             }
@@ -1173,10 +1478,12 @@ impl TableState {
             if !col_def.resizable {
                 continue;
             }
-            let Some((cx, cw)) = self.column_span(layout, col) else {
+            let Some(span) = self.column_span(layout, col) else {
                 continue;
             };
-            let full_width_visible = cw == col_def.width;
+            let cx = span.visible.x;
+            let cw = span.visible.w;
+            let full_width_visible = cw == col_def.width && span.clip_left == 0;
             if !full_width_visible || cw < 2 {
                 continue;
             }
@@ -1641,15 +1948,30 @@ impl TableState {
     /// Alternation uses the data row index in the current (filtered) row set.
     /// Each row spans the entire table width (`layout.area.x..right`), including
     /// any space outside the body columns and the vertical scrollbar lane.
-    /// Rows whose resolved style is [`Style::DEFAULT`] are skipped so the
-    /// underlying background is preserved, which makes stripes opt-in.
+    /// Before applying row styles, all characters in the visible body/hbar
+    /// region are cleared to spaces while preserving each cell's existing
+    /// style, so previously drawn columns/glyphs never remain after scrolling
+    /// or content changes. Rows whose resolved style is [`Style::DEFAULT`]
+    /// then skip the style fill so the underlying background is preserved
+    /// (glyphs are still cleared), which makes stripes opt-in.
     ///
-    /// Call this once after clearing the table area and before drawing cell
-    /// text/header/scrollbars. Cell text drawn afterwards should either leave
-    /// its background as `Color::Reset` or use [`TableState::cell_style`] so
-    /// the row background shows through.
+    /// Call this once before drawing cell text/header/scrollbars. Cell text
+    /// drawn afterwards should either leave its background as `Color::Reset`
+    /// or use [`TableState::cell_style`] so the row background shows through;
+    /// [`TableState::render_cell_text`] clears only the visible cell row it
+    /// draws and preserves those backgrounds.
     pub fn render_rows(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
         if !layout.area.is_empty() && !layout.body.is_empty() {
+            // Erase stale glyphs across the whole body/hbar region first,
+            // preserving existing backgrounds, so horizontal scrolling across
+            // columns cannot leave remnants from previous frames.
+            let clear_rect = Rect::new(
+                layout.area.x,
+                layout.body.y,
+                layout.area.w,
+                layout.area.bottom().saturating_sub(layout.body.y),
+            );
+            view.clear_glyphs(clear_rect);
             for row in self.visible_rows() {
                 let Some(row_rect) = self.row_rect(layout, row) else {
                     continue;
@@ -1681,9 +2003,11 @@ impl TableState {
         let width = region.w;
         let mut boundaries = vec![0u16, width];
         for col in 0..self.columns.len() {
-            let Some((x, w)) = self.column_span(layout, col) else {
+            let Some(span) = self.column_span(layout, col) else {
                 continue;
             };
+            let x = span.visible.x;
+            let w = span.visible.w;
             let start = x.saturating_sub(left).min(width);
             let end = x.saturating_add(w).saturating_sub(left).min(width);
             boundaries.push(start);
@@ -1754,14 +2078,19 @@ impl TableState {
 
     /// Render the fixed header row with column titles, alignment and sort
     /// indicators (` ↑` / ` ↓`).
+    ///
+    /// Titles are aligned within each column's full unclipped width and then
+    /// clipped on both sides to the visible header span (including fixed
+    /// columns and continuous horizontal scroll), so partially scrolled
+    /// headers move with their column and never re-align to the clipped edge
+    /// or overlap adjacent/fixed columns.
     pub fn render_header(&self, view: &mut View<'_>, layout: &TableLayout, style: &TableStyle) {
         if layout.header.is_empty() {
             return;
         }
-        let mut header = view.region(layout.header);
-        header.fill_char(header.rect(), ' ', style.header_style);
+        view.fill_char(layout.header, ' ', style.header_style);
         for col in 0..self.columns.len() {
-            let Some(rect) = self.header_cell_rect(layout, col) else {
+            let Some(span) = self.header_cell_span(layout, col) else {
                 continue;
             };
             let col_def = &self.columns[col];
@@ -1780,8 +2109,7 @@ impl TableState {
             } else {
                 style.header_style
             };
-            let lx = rect.x.saturating_sub(layout.header.x);
-            header.print_aligned(lx, 0, rect.w, &title, col_def.align, eff);
+            span.render_text(view, &title, col_def.align, eff);
         }
         if style.vertical_lines {
             self.draw_vertical_lines_in_region(view, layout, layout.header, style.vertical_line);
@@ -2708,6 +3036,327 @@ mod tests {
         assert!(!table.is_dragging());
         assert_eq!(table.sort(), Some(sort));
         assert_eq!(table.selection(), Some((3, 1)));
+    }
+
+    #[test]
+    fn table_column_span_tracks_full_geometry_and_clips_wide_columns() {
+        let mut table = TableState::new(vec![TableColumn::new("abcdefghijklmnopqrst", 30)]);
+        table.set_row_count(2);
+        let area = Rect::new(0, 0, 20, 6);
+        let layout = table.layout(area);
+        assert_eq!(table.h_scroll_max(), 11); // body_w = 19 (vbar reserved)
+
+        let span = table.cell_span(&layout, 0, 0).unwrap();
+        assert_eq!(span.visible, Rect::new(0, 1, 19, 1));
+        assert_eq!(span.full_x, 0);
+        assert_eq!(span.full_width, 30);
+        assert_eq!(span.full_right(), 30);
+        assert_eq!(span.clip_left, 0);
+        assert_eq!(span.clip_right, 11);
+        assert_eq!(
+            table.column_rect(&layout, 0),
+            table.column_span(&layout, 0).map(|s| s.visible)
+        );
+        let hspan = table.header_cell_span(&layout, 0).unwrap();
+        assert_eq!(hspan.visible, Rect::new(0, 0, 19, 1));
+        assert_eq!(hspan.full_x, 0);
+        assert_eq!(hspan.full_width, 30);
+        assert_eq!(hspan.clip_left, 0);
+        assert_eq!(hspan.clip_right, 11);
+        assert_eq!(
+            table.column_span(&layout, 0).unwrap().visible,
+            Rect::new(0, 1, 19, 4)
+        );
+
+        assert!(table.scroll_h_to(3));
+        let layout = table.layout(area);
+        let span = table.cell_span(&layout, 0, 0).unwrap();
+        assert_eq!(span.visible, Rect::new(0, 1, 19, 1));
+        assert_eq!(span.full_x, -3);
+        assert_eq!(span.full_width, 30);
+        assert_eq!(span.clip_left, 3);
+        assert_eq!(span.clip_right, 8);
+        assert_eq!(span.clip_left + span.visible.w + span.clip_right, 30);
+        let hspan = table.header_cell_span(&layout, 0).unwrap();
+        assert_eq!(hspan.visible, Rect::new(0, 0, 19, 1));
+        assert_eq!(hspan.full_x, -3);
+        assert_eq!(hspan.clip_left, 3);
+        assert_eq!(hspan.clip_right, 8);
+
+        assert!(table.scroll_h_to(99));
+        assert_eq!(table.h_scroll(), 11);
+        let layout = table.layout(area);
+        let span = table.cell_span(&layout, 0, 0).unwrap();
+        assert_eq!(span.visible, Rect::new(0, 1, 19, 1));
+        assert_eq!(span.full_x, -11);
+        assert_eq!(span.clip_left, 11);
+        assert_eq!(span.clip_right, 0);
+        assert_eq!(table.header_cell_span(&layout, 0).unwrap().clip_left, 11);
+    }
+
+    #[test]
+    fn table_column_spans_tile_viewport_with_fixed_boundary_without_overlap() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("Fixed", 8),
+            TableColumn::new("Long", 20),
+            TableColumn::new("Tail", 6),
+        ]);
+        table.set_fixed_columns(1);
+        table.set_row_count(3);
+        let area = Rect::new(0, 0, 21, 6); // body_w 20: fixed 8 + scroll view 12
+        let _ = table.layout(area);
+        assert_eq!(table.h_scroll_max(), 14);
+
+        // Partial scroll: long column starts under the fixed column; clip_left
+        // includes cells hidden behind the fixed boundary, visible starts at x=8.
+        assert!(table.scroll_h_to(2));
+        let layout = table.layout(area);
+        let fixed = table.cell_span(&layout, 0, 0).unwrap();
+        assert_eq!(fixed.visible, Rect::new(0, 1, 8, 1));
+        assert_eq!(fixed.full_x, 0);
+        assert_eq!(fixed.full_width, 8);
+        assert_eq!(fixed.clip_left, 0);
+        assert_eq!(fixed.clip_right, 0);
+        let long = table.cell_span(&layout, 0, 1).unwrap();
+        assert_eq!(long.visible, Rect::new(8, 1, 12, 1));
+        assert_eq!(long.full_x, 6);
+        assert_eq!(long.full_width, 20);
+        assert_eq!(long.clip_left, 2);
+        assert_eq!(long.clip_right, 6);
+        let fixed_row2 = table.cell_span(&layout, 2, 0).unwrap();
+        assert_eq!((fixed_row2.visible.x, fixed_row2.visible.w), (0, 8));
+        assert_eq!(fixed_row2.visible.y, fixed.visible.y + 2);
+
+        // Across every scroll offset, visible spans are contiguous, stay inside
+        // the body, never overlap, and the fixed column remains at x=0..8.
+        for offset in 0..=table.h_scroll_max() {
+            table.scroll_h_to(offset);
+            let layout = table.layout(area);
+            let fixed = table.cell_span(&layout, 0, 0).unwrap();
+            assert_eq!(fixed.visible, Rect::new(0, 1, 8, 1));
+            let mut prev_right = None;
+            for col in table.visible_columns(&layout) {
+                let span = table.cell_span(&layout, 0, col).unwrap();
+                let header = table.header_cell_span(&layout, col).unwrap();
+                assert_eq!(span.visible.x, header.visible.x);
+                assert_eq!(span.visible.w, header.visible.w);
+                assert_eq!(span.clip_left, header.clip_left);
+                assert_eq!(span.clip_right, header.clip_right);
+                if let Some(prev_right) = prev_right {
+                    assert!(span.visible.x >= prev_right, "overlap at offset {offset}");
+                }
+                assert!(span.visible.right() <= layout.body.right());
+                assert_eq!(
+                    span.clip_left + span.visible.w + span.clip_right,
+                    span.full_width
+                );
+                prev_right = Some(span.visible.right());
+            }
+            assert_eq!(prev_right, Some(layout.body.right()));
+        }
+    }
+
+    #[test]
+    fn table_render_cell_text_and_header_follow_wide_column_scroll() {
+        let title = "abcdefghijklmnopqrst";
+        let text = "0123456789ABCDEFGHIJKLMNOPQRST";
+        let mut table = TableState::new(vec![TableColumn::new(title, 30)]);
+        table.set_row_count(1);
+        let area = Rect::new(0, 0, 12, 4); // body_w 11, h_scroll_max 19
+        let style = TableStyle::default();
+        assert_eq!(table.layout(area).body.w, 11);
+        assert_eq!(table.h_scroll_max(), 19);
+
+        for offset in [0u16, 1, 5, 10, 19] {
+            table.scroll_h_to(offset);
+            let layout = table.layout(area);
+            let span = table.cell_span(&layout, 0, 0).unwrap();
+            assert_eq!(span.visible, Rect::new(0, 1, 11, 1));
+            assert_eq!(span.full_x, -(offset as i32));
+            assert_eq!(span.clip_left, offset);
+            assert_eq!(span.clip_right, 30 - offset - 11);
+
+            let mut buf = Buffer::new(12, 4);
+            {
+                let mut view = buf.view();
+                table.render_rows(&mut view, &layout, &style);
+                table.render_cell_text(&mut view, &layout, 0, 0, text, Style::new());
+                table.render_header(&mut view, &layout, &style);
+            }
+            let body: String = (0..11).map(|x| buf.cell(x, 1).ch).collect();
+            let expected_body: String = text.chars().skip(offset as usize).take(11).collect();
+            assert_eq!(body, expected_body, "body at offset {offset}");
+            let header: String = (0..11).map(|x| buf.cell(x, 0).ch).collect();
+            let expected_header: String = (0..11)
+                .map(|x| title.chars().nth(offset as usize + x).unwrap_or(' '))
+                .collect();
+            assert_eq!(header, expected_header, "header at offset {offset}");
+        }
+    }
+
+    #[test]
+    fn table_render_text_aligns_to_full_column_not_clipped_rect() {
+        let area = Rect::new(0, 0, 12, 4); // visible body_w 11
+        let style = TableStyle::default();
+        let cases = [
+            (
+                TableColumn::new("ABC", 30).right(),
+                "RIGHT",
+                "RIGHT",
+                25u16,
+                19u16,
+                "        ABC",
+                "      RIGHT",
+            ),
+            (
+                TableColumn::new("CENTER", 30).align(Align::Center),
+                "CENTER",
+                "MID",
+                12u16,
+                10u16,
+                "  CENTER   ",
+                "   MID     ",
+            ),
+        ];
+        for (column, title, text, _title_off, offset, expected_header, expected_body) in cases {
+            let mut table = TableState::new(vec![column]);
+            table.set_row_count(1);
+            assert_eq!(table.h_scroll_max(), 0);
+            let _ = table.layout(area);
+            assert_eq!(table.h_scroll_max(), 19);
+            table.scroll_h_to(offset);
+            let layout = table.layout(area);
+            let mut buf = Buffer::new(12, 4);
+            {
+                let mut view = buf.view();
+                table.render_rows(&mut view, &layout, &style);
+                table.render_cell_text(&mut view, &layout, 0, 0, text, Style::new());
+                table.render_header(&mut view, &layout, &style);
+            }
+            let header: String = (0..11).map(|x| buf.cell(x, 0).ch).collect();
+            let body: String = (0..11).map(|x| buf.cell(x, 1).ch).collect();
+            assert_eq!(header, expected_header, "header {title} at {offset}");
+            assert_eq!(body, expected_body, "body {text} at {offset}");
+        }
+    }
+
+    #[test]
+    fn table_column_span_render_text_clips_ellipsis_and_wide_chars() {
+        let mut buf = Buffer::new(10, 2);
+        // Left-clipped text: visible covers full-column cells 1..6.
+        let left_clipped = TableColumnSpan {
+            visible: Rect::new(1, 0, 5, 1),
+            full_x: 0,
+            full_width: 6,
+            clip_left: 1,
+            clip_right: 0,
+        };
+        {
+            let mut view = buf.view();
+            left_clipped.render_text(&mut view, "abcdef", Align::Left, Style::new());
+        }
+        let row: String = (0..10).map(|x| buf.cell(x, 0).ch).collect();
+        assert_eq!(row, " bcdef    ");
+
+        // Reusing the cell overwrites/clears the previous longer text and
+        // truncates with ellipsis at the full column's right edge.
+        {
+            let mut view = buf.view();
+            left_clipped.render_text_ellipsis(
+                &mut view,
+                "abcdefghij",
+                Align::Left,
+                Style::new(),
+                "…",
+            );
+        }
+        let row: String = (0..10).map(|x| buf.cell(x, 0).ch).collect();
+        assert_eq!(row, " bcde…    ");
+
+        // Wide characters straddling clip boundaries are skipped cleanly.
+        let right_clipped = TableColumnSpan {
+            visible: Rect::new(0, 1, 3, 1),
+            full_x: 0,
+            full_width: 6,
+            clip_left: 0,
+            clip_right: 3,
+        };
+        {
+            let mut view = buf.view();
+            right_clipped.render_text(&mut view, "中中中", Align::Left, Style::new());
+        }
+        assert_eq!(buf.cell(0, 1).ch, '中');
+        assert_eq!(buf.cell(1, 1).ch, '\0');
+        assert_eq!(buf.cell(2, 1).ch, ' ');
+        assert_eq!(buf.cell(3, 1).ch, ' ');
+
+        let left_wide = TableColumnSpan {
+            visible: Rect::new(0, 0, 5, 1),
+            full_x: -1,
+            full_width: 6,
+            clip_left: 1,
+            clip_right: 0,
+        };
+        buf.clear();
+        {
+            let mut view = buf.view();
+            left_wide.render_text(&mut view, "中中中", Align::Left, Style::new());
+        }
+        assert_eq!(buf.cell(0, 0).ch, ' ');
+        assert_eq!(buf.cell(1, 0).ch, '中');
+        assert_eq!(buf.cell(2, 0).ch, '\0');
+        assert_eq!(buf.cell(3, 0).ch, '中');
+        assert_eq!(buf.cell(4, 0).ch, '\0');
+        assert_eq!(buf.cell(5, 0).ch, ' ');
+    }
+
+    #[test]
+    fn table_horizontal_scroll_fixed_boundary_and_rerender_leave_no_remnants() {
+        fn render_frame(table: &mut TableState, buf: &mut Buffer, area: Rect, texts: &[&str; 3]) {
+            let layout = table.layout(area);
+            let style = TableStyle::default();
+            let mut view = buf.view();
+            table.render_rows(&mut view, &layout, &style);
+            for row in table.visible_rows() {
+                for (col, text) in texts.iter().enumerate().take(table.column_count()) {
+                    table.render_cell_text(&mut view, &layout, row, col, text, Style::new());
+                }
+            }
+            table.render_header(&mut view, &layout, &style);
+        }
+
+        let mut table = TableState::new(vec![
+            TableColumn::new("FIXED", 8),
+            TableColumn::new("LONGHEADER", 20),
+            TableColumn::new("TAIL", 6),
+        ]);
+        table.set_fixed_columns(1);
+        table.set_row_count(1);
+        let texts = ["FIXEDCOL", "0123456789ABCDEFGHIJ", "TAILTX"];
+        let area = Rect::new(0, 0, 21, 6);
+        let mut buf = Buffer::new(21, 6);
+        let _ = table.layout(area);
+
+        table.scroll_h_to(5);
+        render_frame(&mut table, &mut buf, area, &texts);
+        let layout = table.layout(area);
+        let y = layout.body.y;
+        let body: String = (0..20).map(|x| buf.cell(x, y).ch).collect();
+        assert_eq!(body, "FIXEDCOL56789ABCDEFG");
+        let header: String = (0..20).map(|x| buf.cell(x, layout.header.y).ch).collect();
+        assert_eq!(header, "FIXED   EADER       ");
+
+        // Re-render into the same buffer without clearing it: fixed column stays
+        // intact, scrolling columns shift by clip_left, and no old glyphs remain.
+        table.scroll_h_to(12);
+        render_frame(&mut table, &mut buf, area, &texts);
+        let layout = table.layout(area);
+        let body: String = (0..20).map(|x| buf.cell(x, y).ch).collect();
+        assert_eq!(body, "FIXEDCOLCDEFGHIJTAIL");
+        let header: String = (0..20).map(|x| buf.cell(x, layout.header.y).ch).collect();
+        assert_eq!(header, "FIXED           TAIL");
+        assert!(!header.contains("EADER"));
+        assert!(!body.contains("56789"));
     }
 
     #[test]

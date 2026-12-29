@@ -6,6 +6,45 @@ are allowed and expected between releases.
 ## Unreleased
 
 ### Added
+- **TableState clipping-aware spans and cell text helpers (horizontal-scroll
+  rendering fix)**: added public `TableColumnSpan { visible: Rect, full_x: i32,
+  full_width: u16, clip_left: u16, clip_right: u16 }` with `full_right()`, plus
+  `TableState::column_span(layout, col)`, `header_cell_span(layout, col)` and
+  `cell_span(layout, row, col)` exposing the unclipped full column origin/width
+  and left/right clip offsets alongside the clipped visible rectangle
+  (`full_x` may be negative or lie under fixed columns;
+  `clip_left + visible.w + clip_right == full_width`). Added aligned/clipped
+  text renderers `TableColumnSpan::render_text(view, text, align, style)` /
+  `render_text_ellipsis(..., ellipsis)` and `TableState::render_cell_text(view,
+  layout, row, col, text, style) -> Option<Rect>` /
+  `render_cell_text_ellipsis(..., ellipsis) -> Option<Rect>`. Text is aligned
+  against the full unclipped column width, the visible first line is cleared to
+  spaces preserving existing cell style, text is clipped by `clip_left` /
+  `clip_right` (wide characters straddling a boundary are skipped, fixed
+  columns are never overwritten), and optional ellipsis is placed at the full
+  column's right edge. `TableState::render_header` now draws titles (including
+  ` ↑` / ` ↓`) through `header_cell_span` with the same full-width alignment
+  and left/right clipping instead of re-aligning to the clipped header rect;
+  `examples/showcase.rs` uses `render_cell_text_ellipsis(..., "…")`.
+
+### Fixed
+- **TableState horizontal scroll no longer pins text to the viewport edge or
+  stacks/overlaps columns**: wide columns and partially clipped columns now
+  move smoothly with `h_scroll`, align correctly for Left/Center/Right in both
+  header and body, and clip at the fixed-column boundary without overwriting or
+  overlapping fixed/neighboring columns. `TableState::render_rows` now clears
+  characters in the visible body/`hbar` region (preserving existing styles via
+  internal `View::clear_glyphs`) before painting row backgrounds, and
+  `render_cell_text` clears the visible cell row it draws, preventing stale
+  glyph remnants when re-rendering into a reused buffer across scroll steps.
+  Added regression tests for wide-column spans/clip offsets at successive
+  scroll offsets, contiguous non-overlapping fixed+scrollable column tiling
+  and header/body span parity, scrolling text/header movement and full-width
+  alignment, ellipsis/wide-char clipping, fixed-boundary isolation, and
+  re-rendering the same buffer without clearing across scroll frames; updated
+  rustdoc (including a `TableColumnSpan` doctest), README/README.en and
+  `ROXY_CAN_UI_REQUIREMENTS.md`.
+
 - **TableState content-width auto-fit and double-click divider auto-fit**:
   hosts can store measured per-column cell widths with
   `TableState::set_column_content_width(col, width)` or

@@ -101,15 +101,18 @@
 //!   drag-away/back-to-item and outside-cancel), [`MenuBarState`] and
 //!   [`CommandPaletteState`].
 //! * **Virtualized tables** — [`TableState`] / [`TableColumn`] /
-//!   [`TableStyle`] for column geometry, fixed header/leading columns,
-//!   continuous cell-based horizontal scrolling and vertical scrollbars,
-//!   three-state sorting (`SortChanged` / `SortCleared`, configurable via
-//!   `clear_sort_on_third_click`) with `↑` / `↓` header indicators,
-//!   selection/sorting, hit-testing and mouse/keyboard events while the
-//!   application draws cell contents. [`TableStyle::row_style`] /
+//!   [`TableColumnSpan`] / [`TableStyle`] for column geometry, fixed
+//!   header/leading columns, continuous cell-based horizontal scrolling and
+//!   vertical scrollbars, three-state sorting (`SortChanged` / `SortCleared`,
+//!   configurable via `clear_sort_on_third_click`) with `↑` / `↓` header
+//!   indicators, selection/sorting, hit-testing and mouse/keyboard events
+//!   while the application draws cell contents. [`TableStyle::row_style`] /
 //!   [`TableStyle::row_alt_style`] define alternating full-width row stripes
 //!   painted by [`TableState::render_rows`] (selected rows override stripes),
-//!   and [`TableState::cell_style`] applies the same backgrounds per cell.
+//!   [`TableState::cell_style`] applies the same backgrounds per cell, and
+//!   [`TableState::cell_span`] / [`TableState::render_cell_text`] provide
+//!   clipping-aware full-width geometry and aligned/clipped text rendering
+//!   (fixed columns, partial columns and optional ellipsis).
 //! * **Generic tree widgets** — [`TreeState`] / [`TreeNode`] / [`TreeRow`] /
 //!   [`TreeStyle`] / [`TreeLayout`] / [`TreeRowLayout`] / [`TreeHit`] /
 //!   [`TreeEvent`] flatten arbitrary-depth parent-linked nodes (stable
@@ -451,7 +454,8 @@ pub use scrollbar::ScrollbarStyle;
 pub use split::{SplitAnchor, SplitEvent, SplitLayout, SplitOrientation, SplitState, SplitStyle};
 pub use style::{Mods, Style};
 pub use table::{
-    SortState, TableColumn, TableEvent, TableHit, TableLayout, TableState, TableStyle,
+    SortState, TableColumn, TableColumnSpan, TableEvent, TableHit, TableLayout, TableState,
+    TableStyle,
 };
 pub use text::{
     TextSpan, WhitespaceMode, WrapOptions, wrap_line_count, wrap_line_count_with,

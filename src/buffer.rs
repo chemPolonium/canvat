@@ -910,6 +910,28 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Replace characters in `rect` with spaces while preserving each cell's
+    /// existing style. Wide-character halves straddling the rect edges are
+    /// cleared too (their styles are preserved). Used by table rendering to
+    /// erase stale glyphs without disturbing row/selection backgrounds.
+    pub(crate) fn clear_glyphs(&mut self, rect: Rect) {
+        let r = rect.intersect(self.rect());
+        if r.is_empty() {
+            return;
+        }
+        let stride = self.buf.width as usize;
+        let ax0 = (self.area.x + r.x) as usize;
+        let len = r.w as usize;
+        for ly in r.y..r.bottom() {
+            let ay = (self.area.y + ly) as usize;
+            let base = ay * stride;
+            self.buf.clear_wide_edges(ay, ax0, ax0 + len);
+            for cell in &mut self.buf.cells[base + ax0..base + ax0 + len] {
+                cell.ch = ' ';
+            }
+        }
+    }
+
     /// Fill `rect` with a repeated single-cell character and exact style.
     pub fn fill_char(&mut self, rect: Rect, ch: char, style: Style) {
         debug_assert!(char_width(ch) <= 1);

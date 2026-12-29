@@ -51,6 +51,50 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-29：TableState 横向滚动裁剪几何与单元格/表头文本渲染修复（基于 0211ac5）
+
+- 问题（roxy-arxml 实际反馈）：
+  1. 列宽超过水平视口（例如自动适配后的长描述列）时，`h_scroll` / 滚动条可继续滚动，但文字停在视口左缘不随列左移：`cell_rect` / `header_cell_rect` / `column_rect` 只提供裁剪后的 `x/w`，宿主按裁剪 `rect` 重新对齐/截断文本，`render_header` 的 `print_aligned` 也有同样问题。
+  2. 横向滚动时右列/表头看似叠到左列上：按裁剪宽度做 Center/Right 对齐会让列内容贴着视口边跳动；部分裁剪列若按完整坐标绘制又会侵入固定列；复用 buffer 或未清字符时旧列可能残留。
+- `canvat` 新增/修复：
+  - 新增公开 `TableColumnSpan { visible: Rect, full_x: i32, full_width: u16, clip_left: u16, clip_right: u16 }` 与 `full_right() -> i32`；`full_x` 为未裁剪列起点（可负/可位于固定列下方），`clip_left + visible.w + clip_right == full_width`。
+  - 新增 `TableState::column_span(&layout, col)`（body 列）、`header_cell_span(&layout, col)`（表头格）、`cell_span(&layout, row, col)`（数据单元格；行/列不可见返回 `None`）。原 `column_rect` / `header_cell_rect` / `cell_rect` 仍返回裁剪后的 `visible`。
+  - 新增文本绘制 helper：
+    - `TableColumnSpan::render_text(view, text, align, style) -> Rect`
+    - `TableColumnSpan::render_text_ellipsis(view, text, align, style, ellipsis) -> Rect`
+    - `TableState::render_cell_text(view, &layout, row, col, text, style) -> Option<Rect>`（使用该列 `align`）
+    - `TableState::render_cell_text_ellipsis(view, &layout, row, col, text, style, ellipsis) -> Option<Rect>`
+    行为：先清除 `visible` 首行字符为空格并保留已有单元格样式（背景/选区不丢），按 `full_width` 做 Left/Center/Right 对齐，再按 `clip_left`/`clip_right` 裁剪到 `visible`；宽字符跨越裁剪边界整字跳过（不画半字），不会覆盖固定列；`render_text_ellipsis` 在文本超过完整列宽时将省略号放在完整列右边界并随列一起裁剪。
+  - `TableState::render_header` 改用 `header_cell_span` + 完整列宽对齐 + 左右裁剪绘制标题（含 ` ↑` / ` ↓`），不再把标题重新对齐到裁剪后的 header 矩形。
+  - `TableState::render_rows` 在应用行底色前用内部 `View::clear_glyphs` 将可见 body + `hbar` 区域字符清为空格（保留原样式），再按行样式着色（`Style::DEFAULT` 行仍保留底层背景）；因此即使复用同一 `Buffer` 逐帧重绘，横向滚动后也不会残留上一帧列文字。`render_cell_text` 也会清除其绘制的可见单元格行。
+  - 示例 `examples/showcase.rs` 已改用 `render_cell_text_ellipsis(..., "…")`。
+- **roxy-arxml 推荐调用方式**：
+  ```rust
+  // 每帧 / 表数据变化后：
+  let layout = table.layout(area);
+  let mut view = buf.view();
+  table.render_rows(&mut view, &layout, &table_style); // 清 body 字符并绘行底色
+  for row in table.visible_rows() {
+      for col in 0..table.column_count() {
+          let text = &rows[row][col];
+          let style = table.cell_style(row, col, text_style, &table_style);
+          table.render_cell_text_ellipsis(&mut view, &layout, row, col, text, style, "…");
+      }
+  }
+  table.render_header(&mut view, &layout, &table_style); // 自动按左右裁剪偏移绘制标题
+  table.render_scrollbars(&mut view, &layout, &table_style);
+
+  // 需要自定义绘制（富文本/图标等）时用几何：
+  if let Some(span) = table.cell_span(&layout, row, col) {
+      // span.visible 为裁剪后的可见矩形；span.full_x / full_width 为完整列几何；
+      // span.clip_left 为左侧被裁剪（含固定列遮挡/视口左侧）的格数。
+      // 或直接调用 span.render_text(view, text, align, style) / span.render_text_ellipsis(...).
+  }
+  ```
+  `render_cell_text*` 返回 `Some(visible_rect)` 表示已绘制，`None` 表示行/列当前不可见；不要再把 `cell_rect`/`header_cell_rect` 的裁剪后 `x/w` 直接用于对齐或重新截断长文本。
+- 测试：新增 `table_column_span_tracks_full_geometry_and_clips_wide_columns`（宽列超过视口，h_scroll 0/3/max 时 `full_x`/`clip_left`/`clip_right`/`visible` 与 `clip_left+visible.w+clip_right==full_width`）、`table_column_spans_tile_viewport_with_fixed_boundary_without_overlap`（固定列边界遮挡计入 `clip_left`，逐偏移可见 span 连续不重叠且 header/body 几何一致）、`table_render_cell_text_and_header_follow_wide_column_scroll`（宽列逐步滚动时 cell/header 文本按偏移正确左移/截断）、`table_render_text_aligns_to_full_column_not_clipped_rect`（Right/Center 在裁剪 rect 上不重新对齐）、`table_column_span_render_text_clips_ellipsis_and_wide_chars`（省略号、宽字符左右裁剪、复写清除旧字符）、`table_horizontal_scroll_fixed_boundary_and_rerender_leave_no_remnants`（固定列与滚动列交界不覆盖，同一 buffer 不清屏跨滚动帧重绘无旧列残留）；原有全部表格测试保留通过。
+- 文档：更新 `src/table.rs` 模块 rustdoc 与 `TableColumnSpan` 可运行 doctest、`src/lib.rs`、README/README.en、CHANGELOG 与本节。
+
 ## 2026-12-29：TableState 列宽自动适配与表头分隔线双击自动适配（基于 v0.14.0）
 
 - 需求：roxy-arxml 的表格在 `reload_table` 后按各列实际内容宽度自动调整列宽；原生表格上双击表头列分隔线自动适配分隔线左侧列，同时不得干扰原有拖拽调宽、排序、选择与滚动/固定列/虚拟化/竖线行为。
