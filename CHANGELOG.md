@@ -3,6 +3,36 @@
 All notable changes to `canvat`. The project is in **alpha**: breaking changes
 are allowed and expected between releases.
 
+## Unreleased
+
+### Added
+- **TableState content-width auto-fit and double-click divider auto-fit**:
+  hosts can store measured per-column cell widths with
+  `TableState::set_column_content_width(col, width)` or
+  `set_column_content_widths(iter)`, query/clear them with
+  `column_content_width`, `clear_column_content_width` and
+  `clear_column_content_widths`, and apply fitting with
+  `auto_fit_column_width(col) -> Option<u16>` (preview without mutation),
+  `auto_fit_column(col) -> bool` and `auto_fit_columns() -> bool`. The target
+  width is `max(stored content width, header title width)` (adding the 2-cell
+  ` ↑` / ` ↓` sort arrow when that column is currently sorted), clamped to the
+  column's `min_width..=max_width` (an inverted range lets `min_width` win);
+  unset content widths fit to the header title. `auto_fit_*` reuses
+  `set_column_width`, so horizontal scroll offsets are re-clamped. Double-click
+  (`MouseEvent::clicks >= 2`) on a resizable header divider (`HeaderResize
+  { col }`) now auto-fits that divider's left column (`col`) using the stored
+  content widths and header title, cancels any drag, and returns
+  `TableEvent::ColumnResized { col, width }` only when the width changes; it
+  does not start a drag, toggle sorting or change cell selection, while
+  single-press drag-resize remains unchanged. `set_columns` resets stored
+  content widths; `examples/showcase.rs` measures its sample rows and
+  auto-fits columns. Added tests for header/content/min/max/inverted-range
+  clamping, single vs all-column fit, repeated auto-fit after content width
+  changes, clearing widths, sort-arrow width, `set_columns` reset, horizontal
+  scroll clamping, and double-click divider auto-fit (fit/no-op/last column,
+  no drag/sort/selection side effects, drag-resize still working). README,
+  README.en, rustdoc and `ROXY_CAN_UI_REQUIREMENTS.md` updated.
+
 ## v0.14.0
 
 ### Changed

@@ -17,7 +17,8 @@
 //!   navigation;
 //! * `TableState` virtualized rows, three-state sorting, column resizing with
 //!   the ±0.5 cell header divider hit zone (`hit_mouse` /
-//!   `pointer_shape_at_mouse`).
+//!   `pointer_shape_at_mouse`), content-width auto-fit and double-click
+//!   divider auto-fit.
 //!
 //! Run modes:
 //!   cargo run --example showcase                    native Direct2D window
@@ -152,6 +153,14 @@ impl ShowcaseApp {
             TableColumn::new("值 Value", 10).right(),
         ]);
         table.set_row_count(rows.len());
+        let mut content_widths = [0u16; 4];
+        for row in &rows {
+            for (col, cell) in row.iter().enumerate() {
+                content_widths[col] = content_widths[col].max(text_width(cell));
+            }
+        }
+        table.set_column_content_widths(content_widths);
+        table.auto_fit_columns();
 
         let mut dropdown = DropdownButton::new(vec![
             MenuItem::action("导出 CSV").hint("Ctrl+E"),
@@ -887,7 +896,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
             &[
                 ("▌ ", st(CYAN).bold()),
                 ("虚拟化表格 / Virtualized Table", st(AMBER).bold()),
-                ("  · 表头分隔线左右各 0.5 格拖拽列宽", st(MUTED)),
+                ("  · 拖拽列宽 / 双击分隔线自动适配", st(MUTED)),
             ],
         );
         app.table.render_rows(view, &table_layout, &table_style);

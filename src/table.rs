@@ -16,6 +16,42 @@
 //! columns reclaim that row for `body`/`vbar`, and `reserve_scrollbars(false)`
 //! reserves neither lane.
 //!
+//! # Auto-fitting columns
+//!
+//! Hosts measure each column's widest cell text (including custom cell padding
+//! and using [`text_width`] for CJK/wide text) and store the
+//! values with [`TableState::set_column_content_width`] /
+//! [`TableState::set_column_content_widths`]. [`TableState::auto_fit_column`]
+//! and [`TableState::auto_fit_columns`] then fit each column to the larger of
+//! its stored content width and its header title width (including the 2-cell
+//! ` ↑` / ` ↓` sort arrow when that column is sorted), clamped to the column's
+//! `min_width` / `max_width`. The stored widths are also used when the user
+//! double-clicks a resizable header divider, which auto-fits the column to the
+//! left of that divider without toggling sort or selecting a cell. Recompute
+//! and store the widths again whenever the row data changes (for example after
+//! reloading a trace/table), then call [`TableState::auto_fit_columns`].
+//!
+//! ```
+//! use canvat::{TableColumn, TableState, text_width};
+//!
+//! let rows = [["SPX", "421.50"], ["QQQ", "512.25"]];
+//! let mut table = TableState::new(vec![
+//!     TableColumn::new("Symbol", 12).min_width(3).max_width(12),
+//!     TableColumn::new("Price", 12).right().min_width(3).max_width(12),
+//! ]);
+//! table.set_row_count(rows.len());
+//! let content_widths = [0, 1].map(|col| {
+//!     rows.iter()
+//!         .map(|row| text_width(row[col]))
+//!         .max()
+//!         .unwrap_or(0)
+//! });
+//! table.set_column_content_widths(content_widths);
+//! assert!(table.auto_fit_columns());
+//! assert_eq!(table.columns()[0].width, 6); // "Symbol"
+//! assert_eq!(table.columns()[1].width, 6); // "421.50"
+//! ```
+//!
 //! # Example
 //!
 //! ```
@@ -206,7 +242,8 @@ pub enum TableEvent {
         /// Column index whose sort was cleared.
         col: usize,
     },
-    /// Column width changed by resizing.
+    /// Column width changed by manual resize dragging or by double-click
+    /// auto-fit on a header resize boundary.
     ColumnResized {
         /// Column index.
         col: usize,
@@ -336,6 +373,10 @@ pub struct TableState {
     fixed_columns: usize,
     show_header: bool,
     reserve_scrollbars: bool,
+    /// Host-supplied measured content width (in cells) per column, used by
+    /// [`TableState::auto_fit_column`] / [`TableState::auto_fit_columns`] and
+    /// double-click header-resize auto-fit.
+    content_widths: Vec<Option<u16>>,
     last_layout: TableLayout,
     drag: Option<Drag>,
 }
@@ -345,6 +386,7 @@ impl TableState {
     pub fn new(columns: Vec<TableColumn>) -> Self {
         let mut scroll = ScrollState::new();
         scroll.set_len(0);
+        let content_widths = vec![None; columns.len()];
         Self {
             columns,
             rows_len: 0,
@@ -358,6 +400,7 @@ impl TableState {
             fixed_columns: 0,
             show_header: true,
             reserve_scrollbars: true,
+            content_widths,
             last_layout: TableLayout::default(),
             drag: None,
         }
@@ -420,8 +463,10 @@ impl TableState {
         self.columns.len()
     }
 
-    /// Replace columns (selection column and horizontal scroll are clamped).
+    /// Replace columns (selection column and horizontal scroll are clamped;
+    /// stored host content widths are reset to `None` for the new columns).
     pub fn set_columns(&mut self, columns: Vec<TableColumn>) {
+        self.content_widths = vec![None; columns.len()];
         self.columns = columns;
         self.fixed_columns = self.fixed_columns.min(self.columns.len());
         if self.columns.is_empty() {
@@ -616,6 +661,106 @@ impl TableState {
         column.width = next;
         if changed {
             self.clamp_h_offset();
+        }
+        changed
+    }
+
+    /// Store the measured content width (in cells) for column `col`.
+    ///
+    /// The value is supplied by the host (typically the maximum
+    /// [`text_width`] over that column's cells, including
+    /// any custom cell padding the application draws). It does not change the
+    /// column width until [`TableState::auto_fit_column`] or
+    /// [`TableState::auto_fit_columns`] is called, but it is retained for
+    /// later double-click auto-fit on the column's right header boundary.
+    /// Out-of-range column indices are ignored.
+    pub fn set_column_content_width(&mut self, col: usize, width: u16) {
+        if let Some(slot) = self.content_widths.get_mut(col) {
+            *slot = Some(width);
+        }
+    }
+
+    /// Replace all stored measured content widths from an iterator.
+    ///
+    /// Widths are matched to columns in order; extra entries are ignored and
+    /// missing entries reset the remaining columns to `None`. Does not change
+    /// column widths by itself; call [`TableState::auto_fit_columns`] (or
+    /// [`TableState::auto_fit_column`] per column) afterwards.
+    pub fn set_column_content_widths<I>(&mut self, widths: I)
+    where
+        I: IntoIterator<Item = u16>,
+    {
+        self.content_widths.clear();
+        self.content_widths.resize(self.columns.len(), None);
+        for (slot, width) in self.content_widths.iter_mut().zip(widths) {
+            *slot = Some(width);
+        }
+    }
+
+    /// Clear the stored content width for `col` (out-of-range ignored).
+    pub fn clear_column_content_width(&mut self, col: usize) {
+        if let Some(slot) = self.content_widths.get_mut(col) {
+            *slot = None;
+        }
+    }
+
+    /// Clear all stored host content widths.
+    pub fn clear_column_content_widths(&mut self) {
+        self.content_widths.fill(None);
+    }
+
+    /// Stored measured content width for `col`, if the host set one.
+    pub fn column_content_width(&self, col: usize) -> Option<u16> {
+        self.content_widths.get(col).copied().flatten()
+    }
+
+    fn header_required_width(&self, col: usize) -> Option<u16> {
+        let column = self.columns.get(col)?;
+        let mut width = text_width(&column.title);
+        if self.sort.is_some_and(|sort| sort.col == col) {
+            width = width.saturating_add(2); // " ↑" / " ↓"
+        }
+        Some(width)
+    }
+
+    /// Compute the auto-fit width for column `col` without changing state.
+    ///
+    /// The target is the maximum of the stored host content width
+    /// ([`TableState::set_column_content_width`]) and the header title width
+    /// (including the 2-cell sort arrow when this column is currently sorted),
+    /// clamped to the column's `min_width..=max_width` constraints (with
+    /// `min_width` taking precedence if the configured range is inverted).
+    /// Returns `None` for an out-of-range column.
+    pub fn auto_fit_column_width(&self, col: usize) -> Option<u16> {
+        let column = self.columns.get(col)?;
+        let header_w = self.header_required_width(col).unwrap_or(0);
+        let content_w = self.column_content_width(col).unwrap_or(0);
+        let desired = header_w.max(content_w).max(1);
+        let min_w = column.min_width.max(1);
+        let max_w = column.max_width.max(min_w);
+        Some(desired.clamp(min_w, max_w))
+    }
+
+    /// Auto-fit column `col` to the stored content width and header title
+    /// (plus current sort arrow), clamped to its min/max constraints.
+    ///
+    /// Returns `true` if the column width changed. Out-of-range columns return
+    /// `false`. Horizontal scroll offset is re-clamped through
+    /// [`TableState::set_column_width`].
+    pub fn auto_fit_column(&mut self, col: usize) -> bool {
+        let Some(width) = self.auto_fit_column_width(col) else {
+            return false;
+        };
+        self.set_column_width(col, width)
+    }
+
+    /// Auto-fit every column using its stored content width and header title,
+    /// respecting each column's min/max constraints. Returns `true` if any
+    /// column width changed.
+    pub fn auto_fit_columns(&mut self) -> bool {
+        let mut changed = false;
+        for col in 0..self.columns.len() {
+            changed |= self.auto_fit_column(col);
         }
         changed
     }
@@ -1315,6 +1460,19 @@ impl TableState {
             },
             TableHit::HeaderResize { col } => {
                 if matches!(event.kind, MouseKind::Down(MouseButton::Left)) {
+                    if event.clicks >= 2 {
+                        // Double-click on a column's right resize boundary
+                        // auto-fits the left/preceding column only; never
+                        // starts a drag, toggles sort or selects a cell.
+                        self.drag = None;
+                        if self.auto_fit_column(col) {
+                            return Some(TableEvent::ColumnResized {
+                                col,
+                                width: self.columns[col].width,
+                            });
+                        }
+                        return None;
+                    }
                     self.drag = Some(Drag::ColumnResize {
                         col,
                         start_x: event.x,
@@ -2304,6 +2462,252 @@ mod tests {
         assert_eq!(table.columns()[0].width, 5000);
         assert!(table.set_column_width(0, 1));
         assert_eq!(table.columns()[0].width, table.columns()[0].min_width);
+    }
+
+    #[test]
+    fn table_auto_fit_columns_respects_content_header_and_constraints() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("ID", 12).min_width(3).max_width(20),
+            TableColumn::new("Name", 10).min_width(6).max_width(12),
+            TableColumn::new("Tiny", 8).min_width(6),
+            TableColumn::new("Totals", 5),
+            TableColumn::new("Clamped", 7).min_width(10).max_width(4),
+        ]);
+        // Header-only widths (no stored content widths yet): header title is
+        // used and min/max constraints apply (an inverted range lets min win).
+        assert_eq!(table.auto_fit_column_width(0), Some(3)); // "ID" (2) < min 3
+        assert_eq!(table.auto_fit_column_width(1), Some(6)); // "Name" (4) < min 6
+        assert_eq!(table.auto_fit_column_width(3), Some(6)); // "Totals"
+        assert_eq!(table.auto_fit_column_width(4), Some(10)); // min 10 wins over max 4
+        assert_eq!(table.auto_fit_column_width(99), None);
+        assert!(!table.auto_fit_column(99));
+
+        table.set_column_content_width(99, 40); // out of range ignored
+        table.set_column_content_widths([7, 20, 2, 1, 1, 99]);
+        assert_eq!(table.column_content_width(0), Some(7));
+        assert_eq!(table.column_content_width(3), Some(1));
+        assert_eq!(table.column_content_width(5), None);
+
+        assert_eq!(table.auto_fit_column_width(0), Some(7));
+        assert_eq!(table.auto_fit_column_width(1), Some(12)); // clamped to max 12
+        assert_eq!(table.auto_fit_column_width(2), Some(6)); // clamped to min 6
+        assert_eq!(table.auto_fit_column_width(3), Some(6)); // header wins over content
+        assert_eq!(table.auto_fit_column_width(4), Some(10)); // min wins
+
+        // Single-column auto-fit only changes that column.
+        assert!(table.auto_fit_column(0));
+        assert_eq!(table.columns()[0].width, 7);
+        assert_eq!(table.columns()[1].width, 10);
+        assert!(!table.auto_fit_column(0));
+
+        // All-column auto-fit applies every target and is idempotent.
+        assert!(table.auto_fit_columns());
+        let widths: Vec<u16> = table.columns().iter().map(|c| c.width).collect();
+        assert_eq!(widths, vec![7, 12, 6, 6, 10]);
+        assert!(!table.auto_fit_columns());
+
+        // Repeated auto-fit after content width changes picks up new widths
+        // and clamps to min/max again.
+        table.set_column_content_width(0, 16);
+        table.set_column_content_width(1, 5); // min 6
+        table.set_column_content_width(2, 9);
+        assert!(table.auto_fit_columns());
+        let widths: Vec<u16> = table.columns().iter().map(|c| c.width).collect();
+        assert_eq!(widths, vec![16, 6, 9, 6, 10]);
+        assert!(!table.auto_fit_columns());
+
+        // Clearing one or all stored widths falls back to header-only fit.
+        table.clear_column_content_width(0);
+        assert_eq!(table.column_content_width(0), None);
+        assert_eq!(table.auto_fit_column_width(0), Some(3)); // "ID" (2) < min 3
+        assert!(table.auto_fit_column(0));
+        assert_eq!(table.columns()[0].width, 3);
+        table.clear_column_content_widths();
+        assert_eq!(table.column_content_width(1), None);
+        assert_eq!(table.auto_fit_column_width(1), Some(6));
+    }
+
+    #[test]
+    fn table_auto_fit_accounts_for_sort_arrow_and_resets_with_columns() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("ID", 10).min_width(3),
+            TableColumn::new("Val", 10).min_width(3),
+        ]);
+        table.set_column_content_widths([1, 1]);
+        table.set_sort(Some(SortState {
+            col: 0,
+            ascending: true,
+        }));
+        assert_eq!(table.auto_fit_column_width(0), Some(4)); // "ID ↑"
+        assert_eq!(table.auto_fit_column_width(1), Some(3)); // "Val"
+        assert!(table.auto_fit_columns());
+        assert_eq!(table.columns()[0].width, 4);
+        assert_eq!(table.columns()[1].width, 3);
+
+        table.set_sort(Some(SortState {
+            col: 0,
+            ascending: false,
+        }));
+        assert_eq!(table.auto_fit_column_width(0), Some(4)); // "ID ↓"
+        table.set_sort(None);
+        assert_eq!(table.auto_fit_column_width(0), Some(3));
+        assert!(table.auto_fit_column(0));
+        assert_eq!(table.columns()[0].width, 3);
+
+        // Replacing columns clears stored content widths (header-only again).
+        table.set_columns(vec![TableColumn::new("New", 8)]);
+        assert_eq!(table.column_content_width(0), None);
+        assert_eq!(table.auto_fit_column_width(0), Some(3));
+    }
+
+    #[test]
+    fn table_auto_fit_column_clamps_horizontal_scroll() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("A", 20),
+            TableColumn::new("B", 20),
+            TableColumn::new("C", 20),
+        ]);
+        table.set_row_count(5);
+        let area = Rect::new(0, 0, 25, 8);
+        let _ = table.layout(area);
+        assert!(table.h_scroll_max() > 0);
+        assert!(table.scroll_h_to(30));
+        assert_eq!(table.h_scroll(), 30);
+
+        table.set_column_content_widths([5, 5, 5]);
+        assert!(table.auto_fit_columns());
+        let layout = table.layout(area);
+        assert!(layout.hbar.is_empty());
+        assert_eq!(table.h_scroll_max(), 0);
+        assert_eq!(table.h_scroll(), 0);
+    }
+
+    #[test]
+    fn table_double_click_header_resize_auto_fits_left_column_without_side_effects() {
+        let mut table = TableState::new(vec![
+            TableColumn::new("Short", 14).min_width(3).max_width(20),
+            TableColumn::new("WideCol", 16).max_width(18),
+            TableColumn::new("Tail", 12),
+        ]);
+        table.set_row_count(20);
+        table.set_column_content_widths([5, 11, 2]);
+        let sort = SortState {
+            col: 1,
+            ascending: true,
+        };
+        table.set_sort(Some(sort));
+        table.select_cell(3, 1);
+
+        let area = Rect::new(0, 0, 60, 12);
+        let layout = table.layout(area);
+        let h0 = table.header_cell_rect(&layout, 0).unwrap();
+        let y = h0.y;
+        let boundary = h0.right();
+        // Real double-click sequence: first click starts a resize drag, its
+        // release ends the drag without moving the column, then the second
+        // click (clicks == 2) auto-fits instead of dragging/sorting/selecting.
+        let first_down = mouse_frac(boundary, y, 0, 0, MouseKind::Down(MouseButton::Left), 1);
+        assert_eq!(table.handle_mouse(area, first_down), None);
+        assert!(table.is_dragging());
+        assert_eq!(
+            table.handle_mouse(
+                area,
+                mouse_frac(boundary, y, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            None
+        );
+        assert!(!table.is_dragging());
+        let dbl = mouse_frac(boundary, y, 0, 0, MouseKind::Down(MouseButton::Left), 2);
+        assert_eq!(
+            table.hit_mouse(&layout, dbl),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(
+            table.handle_mouse(area, dbl),
+            Some(TableEvent::ColumnResized { col: 0, width: 5 })
+        );
+        assert_eq!(table.columns()[0].width, 5);
+        assert_eq!(table.columns()[1].width, 16);
+        assert_eq!(table.columns()[2].width, 12);
+        assert!(!table.is_dragging());
+        assert_eq!(table.sort(), Some(sort));
+        assert_eq!(table.selection(), Some((3, 1)));
+
+        // Repeating the double-click when already fitted is a no-op: no
+        // resize event, no drag, no sort/selection side effect. Recompute the
+        // boundary because the layout changed after the first auto-fit.
+        let layout = table.layout(area);
+        let h0 = table.header_cell_rect(&layout, 0).unwrap();
+        assert_eq!(h0.w, 5);
+        let repeat = mouse_frac(h0.right(), y, 0, 0, MouseKind::Down(MouseButton::Left), 2);
+        assert_eq!(
+            table.hit_mouse(&layout, repeat),
+            Some(TableHit::HeaderResize { col: 0 })
+        );
+        assert_eq!(table.handle_mouse(area, repeat), None);
+        assert!(!table.is_dragging());
+        assert_eq!(table.sort(), Some(sort));
+        assert_eq!(table.selection(), Some((3, 1)));
+
+        // Double-click the col1/col2 divider: only the left column (col1)
+        // auto-fits; sorting and selection stay untouched.
+        let h1 = table.header_cell_rect(&layout, 1).unwrap();
+        let boundary1 = h1.right();
+        let dbl1 = mouse_frac(boundary1, y, 0, 0, MouseKind::Down(MouseButton::Left), 2);
+        assert_eq!(
+            table.hit_mouse(&layout, dbl1),
+            Some(TableHit::HeaderResize { col: 1 })
+        );
+        assert_eq!(
+            table.handle_mouse(area, dbl1),
+            Some(TableEvent::ColumnResized { col: 1, width: 11 })
+        );
+        assert_eq!(table.columns()[1].width, 11);
+        assert_eq!(table.columns()[2].width, 12);
+        assert_eq!(table.sort(), Some(sort));
+        assert_eq!(table.selection(), Some((3, 1)));
+
+        // Last column right boundary also fits the left column to its header.
+        let layout = table.layout(area);
+        let h2 = table.header_cell_rect(&layout, 2).unwrap();
+        let boundary2 = h2.right();
+        let dbl2 = mouse_frac(boundary2, y, 0, 0, MouseKind::Down(MouseButton::Left), 2);
+        assert_eq!(
+            table.hit_mouse(&layout, dbl2),
+            Some(TableHit::HeaderResize { col: 2 })
+        );
+        assert_eq!(
+            table.handle_mouse(area, dbl2),
+            Some(TableEvent::ColumnResized { col: 2, width: 4 })
+        );
+        assert_eq!(table.columns()[2].width, 4);
+        assert_eq!(table.sort(), Some(sort));
+        assert_eq!(table.selection(), Some((3, 1)));
+
+        // Single-click boundary still starts a drag-resize as before.
+        let layout = table.layout(area);
+        let h0 = table.header_cell_rect(&layout, 0).unwrap();
+        let boundary = h0.right();
+        let down1 = mouse_frac(boundary, y, 0, 0, MouseKind::Down(MouseButton::Left), 1);
+        assert_eq!(table.handle_mouse(area, down1), None);
+        assert!(table.is_dragging());
+        assert_eq!(
+            table.handle_mouse(
+                area,
+                mouse_frac(boundary + 2, y, 0, 0, MouseKind::Drag(MouseButton::Left), 0)
+            ),
+            Some(TableEvent::ColumnResized { col: 0, width: 7 })
+        );
+        assert_eq!(
+            table.handle_mouse(
+                area,
+                mouse_frac(boundary + 2, y, 0, 0, MouseKind::Up(MouseButton::Left), 0)
+            ),
+            None
+        );
+        assert!(!table.is_dragging());
+        assert_eq!(table.sort(), Some(sort));
+        assert_eq!(table.selection(), Some((3, 1)));
     }
 
     #[test]

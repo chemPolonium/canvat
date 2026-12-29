@@ -51,6 +51,32 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2026-12-29：TableState 列宽自动适配与表头分隔线双击自动适配（基于 v0.14.0）
+
+- 需求：roxy-arxml 的表格在 `reload_table` 后按各列实际内容宽度自动调整列宽；原生表格上双击表头列分隔线自动适配分隔线左侧列，同时不得干扰原有拖拽调宽、排序、选择与滚动/固定列/虚拟化/竖线行为。
+- 新增 `TableState` API：
+  - 宿主测量内容宽度并存储：`set_column_content_width(col, width)`、`set_column_content_widths(iter)`（按列顺序匹配，多余忽略、缺少的保持未设置）、`clear_column_content_width(col)`、`clear_column_content_widths()`、`column_content_width(col) -> Option<u16>`。内容宽度由宿主提供，通常取该列可见行文本最大 `canvat::text_width` 并按单元格自绘 padding 加宽；未设置时按表头标题适配。
+  - 自动适配：`auto_fit_column_width(col) -> Option<u16>`（只计算不修改）、`auto_fit_column(col) -> bool`、`auto_fit_columns() -> bool`（任一列宽实际变化返回 `true`）。目标宽度 = max(存储的内容宽度, 表头标题显示宽度 + 当前排序指示符 ` ↑`/` ↓` 的 2 格) 夹取到该列 `min_width..=max_width`（范围倒置时以 `min_width` 为准）；通过 `set_column_width` 应用，自动夹取横向滚动偏移；`set_columns` 会清空已存储的内容宽度。
+- 表头分隔线双击：`handle_mouse` 在 `TableHit::HeaderResize { col }` 且 `MouseKind::Down(MouseButton::Left)`、`clicks >= 2` 时按同一规则自动适配分隔线左侧列 `col`（不启动/残留拖拽），仅列宽实际变化时返回 `TableEvent::ColumnResized { col, width }`；不会触发排序（`SortChanged`/`SortCleared`）、`HeaderClick` 或单元格选择/激活。单击/拖动仍保持原有拖拽调宽与 ±0.5 格命中，`ColumnResized` 事件语义兼容拖拽与双击自动适配。
+- **roxy-arxml 调用示例**：
+  ```rust
+  // reload_table：构建 columns 与 rows 后
+  let mut table = canvat::TableState::new(columns);
+  table.set_row_count(rows.len());
+  let widths = (0..table.column_count()).map(|col| {
+      rows.iter()
+          .map(|row| canvat::text_width(&row[col]))
+          .max()
+          .unwrap_or(0)
+  });
+  table.set_column_content_widths(widths);
+  table.auto_fit_columns();
+  // 后续行内容变化：重新测量并 set_column_content_widths(...) 后再 auto_fit_columns()
+  ```
+  双击表头分隔线时 `TableState::handle_mouse` 直接使用最近存储的内容宽度自动适配左侧列；宿主照常处理返回的 `TableEvent::ColumnResized` 重绘即可。
+- 测试：新增 `table_auto_fit_columns_respects_content_header_and_constraints`（仅表头适配、内容/表头取大、min/max 夹取、倒置范围 min 优先、单列 vs 全部、幂等、内容宽度变化后重复适配、清除单列/全部、越界索引）、`table_auto_fit_accounts_for_sort_arrow_and_resets_with_columns`（升/降序箭头 2 格、清除排序、`set_columns` 重置内容宽度）、`table_auto_fit_column_clamps_horizontal_scroll`（缩小列宽后 `hbar` 消失、横向偏移归零）与 `table_double_click_header_resize_auto_fits_left_column_without_side_effects`（完整双击序列、只适配左侧列、重复双击幂等无拖拽、末列右边界、排序/选择保持不变、单击仍启动拖拽调宽）；原有表格全部测试保留通过。
+- 文档：更新 `src/table.rs` 模块 rustdoc（含可运行示例）、README/README.en、`examples/showcase.rs`（按样例行测量内容宽度并自动适配，表头提示双击分隔线适配）。
+
 ## 2026-12-27：MenuState 多级/级联子菜单（破坏性结果路径，基于 v0.13.0）
 
 - `MenuItem` 新增递归 `Submenu { label, items: Vec<MenuItem>, disabled }` 与构造 `MenuItem::submenu(label, items)`；任意层级嵌套，支持 `MenuItem::disabled()`（禁用子菜单不可展开）、`is_submenu` / `is_submenu_enabled` / `submenu_items` / `is_selectable`；section/separator/hint/danger action 保持原行为，`selectable_count` 计入启用的 action 与 submenu。
