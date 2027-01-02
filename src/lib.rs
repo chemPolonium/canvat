@@ -58,10 +58,11 @@
 //! * **Splits & tooltips** — [`SplitState`] resizable two-pane dividers with
 //!   drag, double-click reset, keyboard resizing, collapse/expand and
 //!   zero-cell `.overlay_divider(true)` thin vector separators; the overlay
-//!   rule is display-only and `.resize_grip(true)` adds an opt-in 1×1-cell
+//!   rule is display-only and `.resize_grip(true)` adds an opt-in 2×1-cell
 //!   top-right corner grip (first pane for horizontal splits, second pane for
-//!   vertical splits; single `█` character with fixed high-contrast colors on
-//!   native and off-screen rendering) as its exclusive mouse handle,
+//!   vertical splits; one fullwidth `■` U+25A0 character with transparent
+//!   background and fixed high-contrast foreground on native and off-screen
+//!   rendering) as its exclusive mouse handle,
 //!   with [`SplitState::grip_pointer_shape`] / [`pointer_shape`] /
 //!   [`ResizeAxes`] cursor helpers and an optional `MenuState`-backed
 //!   right-click context menu (`.grip_menu(...)`);

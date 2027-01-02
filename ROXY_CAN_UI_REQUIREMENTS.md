@@ -11,7 +11,7 @@
 - 虚拟化 `TableState`（Trace / Messages / Statistics / Spec 等）、三态表头排序、
   连续字符格横向滚动、列宽拖拽、行/单元格选择与内置矢量滚动条。
 - `SplitState` 可拖拽分栏（`overlay_divider` 零厚度分隔线本身仅显示、不拦截鼠标；
-  悬停/拖动/双击重置仅由固定右上角 1×1 格 `resize_grip` 单字符 `█` 把手触发，
+  悬停/拖动/双击重置仅由固定右上角 2×1 格 `resize_grip` 全角 `■` 把手触发，
   可选右键 `grip_menu` 菜单返回动作索引；`grip_pointer_shape` 与通用
   `ResizeAxes` / `pointer_shape` 提供横/竖/四向 resize 光标）、`LayerStack` 浮层、
   `MenuState` / `MenuBarState`/
@@ -51,6 +51,16 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2027-01-02：SplitState::resize_grip 默认样式同步为 2×1 `■` 透明底把手（基于 2747161）
+
+- 需求：roxy-can 槽位/栏右上角把手默认样式与 canvat `SplitState::resize_grip` 同步：1×1 `█` 改为占用 2×1 字符格的 `■`（U+25A0，已是 2 格宽字符）；`grip_rect` / 命中区改为顶部右上角两格；正常/悬停/拖动状态只改变 `■` 前景（以及 active 加粗），去掉固定深色背景填充，保留底层页眉背景。
+- 实现：
+  - 几何：`GRIP_GLYPH = '■'`、`GRIP_WIDTH = 2`。`grip_rect(&layout)` 返回 `Rect::new(x, y, 2, 1)`：水平 split 为第一面板右上角两格 `(layout.first.right() - 2, layout.first.y)`，垂直 split 为第二面板右上角两格 `(layout.second.right() - 2, layout.second.y)`；面板为空、collapsed 或锚定面板宽 `< 2` 时返回 `None`。`hit_grip` / `hit_divider` / `hit_divider_mouse` 命中整个 2×1 两格（含小数坐标），`handle_mouse_low_priority` / 拖拽 / 双击重置 / 右键菜单锚点与焦点均随新矩形更新。
+  - 外观：移除固定的 `GRIP_BG`（`#0F172A`）背景填充；`GripVisual::style()` 只设置 `fg`，normal 不加粗、hovered/dragging 加粗（normal `#CBD5E1`、hovered `#56CCF2`、dragging `#FFD166`）。`draw_grip_icon` 使用 `View::print` 在把手左上格写单个宽字符 `'■'`（续格 `'\0'` 自动写入），overlay 语义使 `Color::Reset` 背景继承底层页眉/单元格背景（两格不再填固定深色块）；不创建矢量层，原生窗口与离屏渲染同一字符。
+  - `GRIP_GLYPH` 在原生 Direct2D 渲染路径通过已有的 U+25A0 几何方块绘制为跨 2 格方块；`SplitState` 的普通 1 格分隔条、菜单与光标逻辑保持不变。
+  - `examples/showcase.rs` 文案更新为 `2×1 ■`、透明底色保留页眉；`src/lib.rs`、split rustdoc 与 README/README.en 同步更新。
+- 测试：更新 `overlay_resize_grip_is_always_top_right_and_collapsed_or_empty_is_none`（2×1 预期矩形、两格命中、窄面板 `<2` 返回 `None`）、`overlay_resize_grip_hit_is_whole_span_and_line_is_display_only`（两格均命中、左/右/上下邻格不命中）、`overlay_resize_grip_hover_drag_reset_and_capture`、`overlay_resize_grip_priority_ignores_claimed_content_and_keeps_capture` 与 grip 菜单/指针测试中的几何；重写渲染测试为 `overlay_resize_grip_renders_fullwidth_square_and_state_foregrounds`，断言 `char_width('■') == 2`、lead `'■'` + 续格 `'\0'`、normal/hover/drag 仅前景色与加粗变化、两格背景保持底层白色/页眉色（不再是 `#0F172A`）、水平/垂直分割及相邻格与边界线不被覆盖；原有全部 Split 测试保留通过。
+
 ## 2027-01-02：`■`（U+25A0）作为 2 格宽全角方块字符（基于 df60b52）
 
 - 需求：roxy-can 标准工作区槽位/列头右上角 grip 方块从 1 格宽 `█` 改为占用 2 个字符格宽的 `■`（U+25A0，全角方块效果），需要 canvat 在测量、字符格存储、覆盖清理以及离屏/原生 Direct2D+DirectWrite 渲染中统一按 2 格宽处理。
@@ -58,7 +68,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   - `buffer::is_wide` 将 `0x25A0`（`■`）纳入宽字符规则：`char_width('■') == 2`、`text_width("■") == 2`、`text_width("a■b") == 4`。所有依赖 `char_width`/`text_width` 的路径（`View::print` / `print_spans` / `print_clipped` / `print_aligned`、换行、表格自动列宽、`TableColumnSpan::render_text*` 裁剪、输入/编辑器光标与宽字符列映射）自动按 2 格处理。
   - `Buffer` 存储：`View::print` 在 lead 格写入 `'■'`、紧邻下一格写延续标记 `'\0'`，两格使用同一 `Style`；右边界放不下时整字丢弃不写半格；覆盖/填充任一半格会清理另一半并保留原样式（复用既有宽字符清理逻辑）。
   - 原生/离屏渲染：`window.rs` 的 `draw_glyphs` 对 `■` 做几何方块特判（与 `█`/`▀`/`▄`/`▌`/`▐` 同层）：按 `char_width('■') * cell_w` 计算 2 格宽，取 `min(2*cell_w, cell_h)` 作为边长并在两格内水平/竖直居中填充，不依赖字体 fallback 的自然字形宽度/负 bearing；离屏 `render_buffer` 与原生窗口共用 `Gfx::draw_full` 同一路径，保证两格都覆盖、不会渗到左侧/右侧相邻格。
-  - 现有 canvat `SplitState::resize_grip` 仍保持 1×1 格 `█` 把手不变（既有测试断言 `GRIP_GLYPH` 宽度为 1）；roxy-can 可在自己的槽位/列头绘制 2 格 `■`。
+  - `SplitState::resize_grip` 当时仍保持 1×1 格 `█` 把手；随后已同步为 2×1 格 `■` 透明底把手（见上一节 2027-01-02 同步条目）。
 - roxy-can 用法：在 2 格宽 grip 区域左上格执行 `view.print(x, y, "■", style)` 即可占用 `x..x+2` 两格（续格 `'\0'`）；需要测量时用 `text_width("■") == 2` / `char_width('■') == 2`；清屏/覆盖沿用现有 `fill_char`/`print` 的宽字符清理行为。若在表格单元格中绘制 `■`，`TableState::render_cell_text*` 会按 2 格宽正确裁剪（跨裁剪边界的 `■` 整字跳过，不画半字）。
 - 测试：`buffer::tests::u25a0_black_square_is_a_two_cell_wide_character`（宽度测量、`A■B` 占 1+2+1 格与续格 `'\0'` 同风格、覆盖续格清理 lead 并保留样式、右边界放不下丢弃、`print_aligned` 居中以 2 格计算）；`window::tests::offscreen_u25a0_square_spans_two_cells_without_bleeding`（离屏 `render_buffer` 渲染 `■` 后两格均有像素、第 3/4 格与左侧邻格无渗漏）；既有 `ascii_fast_paths_match_general_behavior` 增加 `char_width('■') == 2` / `text_width` 断言，其余全部测试保留通过。
 - 文档：更新 `buffer::char_width` / `View::print` rustdoc、`src/lib.rs`、README/README.en 与 CHANGELOG。

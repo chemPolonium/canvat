@@ -41,7 +41,24 @@ are allowed and expected between releases.
   for width/continuation/overwrite/edge-drop/alignment and an off-screen render
   test asserting both cells of the square have ink while neighboring cells
   stay blank. README/README.en, rustdoc and `ROXY_CAN_UI_REQUIREMENTS.md`
-  updated; existing 1-cell `SplitState` grip (`█`) behavior is unchanged.
+  updated. (The `SplitState::resize_grip` default was subsequently synced to
+  the same 2×1 `■` grip — see the next entry.)
+
+- **`SplitState::resize_grip` default is now a 2×1 fullwidth `■` grip without a
+  fixed background**: `grip_rect` and its hit span now occupy two cells at the
+  top-right corner (`(layout.first.right() - 2, layout.first.y, 2, 1)` for
+  horizontal splits, `(layout.second.right() - 2, layout.second.y, 2, 1)` for
+  vertical splits), returning `None` for collapsed/empty anchors and anchor
+  panes narrower than two cells; both cells hit via `hit_grip` /
+  `hit_divider` / `hit_divider_mouse`. The grip renders one fullwidth `■`
+  (U+25A0, `char_width == 2`, leader `'■'` + `'\0'` continuation) through
+  `View::print` overlay semantics with a transparent background so the
+  underlying header background is preserved (the fixed `#0F172A` plate is
+  removed); normal/hovered/dragging change only foreground color and bold
+  (`#CBD5E1` normal, `#56CCF2` hovered bold, `#FFD166` dragging bold). Updated
+  geometry/hit/render tests (including both cells of the 2×1 span and
+  preserved header backgrounds), `examples/showcase.rs` labels/docs, rustdoc
+  and README/README.en.
 
 ### Fixed
 - **TableState horizontal scroll no longer pins text to the viewport edge or
