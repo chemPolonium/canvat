@@ -71,7 +71,8 @@ impl Default for Cell {
 
 /// Display width of a character in cells: `0` for control / zero-width
 /// combining characters, `2` for East Asian wide characters (CJK, fullwidth
-/// forms, most emoji), `1` otherwise.
+/// forms, most emoji, plus `■` U+25A0 which canvat treats as a fullwidth
+/// 2-cell block square), `1` otherwise.
 #[inline]
 pub fn char_width(ch: char) -> u16 {
     let c = ch as u32;
@@ -178,7 +179,12 @@ fn is_zero_width(c: u32) -> bool {
 fn is_wide(c: u32) -> bool {
     matches!(c,
         0x1100..=0x115F | 0x231A..=0x231B | 0x2329..=0x232A | 0x23E9..=0x23EC
-        | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653
+        | 0x23F0 | 0x23F3
+        // U+25A0 BLACK SQUARE is East Asian Ambiguous in Unicode, but canvat
+        // treats it as a fullwidth 2-cell block square (used for 2-cell UI
+        // grips such as roxy-can's corner handle).
+        | 0x25A0
+        | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653
         | 0x267F | 0x2693 | 0x26A1 | 0x26AA..=0x26AB | 0x26BD..=0x26BE
         | 0x26C4..=0x26C5 | 0x26CE | 0x26D4 | 0x26EA | 0x26F2..=0x26F3 | 0x26F5
         | 0x26FA | 0x26FD | 0x2705 | 0x270A..=0x270B | 0x2728 | 0x274C | 0x274E
@@ -775,8 +781,10 @@ impl<'a> View<'a> {
     /// Print a single line of text with overlay style semantics.
     ///
     /// Returns the number of columns consumed (clipped to the right edge).
-    /// Control and zero-width characters are skipped; wide (CJK) characters
-    /// occupy two cells and a wide character that does not fit is dropped.
+    /// Control and zero-width characters are skipped; wide characters (CJK /
+    /// fullwidth forms and `■` U+25A0, see [`char_width`]) occupy two cells
+    /// (leader glyph + `'\0'` continuation) and a wide character that does not
+    /// fit is dropped.
     pub fn print(&mut self, x: u16, y: u16, text: &str, style: Style) -> u16 {
         self.print_spans(x, y, &[(text, style)])
     }
@@ -1238,6 +1246,54 @@ mod tests {
     }
 
     #[test]
+    fn u25a0_black_square_is_a_two_cell_wide_character() {
+        let fg = Color::rgb(210, 200, 190);
+        let mut buf = Buffer::new(5, 1);
+        {
+            let mut v = buf.view();
+            let consumed = v.print(0, 0, "A■B", Style::new().fg(fg));
+            assert_eq!(consumed, 4);
+        }
+        assert_eq!(buf.cell(0, 0).ch, 'A');
+        assert_eq!(buf.cell(1, 0).ch, '■');
+        assert_eq!(buf.cell(1, 0).style.fg, fg);
+        assert_eq!(buf.cell(2, 0).ch, '\0');
+        assert_eq!(buf.cell(2, 0).style.fg, fg);
+        assert_eq!(buf.cell(3, 0).ch, 'B');
+        assert_eq!(buf.cell(4, 0).ch, ' ');
+
+        // Overwriting the continuation half clears the leader half and
+        // preserves both cells' styles, just like CJK wide characters.
+        {
+            let mut v = buf.view();
+            v.print(2, 0, "X", Style::new());
+        }
+        assert_eq!(buf.cell(1, 0).ch, ' ');
+        assert_eq!(buf.cell(1, 0).style.fg, fg);
+        assert_eq!(buf.cell(2, 0).ch, 'X');
+        assert_eq!(buf.cell(3, 0).ch, 'B');
+
+        // A wide square that does not fit at the right edge is dropped
+        // instead of writing half a glyph.
+        let mut tiny = Buffer::new(2, 1);
+        {
+            let mut v = tiny.view();
+            assert_eq!(v.print(1, 0, "■", Style::new()), 0);
+        }
+        assert_eq!(tiny.cell(0, 0).ch, ' ');
+        assert_eq!(tiny.cell(1, 0).ch, ' ');
+
+        // Printable width measurement and alignment treat it as 2 cells.
+        let mut aligned = Buffer::new(4, 1);
+        {
+            let mut v = aligned.view();
+            v.print_aligned(0, 0, 4, "■", Align::Center, Style::new());
+        }
+        assert_eq!(aligned.cell(1, 0).ch, '■');
+        assert_eq!(aligned.cell(2, 0).ch, '\0');
+    }
+
+    #[test]
     fn fill_with_and_gradients() {
         let mut buf = Buffer::new(5, 2);
         {
@@ -1406,6 +1462,9 @@ mod tests {
         assert_eq!(char_width('\0'), 0);
         assert_eq!(char_width('\n'), 0);
         assert_eq!(char_width('中'), 2);
+        assert_eq!(char_width('■'), 2);
+        assert_eq!(text_width("■"), 2);
+        assert_eq!(text_width("a■b"), 4);
         assert_eq!(text_width("ab\ncd"), 4);
         assert_eq!(text_width("a\0中"), 3); // NUL is a zero-width control char
 

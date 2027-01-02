@@ -2848,6 +2848,26 @@ impl Gfx {
                 }
 
                 match ch_code {
+                    // U+25A0 is a fullwidth 2-cell grid square in canvat;
+                    // draw it geometrically so its square spans both cells
+                    // deterministically across fonts/fallbacks and matches
+                    // the off-screen and native Direct2D paths.
+                    '■' => {
+                        self.set_brush_key(brush, eff.fg, 1.0);
+                        let full_w = char_width(ch_code).max(1) as f32 * cw;
+                        let side = full_w.min(ch);
+                        let left = px + (full_w - side) * 0.5;
+                        let top = py + (ch - side) * 0.5;
+                        let rect = D2D_RECT_F {
+                            left,
+                            top,
+                            right: left + side,
+                            bottom: top + side,
+                        };
+                        unsafe { rt.FillRectangle(&rect, brush) };
+                        x += 1;
+                        continue;
+                    }
                     '▀' | '▄' | '█' | '▌' | '▐' => {
                         self.set_brush_key(brush, eff.fg, 1.0);
                         let top_h = (fonts.cell_h + 1) / 2;
@@ -6675,6 +6695,47 @@ mod tests {
         assert_eq!(pixel(cw / 2, ch / 2), [10, 20, 30]);
         assert_eq!(pixel(cw * 2 + cw / 2, ch / 2), [1, 2, 3]);
         assert_eq!(pixel(cw / 2, ch + ch / 2), [1, 2, 3]);
+    }
+
+    #[test]
+    fn offscreen_u25a0_square_spans_two_cells_without_bleeding() {
+        use crate::{Buffer, Color, RenderOptions, Style};
+
+        let mut buf = Buffer::new(4, 1);
+        let bg = Color::rgb(0, 0, 0);
+        let ink = Style::new().fg(Color::rgb(255, 255, 255));
+        {
+            let mut v = buf.view();
+            v.fill_bg(v.rect(), bg);
+            v.print(0, 0, "■", ink);
+        }
+        assert_eq!(buf.cell(0, 0).ch, '■');
+        assert_eq!(buf.cell(1, 0).ch, '\0');
+        assert_eq!(buf.cell(2, 0).ch, ' ');
+
+        let opts = RenderOptions::new().font_height(16).background(bg);
+        let img = super::render_buffer(&buf, &opts).unwrap();
+        let cw = img.width() / 4;
+        let ch = img.height();
+        assert!(cw >= 1 && ch >= 1);
+        let ink_in = |col: u32| {
+            let mut count = 0usize;
+            for y in 0..ch {
+                for x in col * cw..(col + 1) * cw {
+                    let [r, g, b, a] = img.pixel(x, y);
+                    if a == 255 && (r > 32 || g > 32 || b > 32) {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+        // The single U+25A0 glyph occupies exactly the two cells of its
+        // fullwidth span: both cells contain ink, neighbors stay blank.
+        assert!(ink_in(0) > 0, "left half of ■ missing");
+        assert!(ink_in(1) > 0, "right half of ■ missing");
+        assert_eq!(ink_in(2), 0, "continuation/next cell must stay blank");
+        assert_eq!(ink_in(3), 0, "glyph must not bleed into far neighbor");
     }
 
     #[test]

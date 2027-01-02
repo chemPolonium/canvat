@@ -17,7 +17,8 @@
 //!   [`View::fill_char`], [`View::fill_with`] (arbitrary per-cell backgrounds),
 //!   and horizontal/vertical background gradients.
 //! * **Text** — [`View::print`], [`View::print_spans`], [`View::print_clipped`],
-//!   [`View::print_aligned`], plus [`View::print_wrapped`] /
+//!   [`View::print_aligned`] (wide 2-cell characters include CJK/fullwidth
+//!   forms and `■` U+25A0), plus [`View::print_wrapped`] /
 //!   [`View::print_wrapped_spans`] for CJK/Latin wrapping with
 //!   [`TextSpan`], [`WrapOptions`] (line limits and ellipsis) and
 //!   [`wrap_text`] / [`wrap_line_count`] measurement helpers.

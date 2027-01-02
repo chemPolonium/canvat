@@ -51,6 +51,18 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
+## 2027-01-02：`■`（U+25A0）作为 2 格宽全角方块字符（基于 df60b52）
+
+- 需求：roxy-can 标准工作区槽位/列头右上角 grip 方块从 1 格宽 `█` 改为占用 2 个字符格宽的 `■`（U+25A0，全角方块效果），需要 canvat 在测量、字符格存储、覆盖清理以及离屏/原生 Direct2D+DirectWrite 渲染中统一按 2 格宽处理。
+- 实现（采用最直接的宽度规则方案，未新增额外宽字符 API）：
+  - `buffer::is_wide` 将 `0x25A0`（`■`）纳入宽字符规则：`char_width('■') == 2`、`text_width("■") == 2`、`text_width("a■b") == 4`。所有依赖 `char_width`/`text_width` 的路径（`View::print` / `print_spans` / `print_clipped` / `print_aligned`、换行、表格自动列宽、`TableColumnSpan::render_text*` 裁剪、输入/编辑器光标与宽字符列映射）自动按 2 格处理。
+  - `Buffer` 存储：`View::print` 在 lead 格写入 `'■'`、紧邻下一格写延续标记 `'\0'`，两格使用同一 `Style`；右边界放不下时整字丢弃不写半格；覆盖/填充任一半格会清理另一半并保留原样式（复用既有宽字符清理逻辑）。
+  - 原生/离屏渲染：`window.rs` 的 `draw_glyphs` 对 `■` 做几何方块特判（与 `█`/`▀`/`▄`/`▌`/`▐` 同层）：按 `char_width('■') * cell_w` 计算 2 格宽，取 `min(2*cell_w, cell_h)` 作为边长并在两格内水平/竖直居中填充，不依赖字体 fallback 的自然字形宽度/负 bearing；离屏 `render_buffer` 与原生窗口共用 `Gfx::draw_full` 同一路径，保证两格都覆盖、不会渗到左侧/右侧相邻格。
+  - 现有 canvat `SplitState::resize_grip` 仍保持 1×1 格 `█` 把手不变（既有测试断言 `GRIP_GLYPH` 宽度为 1）；roxy-can 可在自己的槽位/列头绘制 2 格 `■`。
+- roxy-can 用法：在 2 格宽 grip 区域左上格执行 `view.print(x, y, "■", style)` 即可占用 `x..x+2` 两格（续格 `'\0'`）；需要测量时用 `text_width("■") == 2` / `char_width('■') == 2`；清屏/覆盖沿用现有 `fill_char`/`print` 的宽字符清理行为。若在表格单元格中绘制 `■`，`TableState::render_cell_text*` 会按 2 格宽正确裁剪（跨裁剪边界的 `■` 整字跳过，不画半字）。
+- 测试：`buffer::tests::u25a0_black_square_is_a_two_cell_wide_character`（宽度测量、`A■B` 占 1+2+1 格与续格 `'\0'` 同风格、覆盖续格清理 lead 并保留样式、右边界放不下丢弃、`print_aligned` 居中以 2 格计算）；`window::tests::offscreen_u25a0_square_spans_two_cells_without_bleeding`（离屏 `render_buffer` 渲染 `■` 后两格均有像素、第 3/4 格与左侧邻格无渗漏）；既有 `ascii_fast_paths_match_general_behavior` 增加 `char_width('■') == 2` / `text_width` 断言，其余全部测试保留通过。
+- 文档：更新 `buffer::char_width` / `View::print` rustdoc、`src/lib.rs`、README/README.en 与 CHANGELOG。
+
 ## 2026-12-29：TableState 横向滚动裁剪几何与单元格/表头文本渲染修复（基于 0211ac5）
 
 - 问题（roxy-arxml 实际反馈）：

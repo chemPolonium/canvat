@@ -27,6 +27,22 @@ are allowed and expected between releases.
   and left/right clipping instead of re-aligning to the clipped header rect;
   `examples/showcase.rs` uses `render_cell_text_ellipsis(..., "…")`.
 
+### Changed
+- **`■` (U+25A0 BLACK SQUARE) is now a fullwidth 2-cell character**:
+  `char_width('■')` and `text_width("■")` return `2` (and `text_width("a■b")`
+  is `4`); `View::print` / `print_spans` write the leader glyph `■` in one
+  cell plus the `'\0'` continuation in the next (both styled), drop it when it
+  does not fit at a right clip/view edge, clean up either half on overwrite and
+  preserve styles, and alignment/wrapping/table auto-fit/`TableColumnSpan`
+  clipping all use the 2-cell width. The native/off-screen Direct2D renderer
+  now draws `■` geometrically as a square spanning both cells (centered in the
+  cell height, same path for off-screen `render_buffer` and native windows),
+  without font-fallback glyph bleed into neighboring cells. Added buffer tests
+  for width/continuation/overwrite/edge-drop/alignment and an off-screen render
+  test asserting both cells of the square have ink while neighboring cells
+  stay blank. README/README.en, rustdoc and `ROXY_CAN_UI_REQUIREMENTS.md`
+  updated; existing 1-cell `SplitState` grip (`█`) behavior is unchanged.
+
 ### Fixed
 - **TableState horizontal scroll no longer pins text to the viewport edge or
   stacks/overlaps columns**: wide columns and partially clipped columns now
