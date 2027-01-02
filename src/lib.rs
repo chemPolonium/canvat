@@ -17,8 +17,7 @@
 //!   [`View::fill_char`], [`View::fill_with`] (arbitrary per-cell backgrounds),
 //!   and horizontal/vertical background gradients.
 //! * **Text** — [`View::print`], [`View::print_spans`], [`View::print_clipped`],
-//!   [`View::print_aligned`] (wide 2-cell characters include CJK/fullwidth
-//!   forms and `■` U+25A0), plus [`View::print_wrapped`] /
+//!   [`View::print_aligned`], plus [`View::print_wrapped`] /
 //!   [`View::print_wrapped_spans`] for CJK/Latin wrapping with
 //!   [`TextSpan`], [`WrapOptions`] (line limits and ellipsis) and
 //!   [`wrap_text`] / [`wrap_line_count`] measurement helpers.
@@ -60,9 +59,11 @@
 //!   zero-cell `.overlay_divider(true)` thin vector separators; the overlay
 //!   rule is display-only and `.resize_grip(true)` adds an opt-in 2×1-cell
 //!   top-right corner grip (first pane for horizontal splits, second pane for
-//!   vertical splits; one fullwidth `■` U+25A0 character with transparent
+//!   vertical splits; one forced-wide `◼` U+25FC grip square with transparent
 //!   background and fixed high-contrast foreground on native and off-screen
-//!   rendering) as its exclusive mouse handle,
+//!   rendering) as its exclusive mouse handle, and [`render_resize_grip`] /
+//!   [`ResizeGripState`] expose the same grip drawing for custom host-managed
+//!   grips,
 //!   with [`SplitState::grip_pointer_shape`] / [`pointer_shape`] /
 //!   [`ResizeAxes`] cursor helpers and an optional `MenuState`-backed
 //!   right-click context menu (`.grip_menu(...)`);
@@ -453,7 +454,10 @@ pub use overlay::{
 };
 pub use rect::{Align, Constraint, Rect, VAlign, layout_h, layout_v};
 pub use scrollbar::ScrollbarStyle;
-pub use split::{SplitAnchor, SplitEvent, SplitLayout, SplitOrientation, SplitState, SplitStyle};
+pub use split::{
+    RESIZE_GRIP_GLYPH, RESIZE_GRIP_WIDTH, ResizeGripState, SplitAnchor, SplitEvent, SplitLayout,
+    SplitOrientation, SplitState, SplitStyle, render_resize_grip,
+};
 pub use style::{Mods, Style};
 pub use table::{
     SortState, TableColumn, TableColumnSpan, TableEvent, TableHit, TableLayout, TableState,

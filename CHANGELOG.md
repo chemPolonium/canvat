@@ -28,37 +28,32 @@ are allowed and expected between releases.
   `examples/showcase.rs` uses `render_cell_text_ellipsis(..., "…")`.
 
 ### Changed
-- **`■` (U+25A0 BLACK SQUARE) is now a fullwidth 2-cell character**:
-  `char_width('■')` and `text_width("■")` return `2` (and `text_width("a■b")`
-  is `4`); `View::print` / `print_spans` write the leader glyph `■` in one
-  cell plus the `'\0'` continuation in the next (both styled), drop it when it
-  does not fit at a right clip/view edge, clean up either half on overwrite and
-  preserve styles, and alignment/wrapping/table auto-fit/`TableColumnSpan`
-  clipping all use the 2-cell width. The native/off-screen Direct2D renderer
-  now draws `■` geometrically as a square spanning both cells (centered in the
-  cell height, same path for off-screen `render_buffer` and native windows),
-  without font-fallback glyph bleed into neighboring cells. Added buffer tests
-  for width/continuation/overwrite/edge-drop/alignment and an off-screen render
-  test asserting both cells of the square have ink while neighboring cells
-  stay blank. README/README.en, rustdoc and `ROXY_CAN_UI_REQUIREMENTS.md`
-  updated. (The `SplitState::resize_grip` default was subsequently synced to
-  the same 2×1 `■` grip — see the next entry.)
-
-- **`SplitState::resize_grip` default is now a 2×1 fullwidth `■` grip without a
-  fixed background**: `grip_rect` and its hit span now occupy two cells at the
-  top-right corner (`(layout.first.right() - 2, layout.first.y, 2, 1)` for
-  horizontal splits, `(layout.second.right() - 2, layout.second.y, 2, 1)` for
-  vertical splits), returning `None` for collapsed/empty anchors and anchor
-  panes narrower than two cells; both cells hit via `hit_grip` /
-  `hit_divider` / `hit_divider_mouse`. The grip renders one fullwidth `■`
-  (U+25A0, `char_width == 2`, leader `'■'` + `'\0'` continuation) through
-  `View::print` overlay semantics with a transparent background so the
-  underlying header background is preserved (the fixed `#0F172A` plate is
-  removed); normal/hovered/dragging change only foreground color and bold
-  (`#CBD5E1` normal, `#56CCF2` hovered bold, `#FFD166` dragging bold). Updated
-  geometry/hit/render tests (including both cells of the 2×1 span and
-  preserved header backgrounds), `examples/showcase.rs` labels/docs, rustdoc
-  and README/README.en.
+- **SplitState resize grip now uses a dedicated 2×1 `◼` (U+25FC)
+  presentation; global glyph width is unchanged**: `■` (U+25A0) and `◼`
+  (U+25FC) remain ordinary single-cell glyphs (`char_width('■') == 1`,
+  `text_width("■") == 1`, `char_width('◼') == 1`, `text_width("◼") == 1`);
+  ordinary `View::print("■")` / `View::print("◼")` occupy one cell and render
+  through the normal font path (the earlier U+25A0 wide-character exception and
+  geometric special-case were removed). Added public reusable grip APIs:
+  `RESIZE_GRIP_GLYPH = '◼'`, `RESIZE_GRIP_WIDTH = 2`,
+  `ResizeGripState::{Normal, Hovered, Dragging}` (`fg()` / `style()`), and
+  `render_resize_grip(view, grip, state) -> bool`, which draws the same default
+  2×1 grip as `SplitState` for host-managed grips (e.g. roxy-can DockLayout
+  slot/header handles): it writes a forced-wide `◼` pair (lead `'◼'` + `'\0'`
+  continuation, with Buffer cleanup/resize handling) into the 2×1 span using
+  overlay style semantics so underlying backgrounds are preserved; only
+  foreground color and bold change by state (`#CBD5E1` normal, `#56CCF2`
+  hovered bold, `#FFD166` dragging bold). Native and off-screen rendering draw
+  that forced pair as a deterministic two-cell square; every other `◼`/`■`
+  cell stays a one-cell font glyph. `SplitState::resize_grip` now uses `◼`
+  with the existing 2×1 geometry (`(layout.first.right() - 2, layout.first.y,
+  2, 1)` / `(layout.second.right() - 2, layout.second.y, 2, 1)`, no grip when
+  anchor pane width `< 2`, whole 2×1 hit span, transparent background,
+  foreground-only state styling). Added tests for `■`/`◼` single-cell width and
+  printing, forced-pair cleanup/background preservation, the public helper,
+  2×1 split geometry/hit/menu/pointer behavior, and off-screen two-cell square
+  rendering without neighbor bleed. Updated showcase text, rustdoc,
+  README/README.en and `ROXY_CAN_UI_REQUIREMENTS.md`.
 
 ### Fixed
 - **TableState horizontal scroll no longer pins text to the viewport edge or

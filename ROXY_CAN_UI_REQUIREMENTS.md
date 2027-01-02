@@ -11,7 +11,7 @@
 - 虚拟化 `TableState`（Trace / Messages / Statistics / Spec 等）、三态表头排序、
   连续字符格横向滚动、列宽拖拽、行/单元格选择与内置矢量滚动条。
 - `SplitState` 可拖拽分栏（`overlay_divider` 零厚度分隔线本身仅显示、不拦截鼠标；
-  悬停/拖动/双击重置仅由固定右上角 2×1 格 `resize_grip` 全角 `■` 把手触发，
+  悬停/拖动/双击重置仅由固定右上角 2×1 格 `resize_grip` `◼` 把手（`render_resize_grip`）触发，
   可选右键 `grip_menu` 菜单返回动作索引；`grip_pointer_shape` 与通用
   `ResizeAxes` / `pointer_shape` 提供横/竖/四向 resize 光标）、`LayerStack` 浮层、
   `MenuState` / `MenuBarState`/
@@ -51,7 +51,30 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
-## 2027-01-02：SplitState::resize_grip 默认样式同步为 2×1 `■` 透明底把手（基于 2747161）
+## 2027-01-02：撤销全局 U+25A0 宽字符；grip 改为 2×1 `◼` + 公共 `render_resize_grip`（基于 86e9e43）
+
+- 需求：撤销对全局字形宽度表的修改；`■`（U+25A0）与 `◼`（U+25FC）恢复默认 1 格宽（`char_width == 1`、`text_width == 1`、普通 `View::print` 占 1 格、按普通字体字形渲染）；只有右上角 grip 位置把 `◼` 按 2 格宽渲染成方块；同时提供公开可复用 helper，让 roxy-can 自管 DockLayout 槽位/列头 grip 直接调用 canvat 默认实现。
+- 全局恢复：
+  - 从 `buffer::is_wide` 移除 `0x25A0`：`char_width('■') == 1`、`text_width("■") == 1`、`char_width('◼') == 1`、`text_width("◼") == 1`；普通 `View::print("◼")` / `View::print("■")` 各占 1 格（lead 格普通字符，不写 `'\0'` 续格）。
+  - 从 `window.rs` 移除 `■` 的 2 格几何特判，恢复普通字体/DirectWrite fallback 渲染。
+  - `Buffer` 内部新增 `GRIP_SQUARE = '◼'` 强制宽字符对支持（仅由 grip helper 写入的 lead `'◼'` + 续格 `'\0'` 触发；普通相邻 `◼` 不触发）：`write_forced_pair` / `View::put_forced_wide_glyph` 以 overlay 语义保留各格底色，覆盖/清理/裁剪/`resize` 截断时保持宽字符对清理一致。
+- `SplitState::resize_grip` 与公开 helper：
+  - 几何保持 2×1 顶部右上角两格（水平 split `(first.right()-2, first.y)`，垂直 split `(second.right()-2, second.y)`；锚定面板宽 `< 2` / collapsed / 空返回 `None`；`hit_grip`/`hit_divider`/`hit_divider_mouse` 命中两格）。
+  - 公开 API（`split` 模块并可 `canvat::` 直接使用）：
+    - `RESIZE_GRIP_GLYPH: char = '◼'`（U+25FC）、`RESIZE_GRIP_WIDTH: u16 = 2`
+    - `ResizeGripState { Normal, Hovered, Dragging }`，`fg()`（normal `#CBD5E1`、hovered `#56CCF2`、dragging `#FFD166`）与 `style()`（仅前景 + active `BOLD`，背景 `Color::Reset` 透明）
+    - `render_resize_grip(view, grip, state) -> bool`：在 `grip` 左上 2×1 写入强制宽字符对（lead `'◼'` + 续格 `'\0'`），原生/离屏绘制为跨 2 格几何方块（`min(2*cell_w, cell_h)` 居中），背景透明保留底层页眉背景；`grip` 宽 `< 2`、高 0 或超出 view 裁剪时返回 `false` 不绘制。
+  - `SplitState::render_divider` 内部直接调用 `render_resize_grip`，默认外观与宿主调用 helper 完全一致，不再保留 `■`/`█` 或固定深色底板。
+  - roxy-can DockLayout 槽位/列头 grip 调用示例：
+    ```rust
+    use canvat::{Rect, ResizeGripState, render_resize_grip};
+    // normal/hovered/dragging 由宿主交互状态映射
+    let _ = render_resize_grip(&mut view, Rect::new(x, y, 2, 1), ResizeGripState::Hovered);
+    ```
+- 测试：`buffer::tests::black_squares_stay_single_width_and_forced_grip_pair_cleans_up`（`■`/`◼` 1 格宽与普通 print 占 1 格、helper 写 `'◼'`+`'\0'` 并保留背景、覆盖任一半格清理另一半）；`window::tests::offscreen_forced_resize_grip_pair_spans_two_cells_without_bleeding`（帮助函数渲染的两格方块均有像素、左右邻格无渗漏，普通 `◼`/`■` 不写续格）；`split::tests::render_resize_grip_public_helper_matches_default_look_and_bounds`（公开 helper 状态 fg/bold、透明背景、尺寸边界）以及既有 2×1 Split 几何/命中/菜单/渲染测试全部更新并通过。
+- 文档：更新 `src/buffer.rs`、`src/window.rs`、`src/split.rs` rustdoc、`src/lib.rs`、`examples/showcase.rs`、README/README.en、CHANGELOG 与本节。
+
+## 2027-01-02：SplitState::resize_grip 默认样式同步为 2×1 `■` 透明底把手（基于 2747161；已被上节替代为 `◼` + 公共 helper）
 
 - 需求：roxy-can 槽位/栏右上角把手默认样式与 canvat `SplitState::resize_grip` 同步：1×1 `█` 改为占用 2×1 字符格的 `■`（U+25A0，已是 2 格宽字符）；`grip_rect` / 命中区改为顶部右上角两格；正常/悬停/拖动状态只改变 `■` 前景（以及 active 加粗），去掉固定深色背景填充，保留底层页眉背景。
 - 实现：
@@ -61,7 +84,7 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   - `examples/showcase.rs` 文案更新为 `2×1 ■`、透明底色保留页眉；`src/lib.rs`、split rustdoc 与 README/README.en 同步更新。
 - 测试：更新 `overlay_resize_grip_is_always_top_right_and_collapsed_or_empty_is_none`（2×1 预期矩形、两格命中、窄面板 `<2` 返回 `None`）、`overlay_resize_grip_hit_is_whole_span_and_line_is_display_only`（两格均命中、左/右/上下邻格不命中）、`overlay_resize_grip_hover_drag_reset_and_capture`、`overlay_resize_grip_priority_ignores_claimed_content_and_keeps_capture` 与 grip 菜单/指针测试中的几何；重写渲染测试为 `overlay_resize_grip_renders_fullwidth_square_and_state_foregrounds`，断言 `char_width('■') == 2`、lead `'■'` + 续格 `'\0'`、normal/hover/drag 仅前景色与加粗变化、两格背景保持底层白色/页眉色（不再是 `#0F172A`）、水平/垂直分割及相邻格与边界线不被覆盖；原有全部 Split 测试保留通过。
 
-## 2027-01-02：`■`（U+25A0）作为 2 格宽全角方块字符（基于 df60b52）
+## 2027-01-02：`■`（U+25A0）作为 2 格宽全角方块字符（基于 df60b52；已撤销，见上方最新条目）
 
 - 需求：roxy-can 标准工作区槽位/列头右上角 grip 方块从 1 格宽 `█` 改为占用 2 个字符格宽的 `■`（U+25A0，全角方块效果），需要 canvat 在测量、字符格存储、覆盖清理以及离屏/原生 Direct2D+DirectWrite 渲染中统一按 2 格宽处理。
 - 实现（采用最直接的宽度规则方案，未新增额外宽字符 API）：

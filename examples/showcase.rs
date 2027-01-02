@@ -5,9 +5,10 @@
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
 //!   with thin vector separators and a fixed 2×1-cell top-right corner grip
-//!   (one fullwidth `■` U+25A0 character with foreground-only styling, transparent
-//!   background preserving header fill, whole-span hit, hover/drag/double-click
-//!   reset, cursor via `grip_pointer_shape`). The rule line itself is display-only;
+//!   (one forced-wide `◼` U+25FC grip square drawn by `render_resize_grip`
+//!   with foreground-only styling, transparent background preserving header
+//!   fill, whole-span hit, hover/drag/double-click reset, cursor via
+//!   `grip_pointer_shape`). The rule line itself is display-only;
 //!   only the grip is interactive. The grip always wins in
 //!   `handle_mouse_low_priority`, while outside the grip clickable content
 //!   keeps priority and active drags stay captured. Right-clicking a grip
@@ -770,7 +771,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 2×1 ■", st(CYAN));
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 2×1 ◼", st(CYAN));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
@@ -786,7 +787,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         lx,
         ly,
         lw,
-        "  固定右上角；单个 ■ 宽字符，仅改前景。",
+        "  固定右上角；单个 ◼ 2格方块，仅改前景。",
         st(MUTED),
     );
     ly += 1;

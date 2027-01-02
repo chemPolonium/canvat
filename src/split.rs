@@ -5,8 +5,9 @@
 //! divider: the panes tile directly and [`SplitState::render_divider`] draws a
 //! thin vector rule on their boundary instead of consuming a character row or
 //! column. The overlay rule is display-only; [`SplitState::resize_grip`] opts
-//! into a 2×1-cell top-right corner grip (`■`, U+25A0) as the exclusive mouse
-//! handle for hover, dragging and double-click reset, with an optional
+//! into a 2×1-cell top-right corner grip (`◼`, U+25FC, drawn through the
+//! reusable [`render_resize_grip`] helper) as the exclusive mouse handle for
+//! hover, dragging and double-click reset, with an optional
 //! right-click context menu managed through [`MenuState`]. It tracks a
 //! preferred pane size (clamped to configured bounds), supports dragging the divider,
 //! double-click reset, keyboard resizing, and collapsing/expanding. The
@@ -16,7 +17,7 @@
 //! # Example
 //!
 //! ```
-//! use canvat::{Buffer, Rect, SplitState, SplitStyle};
+//! use canvat::{Buffer, Rect, ResizeGripState, SplitState, SplitStyle, render_resize_grip};
 //!
 //! let mut split = SplitState::horizontal(20)
 //!     .overlay_divider(true)
@@ -31,6 +32,12 @@
 //! let mut buf = Buffer::new(60, 10);
 //! let mut view = buf.view();
 //! split.render_divider(&mut view, &layout, &SplitStyle::default());
+//! // Host-managed grips can call the same public helper:
+//! let _ = render_resize_grip(
+//!     &mut view,
+//!     Rect::new(18, 0, 2, 1),
+//!     ResizeGripState::Normal,
+//! );
 //! ```
 
 use crate::app::{
@@ -48,21 +55,32 @@ use crate::style::Style;
 const DEFAULT_GRIP_MENU_MAX_WIDTH: u16 = 32;
 const DEFAULT_GRIP_MENU_MAX_ROWS: u16 = 8;
 
-const GRIP_GLYPH: char = '■';
-const GRIP_WIDTH: u16 = 2;
+/// Glyph used by the default 2×1 resize grip: `◼` (U+25FC BLACK MEDIUM
+/// SQUARE). It remains a normal single-width character in ordinary text; only
+/// the grip helper renders it across two cells.
+pub const RESIZE_GRIP_GLYPH: char = crate::buffer::GRIP_SQUARE;
+/// Cell width of the default resize grip (`2`).
+pub const RESIZE_GRIP_WIDTH: u16 = 2;
 const GRIP_NORMAL_FG: Color = Color::hex(0xCBD5E1);
 const GRIP_HOVER_FG: Color = Color::hex(0x56CCF2);
 const GRIP_DRAG_FG: Color = Color::hex(0xFFD166);
 
+/// Visual interaction state for a resize grip drawn with
+/// [`render_resize_grip`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum GripVisual {
+pub enum ResizeGripState {
+    /// Idle grip.
     Normal,
+    /// Pointer is hovering over the grip.
     Hovered,
+    /// Grip is being dragged / selected.
     Dragging,
 }
 
-impl GripVisual {
-    const fn fg(self) -> Color {
+impl ResizeGripState {
+    /// Foreground color used for this grip state: silver-grey `#CBD5E1`
+    /// normal, cyan `#56CCF2` hovered, amber `#FFD166` dragging.
+    pub const fn fg(self) -> Color {
         match self {
             Self::Normal => GRIP_NORMAL_FG,
             Self::Hovered => GRIP_HOVER_FG,
@@ -70,33 +88,38 @@ impl GripVisual {
         }
     }
 
-    fn style(self) -> Style {
+    /// Foreground-only overlay style for this grip state: transparent
+    /// background, foreground [`ResizeGripState::fg`], bold for hovered and
+    /// dragging states.
+    pub const fn style(self) -> Style {
         let style = Style::new().fg(self.fg());
-        if matches!(self, Self::Normal) {
-            style
-        } else {
-            style.bold()
+        match self {
+            Self::Normal => style,
+            Self::Hovered | Self::Dragging => style.bold(),
         }
     }
 }
 
-/// Draw the fullwidth grip square (`■`, U+25A0) in its 2×1 cell span.
+/// Draw canvat's default 2×1 resize grip square into `grip`.
 ///
-/// The same ordinary two-cell character is used on native windows and
-/// off-screen rendering (no vector layers). Its transparent background keeps
-/// the underlying header/cell background intact; only the glyph foreground
-/// color (and bold for hovered/dragging states) is overlaid, with fixed
-/// high-contrast colors independent of `SplitStyle` and the underlying theme.
-fn draw_grip_icon(view: &mut View<'_>, grip: Rect, state: GripVisual) {
-    debug_assert_eq!(crate::buffer::char_width(GRIP_GLYPH), 2);
-    debug_assert_eq!(grip.w, GRIP_WIDTH);
-    let mut glyph = [0u8; 4];
-    view.print(
-        grip.x,
-        grip.y,
-        GRIP_GLYPH.encode_utf8(&mut glyph),
-        state.style(),
-    );
+/// This is the same drawing used by [`SplitState::render_divider`] when
+/// [`SplitState::resize_grip`] is enabled, exposed for host-managed grips
+/// (for example dock-layout slot/header handles). It writes one forced-wide
+/// `◼` (U+25FC) pair into the top-left two cells of `grip` (lead `'◼'` +
+/// `'\0'` continuation) so native and off-screen backends draw a square
+/// spanning both cells, while ordinary text keeps U+25FC/U+25A0 single-width.
+/// The background is transparent (existing cell backgrounds are preserved)
+/// and only the foreground color (plus bold for
+/// [`ResizeGripState::Hovered`] / [`ResizeGripState::Dragging`]) changes.
+///
+/// `grip` is normally a 2×1 rectangle; extra width/height beyond that is
+/// ignored. Returns `false` when `grip` is narrower than two cells, has zero
+/// height, or the two-cell span is clipped out of the view.
+pub fn render_resize_grip(view: &mut View<'_>, grip: Rect, state: ResizeGripState) -> bool {
+    if grip.w < RESIZE_GRIP_WIDTH || grip.h == 0 {
+        return false;
+    }
+    view.put_forced_wide_glyph(grip.x, grip.y, RESIZE_GRIP_GLYPH, state.style())
 }
 
 /// Which axis a split divides.
@@ -337,7 +360,7 @@ impl SplitState {
     ///   (`(layout.second.right() - 2, layout.second.y)`), at the right end of
     ///   the divider.
     ///
-    /// It renders one ordinary fullwidth `■` character (U+25A0, two cells) on
+    /// It renders one forced-wide `◼` grip square (U+25FC, drawn across two cells by [`render_resize_grip`]) on
     /// native windows and off-screen rendering, without filling a background
     /// so the underlying header background remains visible. Only the glyph
     /// foreground is styled with a fixed high-contrast palette independent of
@@ -741,29 +764,29 @@ impl SplitState {
         }
         let (x, y) = match self.orientation {
             SplitOrientation::Horizontal => {
-                if layout.first.is_empty() || layout.first.w < GRIP_WIDTH {
+                if layout.first.is_empty() || layout.first.w < RESIZE_GRIP_WIDTH {
                     return None;
                 }
                 (
-                    layout.first.right().saturating_sub(GRIP_WIDTH),
+                    layout.first.right().saturating_sub(RESIZE_GRIP_WIDTH),
                     layout.first.y,
                 )
             }
             SplitOrientation::Vertical => {
-                if layout.second.is_empty() || layout.second.w < GRIP_WIDTH {
+                if layout.second.is_empty() || layout.second.w < RESIZE_GRIP_WIDTH {
                     return None;
                 }
                 (
-                    layout.second.right().saturating_sub(GRIP_WIDTH),
+                    layout.second.right().saturating_sub(RESIZE_GRIP_WIDTH),
                     layout.second.y,
                 )
             }
         };
-        let grip = Rect::new(x, y, GRIP_WIDTH, 1);
+        let grip = Rect::new(x, y, RESIZE_GRIP_WIDTH, 1);
         (layout.area.contains(grip.x, grip.y)
             && layout
                 .area
-                .contains(grip.x.saturating_add(GRIP_WIDTH - 1), grip.y))
+                .contains(grip.x.saturating_add(RESIZE_GRIP_WIDTH - 1), grip.y))
         .then_some(grip)
     }
 
@@ -1064,9 +1087,8 @@ impl SplitState {
     /// without drawing character divider cells.
     ///
     /// When [`SplitState::resize_grip`] is also enabled, the 2×1 span at
-    /// [`SplitState::grip_rect`] gets one ordinary fullwidth `■` character
-    /// (U+25A0, no vector layers; identical in native and off-screen
-    /// rendering) with a transparent background so the underlying header
+    /// [`SplitState::grip_rect`] gets one forced-wide `◼` grip square (U+25FC, two cells, drawn by
+    /// [`render_resize_grip`]; identical in native and off-screen rendering) with a transparent background so the underlying header
     /// background remains visible. Its high-contrast foreground is
     /// silver-grey `#CBD5E1` normal, cyan `#56CCF2` hovered, amber `#FFD166`
     /// dragging (active states bold); these colors do not depend on
@@ -1074,16 +1096,16 @@ impl SplitState {
     /// boundary rule still uses the effective [`SplitStyle`] foreground.
     pub fn render_divider(&self, view: &mut View<'_>, layout: &SplitLayout, style: &SplitStyle) {
         let state = if self.drag.is_some() {
-            GripVisual::Dragging
+            ResizeGripState::Dragging
         } else if self.hovered {
-            GripVisual::Hovered
+            ResizeGripState::Hovered
         } else {
-            GripVisual::Normal
+            ResizeGripState::Normal
         };
         let effective = match state {
-            GripVisual::Normal => style.normal,
-            GripVisual::Hovered => style.hovered,
-            GripVisual::Dragging => style.dragging,
+            ResizeGripState::Normal => style.normal,
+            ResizeGripState::Hovered => style.hovered,
+            ResizeGripState::Dragging => style.dragging,
         };
         if self.overlay_divider {
             if layout.area.is_empty() {
@@ -1099,7 +1121,7 @@ impl SplitState {
                 }
             }
             if let Some(grip) = self.grip_rect(layout) {
-                draw_grip_icon(view, grip, state);
+                let _ = render_resize_grip(view, grip, state);
             }
             return;
         }
@@ -1513,11 +1535,64 @@ mod tests {
     }
 
     #[test]
+    fn render_resize_grip_public_helper_matches_default_look_and_bounds() {
+        use crate::style::Mods;
+        let base = Style::new()
+            .fg(Color::rgb(250, 250, 250))
+            .bg(Color::rgb(12, 34, 56));
+        let mut buf = Buffer::new(6, 2);
+        {
+            let mut view = buf.view();
+            view.fill_char(view.rect(), '#', base);
+            assert!(render_resize_grip(
+                &mut view,
+                Rect::new(1, 0, 2, 1),
+                ResizeGripState::Hovered
+            ));
+            // Too narrow / zero height: no-op false.
+            assert!(!render_resize_grip(
+                &mut view,
+                Rect::new(1, 1, 1, 1),
+                ResizeGripState::Normal
+            ));
+            assert!(!render_resize_grip(
+                &mut view,
+                Rect::new(1, 1, 2, 0),
+                ResizeGripState::Normal
+            ));
+        }
+        assert_eq!(buf.cell(1, 0).ch, '◼');
+        assert_eq!(buf.cell(2, 0).ch, '\0');
+        for cell in [buf.cell(1, 0), buf.cell(2, 0)] {
+            assert_eq!(cell.style.fg, ResizeGripState::Hovered.fg());
+            assert_eq!(cell.style.bg, base.bg);
+            assert!(cell.style.mods.contains(Mods::BOLD));
+        }
+        assert_eq!(buf.cell(0, 0).ch, '#');
+        assert_eq!(buf.cell(3, 0).ch, '#');
+        assert_eq!(buf.cell(1, 1).ch, '#');
+        assert_eq!(buf.cell(2, 1).ch, '#');
+
+        // Normal/dragging differ only by foreground and bold.
+        assert_eq!(ResizeGripState::Normal.fg(), Color::hex(0xCBD5E1));
+        assert_eq!(ResizeGripState::Hovered.fg(), Color::hex(0x56CCF2));
+        assert_eq!(ResizeGripState::Dragging.fg(), Color::hex(0xFFD166));
+        assert!(!ResizeGripState::Normal.style().mods.contains(Mods::BOLD));
+        assert!(ResizeGripState::Hovered.style().mods.contains(Mods::BOLD));
+        assert!(ResizeGripState::Dragging.style().mods.contains(Mods::BOLD));
+        assert_eq!(ResizeGripState::Normal.style().bg, Color::Reset);
+    }
+
+    #[test]
     fn overlay_resize_grip_renders_fullwidth_square_and_state_foregrounds() {
         use crate::style::Mods;
-        assert_eq!(GRIP_GLYPH, '■');
-        assert_eq!(crate::buffer::char_width(GRIP_GLYPH), 2);
-        assert_eq!(GRIP_WIDTH, 2);
+        assert_eq!(RESIZE_GRIP_GLYPH, '◼');
+        // Ordinary text width is unchanged; only the grip span is 2 cells.
+        assert_eq!(crate::buffer::char_width(RESIZE_GRIP_GLYPH), 1);
+        assert_eq!(crate::text_width("◼"), 1);
+        assert_eq!(crate::buffer::char_width('■'), 1);
+        assert_eq!(crate::text_width("■"), 1);
+        assert_eq!(RESIZE_GRIP_WIDTH, 2);
         let style = SplitStyle {
             normal: Style::new().fg(Color::rgb(10, 20, 30)).dim(),
             hovered: Style::new().fg(Color::rgb(40, 50, 60)).bold(),
@@ -1544,8 +1619,8 @@ mod tests {
             assert!(buf.vectors().is_empty());
             let lead = buf.cell(18, 8);
             let cont = buf.cell(19, 8);
-            assert_eq!(lead.ch, GRIP_GLYPH);
-            assert_eq!(lead.ch, '■');
+            assert_eq!(lead.ch, RESIZE_GRIP_GLYPH);
+            assert_eq!(lead.ch, '◼');
             assert_eq!(cont.ch, '\0');
             for cell in [lead, cont] {
                 assert_eq!(cell.style.fg, fg);
@@ -1629,7 +1704,7 @@ mod tests {
         assert_eq!(colored.cell(19, 8).style.bg, header_bg);
         assert_eq!(colored.cell(18, 8).style.fg, GRIP_NORMAL_FG);
 
-        // Horizontal split renders the same 2-cell '■' at first pane
+        // Horizontal split renders the same 2-cell '◼' at first pane
         // top-right, leaving adjacent cells and divider rule intact.
         let h_area = Rect::new(2, 3, 30, 8);
         let hsplit = SplitState::horizontal(10)
@@ -1641,7 +1716,7 @@ mod tests {
         assert!(hbuf.vectors().is_empty());
         let hlead = hbuf.cell(10, 3);
         let hcont = hbuf.cell(11, 3);
-        assert_eq!(hlead.ch, '■');
+        assert_eq!(hlead.ch, '◼');
         assert_eq!(hcont.ch, '\0');
         assert_eq!(hlead.style.fg, GRIP_NORMAL_FG);
         assert_eq!(hcont.style.fg, GRIP_NORMAL_FG);
