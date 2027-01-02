@@ -5,9 +5,10 @@
 //! divider: the panes tile directly and [`SplitState::render_divider`] draws a
 //! thin vector rule on their boundary instead of consuming a character row or
 //! column. The overlay rule is display-only; [`SplitState::resize_grip`] opts
-//! into a 2×1-cell top-right corner grip (`◼`, U+25FC, drawn through the
-//! reusable [`render_resize_grip`] helper) as the exclusive mouse handle for
-//! hover, dragging and double-click reset, with an optional
+//! into a 3×1-cell top-right corner grip (left/center/right spaces with `■`
+//! U+25A0 in the middle, drawn through the reusable [`render_resize_grip`]
+//! helper) as the exclusive mouse handle for hover, dragging and double-click
+//! reset, with an optional
 //! right-click context menu managed through [`MenuState`]. It tracks a
 //! preferred pane size (clamped to configured bounds), supports dragging the divider,
 //! double-click reset, keyboard resizing, and collapsing/expanding. The
@@ -27,7 +28,7 @@
 //! assert_eq!(layout.first.w, 20);
 //! assert!(layout.divider.is_empty());
 //! assert_eq!(layout.first.right(), layout.second.x);
-//! assert_eq!(split.grip_rect(&layout), Some(Rect::new(18, 0, 2, 1)));
+//! assert_eq!(split.grip_rect(&layout), Some(Rect::new(17, 0, 3, 1)));
 //!
 //! let mut buf = Buffer::new(60, 10);
 //! let mut view = buf.view();
@@ -35,7 +36,7 @@
 //! // Host-managed grips can call the same public helper:
 //! let _ = render_resize_grip(
 //!     &mut view,
-//!     Rect::new(18, 0, 2, 1),
+//!     Rect::new(17, 0, 3, 1),
 //!     ResizeGripState::Normal,
 //! );
 //! ```
@@ -55,15 +56,19 @@ use crate::style::Style;
 const DEFAULT_GRIP_MENU_MAX_WIDTH: u16 = 32;
 const DEFAULT_GRIP_MENU_MAX_ROWS: u16 = 8;
 
-/// Glyph used by the default 2×1 resize grip: `◼` (U+25FC BLACK MEDIUM
-/// SQUARE). It remains a normal single-width character in ordinary text; only
-/// the grip helper renders it across two cells.
-pub const RESIZE_GRIP_GLYPH: char = crate::buffer::GRIP_SQUARE;
-/// Cell width of the default resize grip (`2`).
-pub const RESIZE_GRIP_WIDTH: u16 = 2;
-const GRIP_NORMAL_FG: Color = Color::hex(0xCBD5E1);
-const GRIP_HOVER_FG: Color = Color::hex(0x56CCF2);
-const GRIP_DRAG_FG: Color = Color::hex(0xFFD166);
+/// Glyph drawn in the center cell of the default 3×1 resize grip: `■`
+/// (U+25A0). It remains an ordinary single-cell character in normal text.
+pub const RESIZE_GRIP_GLYPH: char = '■';
+/// Cell width of the default resize grip (`3`: left spacer, center glyph,
+/// right spacer).
+pub const RESIZE_GRIP_WIDTH: u16 = 3;
+
+const GRIP_NORMAL_FG_LIGHT: Color = Color::hex(0x1B2233);
+const GRIP_HOVER_FG_LIGHT: Color = Color::hex(0x155E75);
+const GRIP_DRAG_FG_LIGHT: Color = Color::hex(0x92400E);
+const GRIP_NORMAL_FG_DARK: Color = Color::hex(0xCBD5E1);
+const GRIP_HOVER_FG_DARK: Color = Color::hex(0x56CCF2);
+const GRIP_DRAG_FG_DARK: Color = Color::hex(0xFFD166);
 
 /// Visual interaction state for a resize grip drawn with
 /// [`render_resize_grip`].
@@ -78,48 +83,93 @@ pub enum ResizeGripState {
 }
 
 impl ResizeGripState {
-    /// Foreground color used for this grip state: silver-grey `#CBD5E1`
-    /// normal, cyan `#56CCF2` hovered, amber `#FFD166` dragging.
-    pub const fn fg(self) -> Color {
-        match self {
-            Self::Normal => GRIP_NORMAL_FG,
-            Self::Hovered => GRIP_HOVER_FG,
-            Self::Dragging => GRIP_DRAG_FG,
+    /// High-contrast foreground color for the center `■` glyph against
+    /// `backing` (the derived grip strip background). Light backings use dark
+    /// ink/teal/amber tones; dark backings use light silver/cyan/amber tones.
+    pub fn fg_on(self, backing: Color) -> Color {
+        let (r, g, b) = backing.resolve(crate::color::DEFAULT_BG);
+        if luma(r, g, b) >= 128 {
+            match self {
+                Self::Normal => GRIP_NORMAL_FG_LIGHT,
+                Self::Hovered => GRIP_HOVER_FG_LIGHT,
+                Self::Dragging => GRIP_DRAG_FG_LIGHT,
+            }
+        } else {
+            match self {
+                Self::Normal => GRIP_NORMAL_FG_DARK,
+                Self::Hovered => GRIP_HOVER_FG_DARK,
+                Self::Dragging => GRIP_DRAG_FG_DARK,
+            }
         }
     }
 
-    /// Foreground-only overlay style for this grip state: transparent
-    /// background, foreground [`ResizeGripState::fg`], bold for hovered and
-    /// dragging states.
-    pub const fn style(self) -> Style {
-        let style = Style::new().fg(self.fg());
-        match self {
-            Self::Normal => style,
-            Self::Hovered | Self::Dragging => style.bold(),
-        }
+    const fn bold(self) -> bool {
+        !matches!(self, Self::Normal)
     }
 }
 
-/// Draw canvat's default 2×1 resize grip square into `grip`.
+fn luma(r: u8, g: u8, b: u8) -> u32 {
+    (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000
+}
+
+/// Derive the slightly contrasting 3×1 grip backing from an underlying header
+/// background: light headers darken toward black (88%), dark headers lift
+/// toward white (+12%). `Color::Reset` resolves through the framework default
+/// background.
+fn shade_resize_grip_backing(background: Color) -> Color {
+    let (r, g, b) = background.resolve(crate::color::DEFAULT_BG);
+    if luma(r, g, b) >= 128 {
+        let darken = |c: u8| (c as u16 * 88 / 100) as u8;
+        Color::rgb(darken(r), darken(g), darken(b))
+    } else {
+        let lift = |c: u8| (c as u16 + (255 - c as u16) * 12 / 100) as u8;
+        Color::rgb(lift(r), lift(g), lift(b))
+    }
+}
+
+/// Draw canvat's default 3×1 resize grip into `grip`.
 ///
 /// This is the same drawing used by [`SplitState::render_divider`] when
 /// [`SplitState::resize_grip`] is enabled, exposed for host-managed grips
-/// (for example dock-layout slot/header handles). It writes one forced-wide
-/// `◼` (U+25FC) pair into the top-left two cells of `grip` (lead `'◼'` +
-/// `'\0'` continuation) so native and off-screen backends draw a square
-/// spanning both cells, while ordinary text keeps U+25FC/U+25A0 single-width.
-/// The background is transparent (existing cell backgrounds are preserved)
-/// and only the foreground color (plus bold for
-/// [`ResizeGripState::Hovered`] / [`ResizeGripState::Dragging`]) changes.
+/// (for example dock-layout slot/header handles).
 ///
-/// `grip` is normally a 2×1 rectangle; extra width/height beyond that is
-/// ignored. Returns `false` when `grip` is narrower than two cells, has zero
-/// height, or the two-cell span is clipped out of the view.
+/// The 3×1 strip at the top-left of `grip` gets a backing background slightly
+/// different from the underlying header background (light backgrounds are
+/// darkened ~12%, dark backgrounds lifted ~12%; `Color::Reset` uses the
+/// framework default background). The left and right cells are spaces; the
+/// center cell contains a normal single-cell `■` (U+25A0) with a high-contrast
+/// foreground for [`ResizeGripState`] (`Normal`/`Hovered`/`Dragging` change
+/// only that foreground plus bold for active states; the backing background is
+/// shared across all three cells and states). No global character width or
+/// glyph rendering is altered.
+///
+/// `grip` is normally a 3×1 rectangle; extra width/height beyond that is
+/// ignored. Returns `false` when `grip` is narrower than three cells, has zero
+/// height, or starts outside the view.
 pub fn render_resize_grip(view: &mut View<'_>, grip: Rect, state: ResizeGripState) -> bool {
     if grip.w < RESIZE_GRIP_WIDTH || grip.h == 0 {
         return false;
     }
-    view.put_forced_wide_glyph(grip.x, grip.y, RESIZE_GRIP_GLYPH, state.style())
+    if grip.x >= view.width() || grip.y >= view.height() {
+        return false;
+    }
+    let backing = shade_resize_grip_backing(view.cell_at(grip.x, grip.y).style.bg);
+    let strip = Rect::new(grip.x, grip.y, RESIZE_GRIP_WIDTH, 1);
+    view.fill_char(strip, ' ', Style::new().bg(backing));
+    let fg = state.fg_on(backing);
+    let style = if state.bold() {
+        Style::new().fg(fg).bold()
+    } else {
+        Style::new().fg(fg)
+    };
+    let mut glyph = [0u8; 4];
+    view.print(
+        grip.x.saturating_add(1),
+        grip.y,
+        RESIZE_GRIP_GLYPH.encode_utf8(&mut glyph),
+        style,
+    );
+    true
 }
 
 /// Which axis a split divides.
@@ -328,13 +378,13 @@ impl SplitState {
     /// boundary using the effective [`SplitStyle`] foreground color. The
     /// boundary itself consumes no character cell or glyph row, so the
     /// adjacent panes keep their full content area; an enabled
-    /// [`SplitState::resize_grip`] overlays its glyph on the fixed top-right
-    /// two-cell corner span (first pane for horizontal splits, second pane for
+    /// [`SplitState::resize_grip`] overlays its 3×1 grip strip on the fixed
+    /// top-right corner span (first pane for horizontal splits, second pane for
     /// vertical splits).
     ///
     /// The overlay rule is **display-only** and does not intercept the mouse;
     /// there are no near-boundary hit bands. Add
-    /// [`SplitState::resize_grip`] to make the 2×1-cell top-right grip the
+    /// [`SplitState::resize_grip`] to make the 3×1-cell top-right grip the
     /// exclusive hover/drag/double-click-reset handle.
     ///
     /// Divider adjustment stays low priority through
@@ -350,25 +400,26 @@ impl SplitState {
     /// Enable an opt-in corner resize grip for a zero-cell overlay divider.
     ///
     /// Only takes effect with [`SplitState::overlay_divider`] enabled. The
-    /// grip occupies a 2×1 cell span at the fixed top-right corner:
+    /// grip occupies a 3×1 cell span at the fixed top-right corner:
     /// - [`SplitOrientation::Horizontal`] (left/right panes, vertical
-    ///   boundary): the first pane's top-right two cells
+    ///   boundary): the first pane's top-right three cells
     ///   (`(layout.first.right() - 2, layout.first.y)`), immediately left of
     ///   the divider top.
     /// - [`SplitOrientation::Vertical`] (top/bottom panes, horizontal
-    ///   boundary): the second pane's top-right two cells
+    ///   boundary): the second pane's top-right three cells
     ///   (`(layout.second.right() - 2, layout.second.y)`), at the right end of
     ///   the divider.
     ///
-    /// It renders one forced-wide `◼` grip square (U+25FC, drawn across two cells by [`render_resize_grip`]) on
-    /// native windows and off-screen rendering, without filling a background
-    /// so the underlying header background remains visible. Only the glyph
-    /// foreground is styled with a fixed high-contrast palette independent of
-    /// `SplitStyle`: silver-grey `#CBD5E1` normal, cyan `#56CCF2` hovered,
-    /// amber `#FFD166` dragging (active states bold). It is the only mouse hit
-    /// target for the overlay divider; the full 2×1 span (both cells,
-    /// including fractional coordinates) hits. Collapsed splits and anchor
-    /// panes narrower than two cells return no grip.
+    /// It renders a 3×1 grip strip via [`render_resize_grip`]: the left and
+    /// right cells are spaces, the center cell is an ordinary single-cell `■`
+    /// (U+25A0), and all three cells share a backing background slightly
+    /// different from the underlying header background (light headers slightly
+    /// darker, dark headers slightly lighter). `Normal` / `Hovered` /
+    /// `Dragging` change only the center glyph foreground (plus bold for active
+    /// states), using a high-contrast palette independent of `SplitStyle`. It
+    /// is the only mouse hit target for the overlay divider; the full 3×1 span
+    /// (all three cells, including fractional coordinates) hits. Collapsed
+    /// splits and anchor panes narrower than three cells return no grip.
     ///
     /// Disabled by default, leaving the overlay divider display-only with no
     /// grip glyph or mouse interaction.
@@ -741,22 +792,22 @@ impl SplitState {
         }
     }
 
-    /// Return the 2×1-cell top-right corner grip span for `layout`, if enabled
+    /// Return the 3×1-cell top-right corner grip span for `layout`, if enabled
     /// and present.
     ///
     /// The grip is fixed at the top-right corner:
     /// - [`SplitOrientation::Horizontal`] (left/right panes, vertical
-    ///   boundary): first pane top-right two cells
+    ///   boundary): first pane top-right three cells
     ///   `(layout.first.right() - 2, layout.first.y)`, immediately left of the
     ///   top of the divider.
     /// - [`SplitOrientation::Vertical`] (top/bottom panes, horizontal
-    ///   boundary): second pane top-right two cells
+    ///   boundary): second pane top-right three cells
     ///   `(layout.second.right() - 2, layout.second.y)`, the right end of the
     ///   divider.
     ///
     /// Returns `None` unless both [`SplitState::overlay_divider`] and
     /// [`SplitState::resize_grip`] are enabled, the split is not collapsed,
-    /// and the anchor pane has at least two cells of width (and one row of
+    /// and the anchor pane has at least three cells of width (and one row of
     /// height) inside `layout.area`.
     pub fn grip_rect(&self, layout: &SplitLayout) -> Option<Rect> {
         if !self.overlay_divider || !self.resize_grip || self.collapsed || layout.area.is_empty() {
@@ -792,7 +843,7 @@ impl SplitState {
 
     /// True if `event` hits the enabled overlay resize grip in `layout`.
     ///
-    /// The full 2×1-cell grip rectangle is the hit target; both cells
+    /// The full 3×1-cell grip rectangle is the hit target; all three cells
     /// (including fractional coordinates inside them) count as hits. Always
     /// `false` unless [`SplitState::overlay_divider`] and
     /// [`SplitState::resize_grip`] are enabled.
@@ -834,7 +885,7 @@ impl SplitState {
     /// True if `(x, y)` hits the divider inside `area`.
     ///
     /// For one-cell dividers this checks the divider cell rectangle. For
-    /// overlay dividers only the optional 2×1-cell corner grip at
+    /// overlay dividers only the optional 3×1-cell corner grip at
     /// [`SplitState::grip_rect`] hits; the boundary line itself is
     /// display-only and returns `false` everywhere (including when the grip is
     /// disabled).
@@ -848,7 +899,7 @@ impl SplitState {
     ///
     /// For one-cell dividers this checks the divider cell rectangle. For
     /// overlay dividers this is equivalent to [`SplitState::hit_grip`] (whole
-    /// 2×1 grip span, including any fractional coordinates; no near-boundary or
+    /// 3×1 grip span, including any fractional coordinates; no near-boundary or
     /// along-line hit bands).
     pub fn hit_divider_mouse(&self, area: Rect, event: MouseEvent) -> bool {
         let layout = self.layout(area);
@@ -867,8 +918,8 @@ impl SplitState {
     /// A single left press on the divider starts a drag (continued across
     /// subsequent `Drag` events even outside `area` and ended by `Up`); a
     /// double-click resets the divider to its initial size. For overlay
-    /// dividers only the optional 2×1-cell top-right corner grip at
-    /// [`SplitState::grip_rect`] is a mouse target (whole 2×1 span, including
+    /// dividers only the optional 3×1-cell top-right corner grip at
+    /// [`SplitState::grip_rect`] is a mouse target (whole 3×1 span, including
     /// fractional coordinates); the boundary line itself ignores hover and
     /// presses.
     ///
@@ -1086,14 +1137,13 @@ impl SplitState {
     /// [`SplitStyle`] foreground color (`normal`, `hovered` or `dragging`),
     /// without drawing character divider cells.
     ///
-    /// When [`SplitState::resize_grip`] is also enabled, the 2×1 span at
-    /// [`SplitState::grip_rect`] gets one forced-wide `◼` grip square (U+25FC, two cells, drawn by
-    /// [`render_resize_grip`]; identical in native and off-screen rendering) with a transparent background so the underlying header
-    /// background remains visible. Its high-contrast foreground is
-    /// silver-grey `#CBD5E1` normal, cyan `#56CCF2` hovered, amber `#FFD166`
-    /// dragging (active states bold); these colors do not depend on
-    /// `SplitStyle`, so the grip stays visible on any header fill; the
-    /// boundary rule still uses the effective [`SplitStyle`] foreground.
+    /// When [`SplitState::resize_grip`] is also enabled, the 3×1 span at
+    /// [`SplitState::grip_rect`] is drawn by [`render_resize_grip`]: a
+    /// slightly contrasting backing strip with spaces in the left/right cells
+    /// and a normal single-cell `■` (U+25A0) in the center. Normal / hovered /
+    /// dragging change only the center glyph foreground (active states bold),
+    /// with colors chosen for contrast against the backing; the boundary rule
+    /// still uses the effective [`SplitStyle`] foreground.
     pub fn render_divider(&self, view: &mut View<'_>, layout: &SplitLayout, style: &SplitStyle) {
         let state = if self.drag.is_some() {
             ResizeGripState::Dragging
@@ -1431,7 +1481,7 @@ mod tests {
 
     #[test]
     fn overlay_resize_grip_is_always_top_right_and_collapsed_or_empty_is_none() {
-        // Horizontal split: grip is at the first pane's top-right cell, one
+        // Horizontal split: grip is at the first pane's top-right three cells, one
         // cell left of the vertical boundary.
         let h_area = Rect::new(2, 3, 30, 8);
         let mut hs = SplitState::horizontal(10)
@@ -1440,10 +1490,11 @@ mod tests {
         let h_layout = hs.layout(h_area);
         assert_eq!(h_layout.first, Rect::new(2, 3, 10, 8));
         assert_eq!(h_layout.second, Rect::new(12, 3, 20, 8));
-        assert_eq!(hs.grip_rect(&h_layout), Some(Rect::new(10, 3, 2, 1)));
-        assert!(hs.hit_grip(&h_layout, mouse_frac(10, 3, 0, 0, MouseKind::Move, 0)));
-        assert!(hs.hit_grip(&h_layout, mouse_frac(11, 3, 255, 255, MouseKind::Move, 0)));
-        assert!(!hs.hit_grip(&h_layout, mouse_frac(9, 3, 255, 255, MouseKind::Move, 0)));
+        assert_eq!(hs.grip_rect(&h_layout), Some(Rect::new(9, 3, 3, 1)));
+        for x in [9, 10, 11] {
+            assert!(hs.hit_grip(&h_layout, mouse_frac(x, 3, 128, 128, MouseKind::Move, 0)));
+        }
+        assert!(!hs.hit_grip(&h_layout, mouse_frac(8, 3, 255, 255, MouseKind::Move, 0)));
         assert!(!hs.hit_grip(&h_layout, mouse_frac(12, 3, 0, 0, MouseKind::Move, 0)));
         assert!(hs.toggle_collapsed());
         let h_collapsed = hs.layout(h_area);
@@ -1460,11 +1511,13 @@ mod tests {
             view.fill_char(view.rect(), '#', Style::new());
             hs.render_divider(&mut view, &h_collapsed, &SplitStyle::default());
         }
-        assert_eq!(collapsed_buf.cell(11, 3).ch, '#');
+        for x in [9, 10, 11] {
+            assert_eq!(collapsed_buf.cell(x, 3).ch, '#');
+        }
         assert!(hs.toggle_collapsed());
         assert_eq!(
             hs.grip_rect(&hs.layout(h_area)),
-            Some(Rect::new(10, 3, 2, 1))
+            Some(Rect::new(9, 3, 3, 1))
         );
 
         // Horizontal end anchor: default expanded grip is still first.top-right.
@@ -1473,11 +1526,11 @@ mod tests {
             .resize_grip(true);
         let he_layout = he.layout(Rect::new(0, 0, 30, 6));
         assert_eq!(he_layout.first.w, 20);
-        assert_eq!(he.grip_rect(&he_layout), Some(Rect::new(18, 0, 2, 1)));
+        assert_eq!(he.grip_rect(&he_layout), Some(Rect::new(17, 0, 3, 1)));
         assert!(he.toggle_collapsed());
         assert_eq!(he.grip_rect(&he.layout(Rect::new(0, 0, 30, 6))), None);
 
-        // Vertical split: grip is at the second pane's top-right cell, the
+        // Vertical split: grip is at the second pane's top-right three cells, the
         // right end of the horizontal boundary.
         let v_area = Rect::new(1, 2, 20, 30);
         let mut vs = SplitState::vertical(8)
@@ -1485,10 +1538,11 @@ mod tests {
             .resize_grip(true);
         let v_layout = vs.layout(v_area);
         assert_eq!(v_layout.second, Rect::new(1, 10, 20, 22));
-        assert_eq!(vs.grip_rect(&v_layout), Some(Rect::new(19, 10, 2, 1)));
-        assert!(vs.hit_grip(&v_layout, mouse_frac(19, 10, 0, 0, MouseKind::Move, 0)));
-        assert!(vs.hit_grip(&v_layout, mouse_frac(20, 10, 255, 255, MouseKind::Move, 0)));
-        assert!(!vs.hit_grip(&v_layout, mouse_frac(18, 10, 255, 255, MouseKind::Move, 0)));
+        assert_eq!(vs.grip_rect(&v_layout), Some(Rect::new(18, 10, 3, 1)));
+        for x in [18, 19, 20] {
+            assert!(vs.hit_grip(&v_layout, mouse_frac(x, 10, 128, 128, MouseKind::Move, 0)));
+        }
+        assert!(!vs.hit_grip(&v_layout, mouse_frac(17, 10, 255, 255, MouseKind::Move, 0)));
         assert!(!vs.hit_grip(&v_layout, mouse_frac(1, 10, 0, 0, MouseKind::Move, 0)));
         assert!(vs.toggle_collapsed());
         assert_eq!(vs.grip_rect(&vs.layout(v_area)), None);
@@ -1499,7 +1553,7 @@ mod tests {
             .resize_grip(true);
         let ve_layout = ve.layout(Rect::new(0, 0, 20, 10));
         assert_eq!(ve_layout.second, Rect::new(0, 6, 20, 4));
-        assert_eq!(ve.grip_rect(&ve_layout), Some(Rect::new(18, 6, 2, 1)));
+        assert_eq!(ve.grip_rect(&ve_layout), Some(Rect::new(17, 6, 3, 1)));
         assert!(ve.toggle_collapsed());
         assert_eq!(ve.grip_rect(&ve.layout(Rect::new(0, 0, 20, 10))), None);
 
@@ -1511,9 +1565,11 @@ mod tests {
         // A 2-cell-wide grip requires at least a 2-cell-wide anchor pane.
         assert_eq!(hs.grip_rect(&hs.layout(Rect::new(0, 0, 1, 5))), None);
         assert_eq!(vs.grip_rect(&vs.layout(Rect::new(0, 0, 1, 10))), None);
+        assert_eq!(hs.grip_rect(&hs.layout(Rect::new(0, 0, 2, 5))), None);
+        assert_eq!(vs.grip_rect(&vs.layout(Rect::new(0, 0, 2, 10))), None);
         assert_eq!(
-            hs.grip_rect(&hs.layout(Rect::new(0, 0, 2, 5))),
-            Some(Rect::new(0, 0, 2, 1))
+            hs.grip_rect(&hs.layout(Rect::new(0, 0, 3, 5))),
+            Some(Rect::new(0, 0, 3, 1))
         );
     }
 
@@ -1537,128 +1593,177 @@ mod tests {
     #[test]
     fn render_resize_grip_public_helper_matches_default_look_and_bounds() {
         use crate::style::Mods;
-        let base = Style::new()
-            .fg(Color::rgb(250, 250, 250))
-            .bg(Color::rgb(12, 34, 56));
-        let mut buf = Buffer::new(6, 2);
+        let light_bg = Color::rgb(220, 226, 240);
+        let base = Style::new().fg(Color::rgb(250, 250, 250)).bg(light_bg);
+        let mut buf = Buffer::new(8, 2);
         {
             let mut view = buf.view();
             view.fill_char(view.rect(), '#', base);
             assert!(render_resize_grip(
                 &mut view,
-                Rect::new(1, 0, 2, 1),
+                Rect::new(1, 0, 3, 1),
                 ResizeGripState::Hovered
             ));
-            // Too narrow / zero height: no-op false.
+            // Too narrow / zero height / outside: no-op false.
             assert!(!render_resize_grip(
                 &mut view,
-                Rect::new(1, 1, 1, 1),
+                Rect::new(1, 1, 2, 1),
                 ResizeGripState::Normal
             ));
             assert!(!render_resize_grip(
                 &mut view,
-                Rect::new(1, 1, 2, 0),
+                Rect::new(1, 1, 3, 0),
+                ResizeGripState::Normal
+            ));
+            assert!(!render_resize_grip(
+                &mut view,
+                Rect::new(9, 0, 3, 1),
                 ResizeGripState::Normal
             ));
         }
-        assert_eq!(buf.cell(1, 0).ch, '◼');
-        assert_eq!(buf.cell(2, 0).ch, '\0');
-        for cell in [buf.cell(1, 0), buf.cell(2, 0)] {
-            assert_eq!(cell.style.fg, ResizeGripState::Hovered.fg());
-            assert_eq!(cell.style.bg, base.bg);
-            assert!(cell.style.mods.contains(Mods::BOLD));
+        let backing = Color::rgb(193, 198, 211); // light_bg darkened ~12%
+        assert_eq!(buf.cell(1, 0).ch, ' ');
+        assert_eq!(buf.cell(2, 0).ch, '■');
+        assert_eq!(buf.cell(3, 0).ch, ' ');
+        for x in [1, 2, 3] {
+            assert_eq!(buf.cell(x, 0).style.bg, backing);
         }
+        assert_eq!(
+            buf.cell(2, 0).style.fg,
+            ResizeGripState::Hovered.fg_on(backing)
+        );
+        assert!(buf.cell(2, 0).style.mods.contains(Mods::BOLD));
+        assert_eq!(buf.cell(1, 0).style.fg, Color::Reset);
+        assert_eq!(buf.cell(3, 0).style.fg, Color::Reset);
         assert_eq!(buf.cell(0, 0).ch, '#');
-        assert_eq!(buf.cell(3, 0).ch, '#');
+        assert_eq!(buf.cell(0, 0).style, base);
+        assert_eq!(buf.cell(4, 0).ch, '#');
+        assert_eq!(buf.cell(4, 0).style, base);
         assert_eq!(buf.cell(1, 1).ch, '#');
         assert_eq!(buf.cell(2, 1).ch, '#');
+        assert_eq!(buf.cell(3, 1).ch, '#');
 
-        // Normal/dragging differ only by foreground and bold.
-        assert_eq!(ResizeGripState::Normal.fg(), Color::hex(0xCBD5E1));
-        assert_eq!(ResizeGripState::Hovered.fg(), Color::hex(0x56CCF2));
-        assert_eq!(ResizeGripState::Dragging.fg(), Color::hex(0xFFD166));
-        assert!(!ResizeGripState::Normal.style().mods.contains(Mods::BOLD));
-        assert!(ResizeGripState::Hovered.style().mods.contains(Mods::BOLD));
-        assert!(ResizeGripState::Dragging.style().mods.contains(Mods::BOLD));
-        assert_eq!(ResizeGripState::Normal.style().bg, Color::Reset);
+        // Dark header backgrounds get a slightly lifted backing and light
+        // high-contrast foregrounds; all states differ only in foreground/bold.
+        let dark_bg = Color::rgb(11, 13, 17);
+        let dark_base = Style::new().fg(Color::rgb(250, 250, 250)).bg(dark_bg);
+        let mut dark = Buffer::new(5, 1);
+        {
+            let mut view = dark.view();
+            view.fill_char(view.rect(), '#', dark_base);
+            assert!(render_resize_grip(
+                &mut view,
+                Rect::new(1, 0, 3, 1),
+                ResizeGripState::Normal
+            ));
+        }
+        let dark_backing = Color::rgb(40, 42, 45);
+        for x in [1, 2, 3] {
+            assert_eq!(dark.cell(x, 0).style.bg, dark_backing);
+        }
+        assert_eq!(dark.cell(2, 0).ch, '■');
+        assert_eq!(
+            dark.cell(2, 0).style.fg,
+            ResizeGripState::Normal.fg_on(dark_backing)
+        );
+        assert_eq!(
+            ResizeGripState::Normal.fg_on(dark_backing),
+            Color::hex(0xCBD5E1)
+        );
+        assert_eq!(
+            ResizeGripState::Hovered.fg_on(dark_backing),
+            Color::hex(0x56CCF2)
+        );
+        assert_eq!(
+            ResizeGripState::Dragging.fg_on(dark_backing),
+            Color::hex(0xFFD166)
+        );
+        assert_eq!(ResizeGripState::Normal.fg_on(backing), Color::hex(0x1B2233));
+        assert_eq!(
+            ResizeGripState::Hovered.fg_on(backing),
+            Color::hex(0x155E75)
+        );
+        assert_eq!(
+            ResizeGripState::Dragging.fg_on(backing),
+            Color::hex(0x92400E)
+        );
+        assert!(!dark.cell(2, 0).style.mods.contains(Mods::BOLD));
+        assert_eq!(dark.cell(1, 0).ch, ' ');
+        assert_eq!(dark.cell(3, 0).ch, ' ');
+        assert_eq!(dark.cell(0, 0).style, dark_base);
     }
 
     #[test]
-    fn overlay_resize_grip_renders_fullwidth_square_and_state_foregrounds() {
+    fn overlay_resize_grip_renders_three_cell_strip_and_state_foregrounds() {
         use crate::style::Mods;
-        assert_eq!(RESIZE_GRIP_GLYPH, '◼');
-        // Ordinary text width is unchanged; only the grip span is 2 cells.
+        assert_eq!(RESIZE_GRIP_GLYPH, '■');
         assert_eq!(crate::buffer::char_width(RESIZE_GRIP_GLYPH), 1);
-        assert_eq!(crate::text_width("◼"), 1);
-        assert_eq!(crate::buffer::char_width('■'), 1);
         assert_eq!(crate::text_width("■"), 1);
-        assert_eq!(RESIZE_GRIP_WIDTH, 2);
+        assert_eq!(crate::buffer::char_width('◼'), 1);
+        assert_eq!(crate::text_width("◼"), 1);
+        assert_eq!(RESIZE_GRIP_WIDTH, 3);
         let style = SplitStyle {
             normal: Style::new().fg(Color::rgb(10, 20, 30)).dim(),
             hovered: Style::new().fg(Color::rgb(40, 50, 60)).bold(),
             dragging: Style::new().fg(Color::rgb(70, 80, 90)).bold().reversed(),
         };
-        // Deliberately hostile/arbitrary underlying header style: the grip
-        // overrides only foreground color/bold, preserving this background.
-        let base = Style::new()
-            .fg(Color::rgb(250, 250, 250))
-            .bg(Color::rgb(255, 255, 255));
-        for fixed in [GRIP_NORMAL_FG, GRIP_HOVER_FG, GRIP_DRAG_FG] {
-            assert!(fixed != style.normal.fg);
-            assert!(fixed != style.hovered.fg);
-            assert!(fixed != style.dragging.fg);
-        }
+        let light_bg = Color::rgb(220, 226, 240);
+        let base = Style::new().fg(Color::rgb(250, 250, 250)).bg(light_bg);
+        let backing = Color::rgb(193, 198, 211);
 
         let v_area = Rect::new(0, 0, 20, 30);
         let mut vsplit = SplitState::vertical(8)
             .overlay_divider(true)
             .resize_grip(true);
         let vlayout = vsplit.layout(v_area);
-        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(18, 8, 2, 1)));
-        let assert_span = |buf: &Buffer, fg: Color, bold: bool| {
+        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(17, 8, 3, 1)));
+        let assert_strip = |buf: &Buffer, fg: Color, bold: bool| {
             assert!(buf.vectors().is_empty());
-            let lead = buf.cell(18, 8);
-            let cont = buf.cell(19, 8);
-            assert_eq!(lead.ch, RESIZE_GRIP_GLYPH);
-            assert_eq!(lead.ch, '◼');
-            assert_eq!(cont.ch, '\0');
-            for cell in [lead, cont] {
-                assert_eq!(cell.style.fg, fg);
-                // Transparent grip: underlying header background preserved,
-                // never replaced by a fixed dark plate.
-                assert_eq!(cell.style.bg, base.bg);
-                assert_eq!(cell.style.mods.contains(Mods::BOLD), bold);
+            let left = buf.cell(17, 8);
+            let mid = buf.cell(18, 8);
+            let right = buf.cell(19, 8);
+            assert_eq!(left.ch, ' ');
+            assert_eq!(mid.ch, '■');
+            assert_eq!(right.ch, ' ');
+            for cell in [left, mid, right] {
+                assert_eq!(cell.style.bg, backing);
             }
-            assert!(buf.cells().iter().all(|c| c.ch != '↕' && c.ch != '↔'));
-            assert_eq!(buf.cell(17, 8).ch, '#');
-            assert_eq!(buf.cell(17, 8).style, base);
+            assert_eq!(left.style.fg, Color::Reset);
+            assert_eq!(right.style.fg, Color::Reset);
+            assert_eq!(mid.style.fg, fg);
+            assert!(!left.style.mods.contains(Mods::BOLD));
+            assert!(!right.style.mods.contains(Mods::BOLD));
+            assert_eq!(mid.style.mods.contains(Mods::BOLD), bold);
+            assert_eq!(buf.cell(16, 8).ch, '#');
+            assert_eq!(buf.cell(16, 8).style, base);
+            assert_eq!(buf.cell(20, 8).ch, '#');
+            assert_eq!(buf.cell(20, 8).style, base);
+            assert_eq!(buf.cell(18, 9).ch, '#');
+            assert_eq!(buf.cell(18, 9).style, base);
         };
 
-        // Native and offscreen renders use the same two-cell character; no
-        // vector layer is created and no fixed background is painted.
-        let normal_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base);
-        assert_span(&normal_buf, GRIP_NORMAL_FG, false);
+        let normal_buf = render_grip(21, 30, &vsplit, &vlayout, &style, base);
+        assert_strip(&normal_buf, ResizeGripState::Normal.fg_on(backing), false);
         assert_eq!(
             normal_buf.horizontal_rule(0, 8),
             Some(Line::thin(style.normal.fg))
         );
 
-        // Hovering uses the cyan highlight and bold while keeping the
-        // underlying background.
         assert_eq!(
             vsplit.handle_mouse(v_area, mouse_frac(19, 8, 200, 200, MouseKind::Move, 0)),
             None
         );
         assert!(vsplit.is_hovered());
-        let hover_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base);
-        assert_span(&hover_buf, GRIP_HOVER_FG, true);
+        let hover_buf = render_grip(21, 30, &vsplit, &vlayout, &style, base);
+        assert_strip(&hover_buf, ResizeGripState::Hovered.fg_on(backing), true);
         assert_ne!(hover_buf.cell(18, 8).style, normal_buf.cell(18, 8).style);
+        assert_eq!(hover_buf.cell(17, 8).style, normal_buf.cell(17, 8).style);
+        assert_eq!(hover_buf.cell(19, 8).style, normal_buf.cell(19, 8).style);
         assert_eq!(
             hover_buf.horizontal_rule(0, 8),
             Some(Line::thin(style.hovered.fg))
         );
 
-        // Dragging uses the amber highlight and stays distinct from both.
         assert_eq!(
             vsplit.handle_mouse(
                 v_area,
@@ -1667,10 +1772,11 @@ mod tests {
             None
         );
         assert!(vsplit.is_dragging());
-        let drag_buf = render_grip(20, 30, &vsplit, &vlayout, &style, base);
-        assert_span(&drag_buf, GRIP_DRAG_FG, true);
+        let drag_buf = render_grip(21, 30, &vsplit, &vlayout, &style, base);
+        assert_strip(&drag_buf, ResizeGripState::Dragging.fg_on(backing), true);
         assert_ne!(drag_buf.cell(18, 8).style, normal_buf.cell(18, 8).style);
         assert_ne!(drag_buf.cell(18, 8).style, hover_buf.cell(18, 8).style);
+        assert_eq!(drag_buf.cell(17, 8).style, normal_buf.cell(17, 8).style);
         assert_eq!(
             drag_buf.horizontal_rule(0, 8),
             Some(Line::thin(style.dragging.fg))
@@ -1690,40 +1796,51 @@ mod tests {
         );
         assert!(!vsplit.is_hovered());
 
-        // A colored header background under the grip also remains untouched
-        // (no fixed dark plate): both cells inherit the header background.
-        let mut colored = Buffer::new(20, 30);
-        let header_bg = Color::rgb(12, 34, 56);
-        let header_style = Style::new().fg(Color::rgb(250, 250, 250)).bg(header_bg);
+        // A dark header background gets a slightly lifted backing and light
+        // center glyph; all three cells share the same backing.
+        let dark_bg = Color::rgb(11, 13, 17);
+        let dark_style = Style::new().fg(Color::rgb(250, 250, 250)).bg(dark_bg);
+        let dark_backing = Color::rgb(40, 42, 45);
+        let mut colored = Buffer::new(21, 30);
         {
             let mut view = colored.view();
-            view.fill_char(view.rect(), '#', header_style);
+            view.fill_char(view.rect(), '#', dark_style);
             vsplit.render_divider(&mut view, &vlayout, &style);
         }
-        assert_eq!(colored.cell(18, 8).style.bg, header_bg);
-        assert_eq!(colored.cell(19, 8).style.bg, header_bg);
-        assert_eq!(colored.cell(18, 8).style.fg, GRIP_NORMAL_FG);
+        for x in [17, 18, 19] {
+            assert_eq!(colored.cell(x, 8).style.bg, dark_backing);
+        }
+        assert_eq!(colored.cell(17, 8).ch, ' ');
+        assert_eq!(colored.cell(18, 8).ch, '■');
+        assert_eq!(colored.cell(19, 8).ch, ' ');
+        assert_eq!(
+            colored.cell(18, 8).style.fg,
+            ResizeGripState::Normal.fg_on(dark_backing)
+        );
+        assert_eq!(colored.cell(16, 8).style, dark_style);
 
-        // Horizontal split renders the same 2-cell '◼' at first pane
-        // top-right, leaving adjacent cells and divider rule intact.
+        // Horizontal split renders the same 3×1 strip at first pane top-right,
+        // leaving adjacent cells and divider rule intact.
         let h_area = Rect::new(2, 3, 30, 8);
         let hsplit = SplitState::horizontal(10)
             .overlay_divider(true)
             .resize_grip(true);
         let hlayout = hsplit.layout(h_area);
-        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(10, 3, 2, 1)));
+        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(9, 3, 3, 1)));
         let hbuf = render_grip(32, 10, &hsplit, &hlayout, &style, base);
         assert!(hbuf.vectors().is_empty());
-        let hlead = hbuf.cell(10, 3);
-        let hcont = hbuf.cell(11, 3);
-        assert_eq!(hlead.ch, '◼');
-        assert_eq!(hcont.ch, '\0');
-        assert_eq!(hlead.style.fg, GRIP_NORMAL_FG);
-        assert_eq!(hcont.style.fg, GRIP_NORMAL_FG);
-        assert_eq!(hlead.style.bg, base.bg);
-        assert_eq!(hcont.style.bg, base.bg);
-        assert_eq!(hbuf.cell(9, 3).ch, '#');
-        assert_eq!(hbuf.cell(9, 3).style, base);
+        assert_eq!(hbuf.cell(9, 3).ch, ' ');
+        assert_eq!(hbuf.cell(10, 3).ch, '■');
+        assert_eq!(hbuf.cell(11, 3).ch, ' ');
+        for x in [9, 10, 11] {
+            assert_eq!(hbuf.cell(x, 3).style.bg, backing);
+        }
+        assert_eq!(
+            hbuf.cell(10, 3).style.fg,
+            ResizeGripState::Normal.fg_on(backing)
+        );
+        assert_eq!(hbuf.cell(8, 3).ch, '#');
+        assert_eq!(hbuf.cell(8, 3).style, base);
         assert_eq!(hbuf.cell(12, 3).ch, '#');
         assert_eq!(hbuf.cell(12, 3).style, base);
         assert_eq!(hbuf.vertical_rule(12, 3), Some(Line::thin(style.normal.fg)));
@@ -1877,8 +1994,8 @@ mod tests {
             .overlay_divider(true)
             .resize_grip(true);
         let hlayout = hsplit.layout(h_area);
-        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(10, 3, 2, 1)));
-        for x in [10, 11] {
+        assert_eq!(hsplit.grip_rect(&hlayout), Some(Rect::new(9, 3, 3, 1)));
+        for x in [9, 10, 11] {
             for (x_frac, y_frac) in [(0, 0), (255, 0), (0, 255), (255, 255), (128, 128)] {
                 let event = mouse_frac(x, 3, x_frac, y_frac, MouseKind::Move, 0);
                 assert!(hsplit.hit_grip(&hlayout, event));
@@ -1894,13 +2011,13 @@ mod tests {
         // No near-boundary band and no hits along the divider line or the
         // second pane's adjacent top-left cell.
         for (x, y, x_frac, y_frac) in [
-            (9, 3, 255, 0),
+            (8, 3, 255, 0),
             (12, 3, 0, 0),
-            (10, 2, 0, 255),
+            (9, 2, 0, 255),
             (11, 4, 0, 0),
             (10, 7, 128, 128),
             (12, 4, 128, 0),
-            (8, 3, 255, 128),
+            (7, 3, 255, 128),
         ] {
             let event = mouse_frac(x, y, x_frac, y_frac, MouseKind::Move, 0);
             assert!(!hsplit.hit_grip(&hlayout, event));
@@ -1908,14 +2025,14 @@ mod tests {
             assert!(!hsplit.hit_divider(h_area, x, y));
         }
 
-        // Vertical split grip is the bottom/right pane's top-right two cells.
+        // Vertical split grip is the bottom/right pane's top-right three cells.
         let v_area = Rect::new(1, 2, 20, 30);
         let vsplit = SplitState::vertical(8)
             .overlay_divider(true)
             .resize_grip(true);
         let vlayout = vsplit.layout(v_area);
-        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(19, 10, 2, 1)));
-        for x in [19, 20] {
+        assert_eq!(vsplit.grip_rect(&vlayout), Some(Rect::new(18, 10, 3, 1)));
+        for x in [18, 19, 20] {
             for (x_frac, y_frac) in [(0, 0), (255, 0), (0, 255), (255, 255)] {
                 let event = mouse_frac(x, 10, x_frac, y_frac, MouseKind::Move, 0);
                 assert!(vsplit.hit_grip(&vlayout, event));
@@ -1924,9 +2041,9 @@ mod tests {
             assert!(vsplit.hit_divider(v_area, x, 10));
         }
         for (x, y, x_frac, y_frac) in [
-            (19, 9, 0, 255),
+            (18, 9, 0, 255),
             (20, 11, 0, 0),
-            (18, 10, 255, 0),
+            (17, 10, 255, 0),
             (20, 8, 0, 0),
             (1, 10, 0, 0),
             (10, 10, 128, 128),
@@ -1948,7 +2065,7 @@ mod tests {
             .resize_grip(true);
         assert_eq!(
             hsplit.grip_rect(&hsplit.layout(h_area)),
-            Some(Rect::new(8, 0, 2, 1))
+            Some(Rect::new(7, 0, 3, 1))
         );
 
         // Hover anywhere in the whole grip cell (including fractional edges).
@@ -1999,7 +2116,7 @@ mod tests {
 
         // Double-click the moved grip cell resets to the initial size.
         let moved = hsplit.layout(h_area);
-        assert_eq!(hsplit.grip_rect(&moved), Some(Rect::new(18, 0, 2, 1)));
+        assert_eq!(hsplit.grip_rect(&moved), Some(Rect::new(17, 0, 3, 1)));
         assert_eq!(
             hsplit.handle_mouse(
                 h_area,
@@ -2019,7 +2136,7 @@ mod tests {
             .resize_grip(true);
         assert_eq!(
             vsplit.grip_rect(&vsplit.layout(v_area)),
-            Some(Rect::new(18, 8, 2, 1))
+            Some(Rect::new(17, 8, 3, 1))
         );
         assert_eq!(
             vsplit.handle_mouse(v_area, mouse_frac(19, 8, 255, 255, MouseKind::Move, 0)),
@@ -2071,7 +2188,7 @@ mod tests {
             .resize_grip(true);
         let vlayout = split.layout(v_area);
         assert_eq!(vlayout.second.y, 6);
-        assert_eq!(split.grip_rect(&vlayout), Some(Rect::new(18, 6, 2, 1)));
+        assert_eq!(split.grip_rect(&vlayout), Some(Rect::new(17, 6, 3, 1)));
 
         // Away from the grip the boundary line is display-only, whether or not
         // content claimed the pointer.
@@ -2156,7 +2273,7 @@ mod tests {
 
         // Claimed double-click on the moved grip resets normally.
         let moved = split.layout(v_area);
-        assert_eq!(split.grip_rect(&moved), Some(Rect::new(18, 7, 2, 1)));
+        assert_eq!(split.grip_rect(&moved), Some(Rect::new(17, 7, 3, 1)));
         assert_eq!(
             split.handle_mouse_low_priority(
                 v_area,
@@ -2201,7 +2318,7 @@ mod tests {
         assert!(split.is_grip_menu_enabled());
         assert_eq!(
             split.grip_rect(&split.layout(area)),
-            Some(Rect::new(8, 0, 2, 1))
+            Some(Rect::new(7, 0, 3, 1))
         );
 
         // Right-click on the grip opens the menu, does not start a drag, and

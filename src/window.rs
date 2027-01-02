@@ -2825,26 +2825,6 @@ impl Gfx {
                 let px = x as f32 * cw;
                 let eff = effective(cell.style);
 
-                // Forced-wide resize grip pair: U+25FC + '\0' continuation is
-                // drawn geometrically as a 2-cell square. Ordinary U+25FC /
-                // U+25A0 remain normal single-cell font glyphs.
-                if ch_code == crate::buffer::GRIP_SQUARE && x + 1 < bw && row[x + 1].ch == '\0' {
-                    self.set_brush_key(brush, eff.fg, 1.0);
-                    let full_w = 2.0 * cw;
-                    let side = full_w.min(ch);
-                    let left = px + (full_w - side) * 0.5;
-                    let top = py + (ch - side) * 0.5;
-                    let rect = D2D_RECT_F {
-                        left,
-                        top,
-                        right: left + side,
-                        bottom: top + side,
-                    };
-                    unsafe { rt.FillRectangle(&rect, brush) };
-                    x += 1;
-                    continue;
-                }
-
                 if let Some(bits) = braille_bits(ch_code) {
                     if bits != 0 {
                         self.set_brush_key(brush, eff.fg, 1.0);
@@ -6695,62 +6675,6 @@ mod tests {
         assert_eq!(pixel(cw / 2, ch / 2), [10, 20, 30]);
         assert_eq!(pixel(cw * 2 + cw / 2, ch / 2), [1, 2, 3]);
         assert_eq!(pixel(cw / 2, ch + ch / 2), [1, 2, 3]);
-    }
-
-    #[test]
-    fn offscreen_forced_resize_grip_pair_spans_two_cells_without_bleeding() {
-        use crate::{Buffer, Color, Rect, ResizeGripState, Style, render_resize_grip};
-
-        let mut buf = Buffer::new(4, 1);
-        let bg = Color::rgb(0, 0, 0);
-        {
-            let mut v = buf.view();
-            v.fill_bg(v.rect(), bg);
-            assert!(render_resize_grip(
-                &mut v,
-                Rect::new(1, 0, 2, 1),
-                ResizeGripState::Normal
-            ));
-        }
-        assert_eq!(buf.cell(1, 0).ch, '◼');
-        assert_eq!(buf.cell(2, 0).ch, '\0');
-        assert_eq!(buf.cell(3, 0).ch, ' ');
-
-        let opts = RenderOptions::new().font_height(16).background(bg);
-        let img = super::render_buffer(&buf, &opts).unwrap();
-        let cw = img.width() / 4;
-        let ch = img.height();
-        assert!(cw >= 1 && ch >= 1);
-        let ink_in = |col: u32| {
-            let mut count = 0usize;
-            for y in 0..ch {
-                for x in col * cw..(col + 1) * cw {
-                    let [r, g, b, a] = img.pixel(x, y);
-                    if a == 255 && (r > 32 || g > 32 || b > 32) {
-                        count += 1;
-                    }
-                }
-            }
-            count
-        };
-        // One forced-wide grip glyph occupies exactly the two cells of its
-        // 2×1 span; neighboring cells stay blank.
-        assert!(ink_in(1) > 0, "left half of grip square missing");
-        assert!(ink_in(2) > 0, "right half of grip square missing");
-        assert_eq!(ink_in(0), 0, "glyph must not bleed left");
-        assert_eq!(ink_in(3), 0, "glyph must not bleed right");
-
-        // Ordinary U+25FC / U+25A0 text remains a normal single-cell glyph
-        // (no continuation marker written).
-        let mut plain = Buffer::new(4, 1);
-        {
-            let mut v = plain.view();
-            v.print(1, 0, "◼", Style::new());
-            v.print(2, 0, "■", Style::new());
-        }
-        assert_eq!(plain.cell(1, 0).ch, '◼');
-        assert_eq!(plain.cell(2, 0).ch, '■');
-        assert_eq!(plain.cell(3, 0).ch, ' ');
     }
 
     #[test]

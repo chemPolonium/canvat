@@ -4,11 +4,11 @@
 //!
 //! Demonstrates the newer reusable primitives on one screen:
 //! * `SplitState::overlay_divider(true).resize_grip(true)` zero-cell panes
-//!   with thin vector separators and a fixed 2×1-cell top-right corner grip
-//!   (one forced-wide `◼` U+25FC grip square drawn by `render_resize_grip`
-//!   with foreground-only styling, transparent background preserving header
-//!   fill, whole-span hit, hover/drag/double-click reset, cursor via
-//!   `grip_pointer_shape`). The rule line itself is display-only;
+//!   with thin vector separators and a fixed 3×1-cell top-right corner grip
+//!   (a slightly contrasting backing strip with spaces in the left/right
+//!   cells and a normal 1-cell `■` U+25A0 centered, drawn by
+//!   `render_resize_grip`; whole-span hit, hover/drag/double-click reset,
+//!   cursor via `grip_pointer_shape`). The rule line itself is display-only;
 //!   only the grip is interactive. The grip always wins in
 //!   `handle_mouse_low_priority`, while outside the grip clickable content
 //!   keeps priority and active drags stay captured. Right-clicking a grip
@@ -476,7 +476,7 @@ impl ShowcaseApp {
         // Clickable content claims the pointer first outside explicit corner
         // grips. The overlay divider line itself does not intercept the mouse;
         // `handle_mouse_low_priority` ignores `content_claimed` inside the
-        // 2×1 grip, and active drags keep capture until release.
+        // 3×1 grip, and active drags keep capture until release.
         let table_claimed = geo.table.contains(m.x, m.y);
         let tabs_claimed = self.tabs.hit(geo.tabs, m.x, m.y).is_some();
         let reset_claimed = geo.reset_button.contains(m.x, m.y);
@@ -752,7 +752,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
     view.fill_bg(geo.top, PANEL);
     view.fill_bg(geo.bottom, PANEL_ALT);
 
-    // Overlay dividers: 1px vector rules plus 2×1 top-right corner grips
+    // Overlay dividers: 1px vector rules plus 3×1 top-right corner grips
     // (whole-span hit, no rule-line interception).
     app.split_x.render_divider(view, &geo.split_x, &split_style);
     app.split_y.render_divider(view, &geo.split_y, &split_style);
@@ -771,7 +771,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         st(CYAN).bold(),
     );
     ly += 1;
-    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 2×1 ◼", st(CYAN));
+    view.print_clipped(lx, ly, lw, "  + resize_grip(true) 3×1 ■", st(CYAN));
     ly += 1;
     view.print_clipped(lx, ly, lw, "  面板无缝铺满，细矢量线沿边界绘制。", st(TEXT));
     ly += 1;
@@ -779,7 +779,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         lx,
         ly,
         lw,
-        "  分隔线不拦截鼠标，仅 2×1 格把手可拖。",
+        "  分隔线不拦截鼠标，仅 3×1 格把手可拖。",
         st(TEXT),
     );
     ly += 1;
@@ -787,7 +787,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         lx,
         ly,
         lw,
-        "  固定右上角；单个 ◼ 2格方块，仅改前景。",
+        "  固定右上角；略异底色条 + 中间 ■，仅改前景。",
         st(MUTED),
     );
     ly += 1;
@@ -795,7 +795,7 @@ fn draw_ui(app: &mut ShowcaseApp, view: &mut View<'_>) {
         lx,
         ly,
         lw,
-        "  透明底色保留页眉；悬停青、拖动琥珀。",
+        "  高对比前景自适应明暗；悬停/拖动变色。",
         st(MUTED),
     );
     ly += 1;

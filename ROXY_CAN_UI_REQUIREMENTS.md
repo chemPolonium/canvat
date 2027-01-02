@@ -11,7 +11,7 @@
 - 虚拟化 `TableState`（Trace / Messages / Statistics / Spec 等）、三态表头排序、
   连续字符格横向滚动、列宽拖拽、行/单元格选择与内置矢量滚动条。
 - `SplitState` 可拖拽分栏（`overlay_divider` 零厚度分隔线本身仅显示、不拦截鼠标；
-  悬停/拖动/双击重置仅由固定右上角 2×1 格 `resize_grip` `◼` 把手（`render_resize_grip`）触发，
+  悬停/拖动/双击重置仅由固定右上角 3×1 格 `resize_grip` 底条（`render_resize_grip`，中间普通 1×1 `■`）触发，
   可选右键 `grip_menu` 菜单返回动作索引；`grip_pointer_shape` 与通用
   `ResizeAxes` / `pointer_shape` 提供横/竖/四向 resize 光标）、`LayerStack` 浮层、
   `MenuState` / `MenuBarState`/
@@ -51,7 +51,24 @@ DirectWrite `IDWriteTextLayout`，当前在 `cache.len() >= BIG_TEXT_CACHE_CAP`�
   窗口、输入、表格、矢量/大字绘制与浮层原语。
 - Panel 操作页（字符网格画布、`.rxpanel` 导入导出）不在本轮主面板迁移范围内。
 
-## 2027-01-02：撤销全局 U+25A0 宽字符；grip 改为 2×1 `◼` + 公共 `render_resize_grip`（基于 86e9e43）
+## 2027-01-02：grip 简化为 3×1 底条 + 中间 1×1 `■`，撤销强制宽字符对（基于 0176db8）
+
+- 需求：撤销强制 2 格宽字符对实现，恢复全局普通字符渲染（`■` U+25A0 与 `◼` U+25FC 都按 1 格宽普通字形，不做任何特殊宽度/几何渲染）；`SplitState::resize_grip` 默认改为 3×1 把手：整条底条略异于页眉底色，左/右空格，中间为正常 1×1 渲染的 `■`（U+25A0）配高对比前景；normal/hovered/dragging 只变中间前景（active 保留加粗）；保留公开 helper 供 roxy DockLayout 槽位/列头 grip 复用。
+- 全局恢复：移除 `Buffer`/`View`/`Window` 中的 `GRIP_SQUARE`、`write_forced_pair`、`put_forced_wide_glyph`、强制宽字符对清理/裁剪及渲染特判；`■`/`◼` 的普通 `View::print` 各占 1 格，普通字体渲染。新增 `buffer::tests::u25a0_and_u25fc_are_single_width_normal_glyphs` 断言宽度与 1 格输出。
+- `SplitState::resize_grip` 几何与外观：
+  - `RESIZE_GRIP_WIDTH = 3`；`grip_rect` 返回 3×1：水平 split `(layout.first.right() - 3, layout.first.y, 3, 1)`，垂直 split `(layout.second.right() - 3, layout.second.y, 3, 1)`；collapsed/空/锚定面板宽 `< 3` 返回 `None`；`hit_grip` / `hit_divider` / `hit_divider_mouse` 命中整个 3×1 三格（含小数坐标）。
+  - `render_resize_grip(view, grip, ResizeGripState) -> bool`：`grip` 左上 3×1 区域整块填充由底层第一个单元格背景派生的略异底色（浅色背景压暗约 12%，深色背景提亮约 12%；`Color::Reset` 解析为框架默认背景 `DEFAULT_BG`）；左右格写空格（前景 `Reset`），中间格用普通 `View::print` 写 1 格 `■`（U+25A0）；normal/hovered/dragging 只改中间前景并可在 active 加粗，三格底色在所有状态下保持一致；`grip` 宽 `< 3`、高 0 或起点在 view 外返回 `false`。
+  - 高对比前景由 `ResizeGripState::fg_on(backing)` 按底条亮度选择：浅色底使用深墨 `#1B2233` / 深青 `#155E75` / 深琥珀 `#92400E`；深色底使用 `#CBD5E1` / `#56CCF2` / `#FFD166`。
+  - 公开常量 `RESIZE_GRIP_GLYPH = '■'`（U+25A0）、`RESIZE_GRIP_WIDTH = 3`；`ResizeGripState::{Normal, Hovered, Dragging}`；`SplitState::render_divider` 内部调用同一 `render_resize_grip`，保证默认与宿主自管 grip 一致。
+  - roxy-can DockLayout 槽位/列头调用示例：
+    ```rust
+    use canvat::{Rect, ResizeGripState, render_resize_grip};
+    let _ = render_resize_grip(&mut view, Rect::new(x, y, 3, 1), ResizeGripState::Hovered);
+    ```
+- 测试：重写 `split::tests::render_resize_grip_public_helper_matches_default_look_and_bounds` 与 `overlay_resize_grip_renders_three_cell_strip_and_state_foregrounds`（3×1 底条、左/右空格、中间 `■`、浅/深底色派生与高对比 `fg_on`、normal/hover/drag 仅中间前景/加粗变化且底色一致、相邻格与边界线保持）；更新全部几何/命中/拖拽/重置/优先级/菜单/指针测试为 3×1 坐标（水平 `right-3`、垂直 `right-3`、窄面板 `<3` 返回 `None`、三格命中）；既有其他测试保留通过。
+- 文档：更新 `src/split.rs` / `src/lib.rs` rustdoc、`examples/showcase.rs`、README/README.en、CHANGELOG 与本节。
+
+## 2027-01-02：撤销全局 U+25A0 宽字符；grip 改为 2×1 `◼` + 公共 `render_resize_grip`（基于 86e9e43；已被上节 3×1 方案替代）
 
 - 需求：撤销对全局字形宽度表的修改；`■`（U+25A0）与 `◼`（U+25FC）恢复默认 1 格宽（`char_width == 1`、`text_width == 1`、普通 `View::print` 占 1 格、按普通字体字形渲染）；只有右上角 grip 位置把 `◼` 按 2 格宽渲染成方块；同时提供公开可复用 helper，让 roxy-can 自管 DockLayout 槽位/列头 grip 直接调用 canvat 默认实现。
 - 全局恢复：

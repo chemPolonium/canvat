@@ -32,12 +32,6 @@ use crate::style::Style;
 use crate::text_layer::TextLayer;
 use crate::vector::VectorLayer;
 
-/// Built-in force-wide square glyph used by the 2-cell resize grip helper
-/// (U+25FC BLACK MEDIUM SQUARE). It remains single-width in normal text
-/// (`char_width == 1`); only a stored lead + `'\0'` continuation pair renders
-/// as a 2-cell square.
-pub(crate) const GRIP_SQUARE: char = '◼';
-
 /// One character cell.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Cell {
@@ -311,20 +305,9 @@ impl Buffer {
         }
         let old_w = self.width;
         let old_h = self.height;
+        let mut next = vec![Cell::BLANK; width as usize * height as usize];
         let copy_w = old_w.min(width) as usize;
         let copy_h = old_h.min(height) as usize;
-        // Track forced-wide grip pairs whose continuation is truncated at the
-        // new right edge so the orphaned leader is blanked like a wide char.
-        let mut cut_forced = vec![false; height as usize];
-        if old_w > width && width > 0 {
-            for (y, cut) in cut_forced.iter_mut().enumerate().take(copy_h) {
-                let li = y * old_w as usize + width as usize - 1;
-                if self.cells[li].ch == GRIP_SQUARE && self.cells[li + 1].ch == '\0' {
-                    *cut = true;
-                }
-            }
-        }
-        let mut next = vec![Cell::BLANK; width as usize * height as usize];
         for y in 0..copy_h {
             let src = y * old_w as usize;
             let dst = y * width as usize;
@@ -356,13 +339,11 @@ impl Buffer {
         self.h_rules = next_h;
         self.window_drag_rects.clear();
         self.window_controls_rect = None;
-        // A wide character (or forced-wide grip pair) cut in half at the right
-        // edge becomes blank.
+        // A wide character cut in half at the right edge becomes blank.
         if width > 0 {
             for y in 0..height {
                 let idx = y as usize * width as usize + width as usize - 1;
-                let forced = cut_forced.get(y as usize).copied().unwrap_or(false);
-                if char_width(self.cells[idx].ch) == 2 || forced {
+                if char_width(self.cells[idx].ch) == 2 {
                     self.cells[idx].ch = ' ';
                 }
             }
@@ -561,17 +542,8 @@ impl Buffer {
         }
     }
 
-    /// Whether `(x, y)` starts a forced-wide grip pair (`◼` + `'\0'`).
-    #[inline]
-    fn is_forced_wide_lead_at(&self, x: u16, y: u16) -> bool {
-        y < self.height
-            && x < self.width.saturating_sub(1)
-            && self.cell(x, y).ch == GRIP_SQUARE
-            && self.cell(x + 1, y).ch == '\0'
-    }
-
-    /// If `(x, y)` is part of a wide character (or forced-wide grip pair,
-    /// either half), blank both halves, preserving their styles.
+    /// If `(x, y)` is part of a wide character (either half), blank both
+    /// halves, preserving their styles.
     fn clear_wide_at(&mut self, x: u16, y: u16) {
         let Some(cell) = self.get(x, y).copied() else {
             return;
@@ -579,20 +551,17 @@ impl Buffer {
         if cell.ch == '\0' {
             if x > 0 {
                 let left = self.cell(x - 1, y);
-                if char_width(left.ch) == 2 || left.ch == GRIP_SQUARE {
+                if char_width(left.ch) == 2 {
                     let i = self.idx(x - 1, y);
                     self.cells[i] = Cell::styled(' ', left.style);
                 }
             }
             let i = self.idx(x, y);
             self.cells[i] = Cell::styled(' ', cell.style);
-        } else {
-            let forced_lead = cell.ch == GRIP_SQUARE && self.is_forced_wide_lead_at(x, y);
-            if (char_width(cell.ch) == 2 || forced_lead) && x + 1 < self.width {
-                let right = self.cell(x + 1, y);
-                let i = self.idx(x + 1, y);
-                self.cells[i] = Cell::styled(' ', right.style);
-            }
+        } else if char_width(cell.ch) == 2 && x + 1 < self.width {
+            let right = self.cell(x + 1, y);
+            let i = self.idx(x + 1, y);
+            self.cells[i] = Cell::styled(' ', right.style);
         }
     }
 
@@ -609,8 +578,7 @@ impl Buffer {
         let mut i = base;
         while px < x + width {
             let old = self.cells[i];
-            let forced = self.is_forced_wide_lead_at(px, y);
-            if old.ch == '\0' || (old.ch as u32 >= 0x80 && char_width(old.ch) == 2) || forced {
+            if old.ch == '\0' || (old.ch as u32 >= 0x80 && char_width(old.ch) == 2) {
                 self.clear_wide_at(px, y);
             }
             px += 1;
@@ -622,39 +590,13 @@ impl Buffer {
         }
     }
 
-    /// Write a forced-wide two-cell grip pair with independent overlay styles
-    /// for the leader (`ch` in one cell + `'\0'` continuation) while clearing
-    /// any overlapping wide glyphs/halves first.
-    pub(crate) fn write_forced_pair(
-        &mut self,
-        x: u16,
-        y: u16,
-        ch: char,
-        lead_style: Style,
-        cont_style: Style,
-    ) {
-        debug_assert!(x + 1 < self.width && y < self.height);
-        for px in x..=x + 1 {
-            let i = self.idx(px, y);
-            let old = self.cells[i];
-            let forced = self.is_forced_wide_lead_at(px, y);
-            if old.ch == '\0' || (old.ch as u32 >= 0x80 && char_width(old.ch) == 2) || forced {
-                self.clear_wide_at(px, y);
-            }
-        }
-        let base = self.idx(x, y);
-        self.cells[base] = Cell::styled(ch, lead_style);
-        self.cells[base + 1] = Cell::styled('\0', cont_style);
-    }
-
     /// Write a single-width cell exactly (used by fills and images); any wide
     /// glyph overlapping it is cleared first.
     pub(crate) fn put_single(&mut self, x: u16, y: u16, ch: char, style: Style) {
         debug_assert!(char_width(ch) <= 1);
         let i = self.idx(x, y);
         let old = self.cells[i];
-        let forced = self.is_forced_wide_lead_at(x, y);
-        if old.ch == '\0' || (old.ch as u32 >= 0x80 && char_width(old.ch) == 2) || forced {
+        if old.ch == '\0' || (old.ch as u32 >= 0x80 && char_width(old.ch) == 2) {
             self.clear_wide_at(x, y);
         }
         self.cells[i] = Cell::styled(ch, style);
@@ -670,18 +612,14 @@ impl Buffer {
         let first = self.cells[base + ax0];
         if first.ch == '\0' && ax0 > 0 {
             let li = base + ax0 - 1;
-            let lead = self.cells[li].ch;
-            if char_width(lead) == 2 || lead == GRIP_SQUARE {
+            if char_width(self.cells[li].ch) == 2 {
                 let st = self.cells[li].style;
                 self.cells[li] = Cell::styled(' ', st);
             }
         }
         let last_i = base + ax1 - 1;
         let last = self.cells[last_i];
-        let wide_right = (last.ch as u32) >= 0x80 && char_width(last.ch) == 2;
-        let forced_right =
-            last.ch == GRIP_SQUARE && ax1 < stride && self.cells[base + ax1].ch == '\0';
-        if (wide_right || forced_right) && ax1 < stride {
+        if (last.ch as u32) >= 0x80 && char_width(last.ch) == 2 && ax1 < stride {
             let st = self.cells[base + ax1].style;
             self.cells[base + ax1] = Cell::styled(' ', st);
         }
@@ -832,29 +770,6 @@ impl<'a> View<'a> {
         true
     }
 
-    /// Write a forced-wide two-cell glyph (used by the resize grip helper)
-    /// with overlay semantics, preserving each covered cell's background.
-    /// Returns `false` when the two-cell span does not fit in this view.
-    pub(crate) fn put_forced_wide_glyph(
-        &mut self,
-        lx: u16,
-        ly: u16,
-        ch: char,
-        style: Style,
-    ) -> bool {
-        if ly >= self.area.h || lx >= self.area.w || lx.saturating_add(1) >= self.area.w {
-            return false;
-        }
-        let ax = self.area.x + lx;
-        let ay = self.area.y + ly;
-        let i = ay as usize * self.buf.width as usize + ax as usize;
-        let lead_style = style.overlay(self.buf.cells[i].style);
-        let cont_style = style.overlay(self.buf.cells[i + 1].style);
-        self.buf
-            .write_forced_pair(ax, ay, ch, lead_style, cont_style);
-        true
-    }
-
     // ----------------------------------------------------------------- text
 
     /// Print a single line of text with overlay style semantics.
@@ -890,12 +805,9 @@ impl<'a> View<'a> {
                     let i = row_base + cx;
                     let old = self.buf.cells[i];
                     let eff = style.overlay(old.style);
-                    let ax = (self.area.x as usize + cx) as u16;
-                    if old.ch == '\0'
-                        || ((old.ch as u32) >= 0x80 && char_width(old.ch) == 2)
-                        || self.buf.is_forced_wide_lead_at(ax, abs_y)
-                    {
-                        self.buf.clear_wide_at(ax, abs_y);
+                    if old.ch == '\0' || ((old.ch as u32) >= 0x80 && char_width(old.ch) == 2) {
+                        self.buf
+                            .clear_wide_at((self.area.x as usize + cx) as u16, abs_y);
                     }
                     self.buf.cells[i] = Cell::styled(b as char, eff);
                     cx += 1;
@@ -1326,68 +1238,22 @@ mod tests {
     }
 
     #[test]
-    fn black_squares_stay_single_width_and_forced_grip_pair_cleans_up() {
-        use crate::split::{ResizeGripState, render_resize_grip};
-
+    fn u25a0_and_u25fc_are_single_width_normal_glyphs() {
         assert_eq!(char_width('■'), 1);
         assert_eq!(text_width("■"), 1);
         assert_eq!(char_width('◼'), 1);
         assert_eq!(text_width("◼"), 1);
         assert_eq!(text_width("a■◼b"), 4);
 
-        let mut buf = Buffer::new(6, 1);
+        let mut buf = Buffer::new(5, 1);
         {
             let mut v = buf.view();
-            let n = v.print(0, 0, "◼■", Style::new());
-            assert_eq!(n, 2);
+            assert_eq!(v.print(0, 0, "■◼", Style::new()), 2);
         }
-        assert_eq!(buf.cell(0, 0).ch, '◼');
-        assert_eq!(buf.cell(1, 0).ch, '■');
+        assert_eq!(buf.cell(0, 0).ch, '■');
+        assert_eq!(buf.cell(1, 0).ch, '◼');
         assert_eq!(buf.cell(2, 0).ch, ' ');
-
-        // The resize-grip helper is the only path that writes a forced-wide
-        // U+25FC pair (lead + '\0' continuation) spanning two cells; its
-        // overlay preserves underlying cell backgrounds.
-        let bg = Color::rgb(7, 8, 9);
-        let mut grip_buf = Buffer::new(6, 1);
-        {
-            let mut v = grip_buf.view();
-            v.fill_char(v.rect(), 'X', Style::new().bg(bg));
-            assert!(render_resize_grip(
-                &mut v,
-                Rect::new(2, 0, 2, 1),
-                ResizeGripState::Normal
-            ));
-        }
-        assert_eq!(grip_buf.cell(2, 0).ch, '◼');
-        assert_eq!(grip_buf.cell(3, 0).ch, '\0');
-        assert_eq!(grip_buf.cell(2, 0).style.bg, bg);
-        assert_eq!(grip_buf.cell(3, 0).style.bg, bg);
-        assert_eq!(grip_buf.cell(1, 0).ch, 'X');
-        assert_eq!(grip_buf.cell(4, 0).ch, 'X');
-
-        // Overwriting the continuation half clears the leader half.
-        {
-            let mut v = grip_buf.view();
-            v.print(3, 0, "Y", Style::new());
-        }
-        assert_eq!(grip_buf.cell(2, 0).ch, ' ');
-        assert_eq!(grip_buf.cell(2, 0).style.bg, bg);
-        assert_eq!(grip_buf.cell(3, 0).ch, 'Y');
-
-        // Overwriting the leader half clears the continuation half.
-        {
-            let mut v = grip_buf.view();
-            assert!(render_resize_grip(
-                &mut v,
-                Rect::new(2, 0, 2, 1),
-                ResizeGripState::Normal
-            ));
-            v.print(2, 0, "Z", Style::new());
-        }
-        assert_eq!(grip_buf.cell(2, 0).ch, 'Z');
-        assert_eq!(grip_buf.cell(3, 0).ch, ' ');
-        assert_eq!(grip_buf.cell(3, 0).style.bg, bg);
+        assert_eq!(buf.cell(3, 0).ch, ' ');
     }
 
     #[test]

@@ -28,31 +28,32 @@ are allowed and expected between releases.
   `examples/showcase.rs` uses `render_cell_text_ellipsis(..., "…")`.
 
 ### Changed
-- **SplitState resize grip now uses a dedicated 2×1 `◼` (U+25FC)
-  presentation; global glyph width is unchanged**: `■` (U+25A0) and `◼`
-  (U+25FC) remain ordinary single-cell glyphs (`char_width('■') == 1`,
-  `text_width("■") == 1`, `char_width('◼') == 1`, `text_width("◼") == 1`);
-  ordinary `View::print("■")` / `View::print("◼")` occupy one cell and render
-  through the normal font path (the earlier U+25A0 wide-character exception and
-  geometric special-case were removed). Added public reusable grip APIs:
-  `RESIZE_GRIP_GLYPH = '◼'`, `RESIZE_GRIP_WIDTH = 2`,
-  `ResizeGripState::{Normal, Hovered, Dragging}` (`fg()` / `style()`), and
-  `render_resize_grip(view, grip, state) -> bool`, which draws the same default
-  2×1 grip as `SplitState` for host-managed grips (e.g. roxy-can DockLayout
-  slot/header handles): it writes a forced-wide `◼` pair (lead `'◼'` + `'\0'`
-  continuation, with Buffer cleanup/resize handling) into the 2×1 span using
-  overlay style semantics so underlying backgrounds are preserved; only
-  foreground color and bold change by state (`#CBD5E1` normal, `#56CCF2`
-  hovered bold, `#FFD166` dragging bold). Native and off-screen rendering draw
-  that forced pair as a deterministic two-cell square; every other `◼`/`■`
-  cell stays a one-cell font glyph. `SplitState::resize_grip` now uses `◼`
-  with the existing 2×1 geometry (`(layout.first.right() - 2, layout.first.y,
-  2, 1)` / `(layout.second.right() - 2, layout.second.y, 2, 1)`, no grip when
-  anchor pane width `< 2`, whole 2×1 hit span, transparent background,
-  foreground-only state styling). Added tests for `■`/`◼` single-cell width and
-  printing, forced-pair cleanup/background preservation, the public helper,
-  2×1 split geometry/hit/menu/pointer behavior, and off-screen two-cell square
-  rendering without neighbor bleed. Updated showcase text, rustdoc,
+- **Resize grip simplified to a 3×1 strip with a normal 1-cell `■` center;
+  global glyph rendering stays ordinary**: removed the forced-wide grip-pair
+  support from `Buffer`/`View`/`Window` (`GRIP_SQUARE`, forced-pair
+  writing/cleanup/clipping and glyph special-casing); `■` (U+25A0) and `◼`
+  (U+25FC) are normal 1-cell glyphs in every context (`char_width == 1`,
+  `text_width == 1`, ordinary `View::print`), with no special width or
+  geometric rendering. `SplitState::resize_grip` now uses 3×1 geometry
+  (`(layout.first.right() - 3, layout.first.y, 3, 1)` for horizontal splits,
+  `(layout.second.right() - 3, layout.second.y, 3, 1)` for vertical splits;
+  returns `None` when collapsed/empty or the anchor pane is narrower than 3
+  cells); `grip_rect` / `hit_grip` / `hit_divider` / `hit_divider_mouse` cover
+  the whole 3×1 span. The public reusable helper remains:
+  `RESIZE_GRIP_GLYPH = '■'`, `RESIZE_GRIP_WIDTH = 3`,
+  `ResizeGripState::{Normal, Hovered, Dragging}` (with
+  `fg_on(backing)`), and `render_resize_grip(view, grip, state) -> bool`.
+  `render_resize_grip` draws a 3×1 strip whose backing is slightly different
+  from the underlying header background (light headers darkened ~12%, dark
+  headers lifted ~12%; `Color::Reset` uses the framework default background),
+  spaces in the left/right cells, and an ordinary 1×1 `■` in the center;
+  `Normal`/`Hovered`/`Dragging` change only the center foreground (plus bold for
+  active states) using a contrast-aware palette, and the backing stays
+  identical across cells and states. `SplitState::render_divider` calls the
+  same helper so default and host-managed grips match. Updated buffer tests for
+  ordinary single-cell `■`/`◼`, split geometry/hit/menu/pointer/render tests for
+  the 3×1 strip (light and dark header backings, state foreground-only changes,
+  preserved neighboring cells/rules), showcase text, rustdoc,
   README/README.en and `ROXY_CAN_UI_REQUIREMENTS.md`.
 
 ### Fixed

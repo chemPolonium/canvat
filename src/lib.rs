@@ -57,13 +57,13 @@
 //! * **Splits & tooltips** — [`SplitState`] resizable two-pane dividers with
 //!   drag, double-click reset, keyboard resizing, collapse/expand and
 //!   zero-cell `.overlay_divider(true)` thin vector separators; the overlay
-//!   rule is display-only and `.resize_grip(true)` adds an opt-in 2×1-cell
-//!   top-right corner grip (first pane for horizontal splits, second pane for
-//!   vertical splits; one forced-wide `◼` U+25FC grip square with transparent
-//!   background and fixed high-contrast foreground on native and off-screen
-//!   rendering) as its exclusive mouse handle, and [`render_resize_grip`] /
-//!   [`ResizeGripState`] expose the same grip drawing for custom host-managed
-//!   grips,
+//!   rule is display-only and `.resize_grip(true)` adds an opt-in 3×1-cell
+//!   top-right corner grip strip (first pane for horizontal splits, second
+//!   pane for vertical splits; slightly contrasting backing background, spaces
+//!   in the left/right cells, and a normal single-cell `■` U+25A0 in the
+//!   center with a high-contrast foreground) as its exclusive mouse handle, and
+//!   [`render_resize_grip`] / [`ResizeGripState`] expose the same grip drawing
+//!   for custom host-managed grips,
 //!   with [`SplitState::grip_pointer_shape`] / [`pointer_shape`] /
 //!   [`ResizeAxes`] cursor helpers and an optional `MenuState`-backed
 //!   right-click context menu (`.grip_menu(...)`);
